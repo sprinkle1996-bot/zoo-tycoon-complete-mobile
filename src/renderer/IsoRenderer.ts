@@ -58,6 +58,10 @@ export class IsoRenderer {
     return { width: this.viewportW, height: this.viewportH };
   }
 
+  getSprites(): SpriteCache {
+    return this.sprites;
+  }
+
   resize(): void {
     const rect = this.canvas.getBoundingClientRect();
     const w = Math.max(1, Math.floor(rect.width));

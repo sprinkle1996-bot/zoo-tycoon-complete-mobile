@@ -617,14 +617,12 @@ body,
 }
 
 .zt-dock-btn svg {
-  width: 30px;
-  height: 30px;
-  padding: 5px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 28%, #476e4c, #1a331f);
-  border: 1.8px solid var(--zt-brass-600);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.25), 0 2px 4px rgba(0, 0, 0, 0.5);
-  color: var(--zt-text-gold);
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.52));
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
 .zt-dock-btn.active {
@@ -632,16 +630,13 @@ body,
 }
 
 .zt-dock-btn.active svg {
-  background: radial-gradient(circle at 35% 28%, var(--zt-brass-300), var(--zt-brass-600));
-  border-color: #fff3c4;
-  color: var(--zt-text-dark);
-  box-shadow: 0 0 8px rgba(232, 198, 102, 0.55);
+  box-shadow: 0 0 0 2px #fff3c4, 0 0 10px rgba(246, 225, 159, 0.72);
+  transform: scale(1.06);
 }
 
 .zt-dock-btn.bulldoze.active svg {
-  background: radial-gradient(circle at 35% 28%, #ff8b7e, #a8281d);
-  border-color: #ffd0ca;
-  color: #fff;
+  box-shadow: 0 0 0 2px #ffd0ca, 0 0 10px rgba(255, 122, 107, 0.72);
+  transform: scale(1.06);
 }
 
 .zt-dock-label {
@@ -650,6 +645,93 @@ body,
   line-height: 1;
   white-space: nowrap;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+}
+
+/* ==================== CLASSIC 2003 RENDERED SPRITE THUMBNAILS & PORTRAITS ==================== */
+.zt-sprite-frame {
+  position: relative;
+  width: 50px;
+  height: 36px;
+  border-radius: 7px;
+  background: radial-gradient(circle at 48% 35%, rgba(72, 114, 66, 0.56), rgba(13, 27, 16, 0.92));
+  border: 1.5px solid rgba(198, 163, 76, 0.45);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.65);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.zt-sprite-frame.tile {
+  height: 30px;
+}
+
+.zt-swatch-card.active .zt-sprite-frame {
+  border-color: #fff3c4;
+  background: radial-gradient(circle at 48% 35%, rgba(112, 158, 92, 0.65), rgba(20, 42, 24, 0.94));
+}
+
+.zt-sprite-thumb {
+  max-width: 96%;
+  max-height: 96%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
+.zt-count-pip {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--zt-brass-300), var(--zt-brass-600));
+  color: var(--zt-text-dark);
+  font-size: 10px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+}
+
+.zt-portrait-medallion {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, #5c8a55, #1b3820);
+  border: 2px solid var(--zt-brass-400);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.28), 0 2px 6px rgba(0, 0, 0, 0.55);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.zt-portrait-medallion img {
+  max-width: 92%;
+  max-height: 92%;
+  object-fit: contain;
+  display: block;
+}
+
+.zt-meter-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.zt-meter-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 /* ==================== CLASSIC 2003 SLIDE-UP INFORMATION PANEL (photo-2.png style) ==================== */
@@ -1208,8 +1290,13 @@ body,
     padding: 0;
   }
 
+  .zt-speed-cluster {
+    padding: 1px;
+    gap: 1px;
+  }
+
   .zt-speed-btn {
-    min-width: 26px;
+    min-width: 24px;
     min-height: 36px;
     font-size: 10px;
   }

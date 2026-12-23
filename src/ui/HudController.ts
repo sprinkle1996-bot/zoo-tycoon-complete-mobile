@@ -22,6 +22,7 @@ import {
   parseSaveJson,
   saveZooSlot,
 } from '../engine/SaveManager';
+import type { SpriteCache } from '../renderer/SpriteCache';
 import type {
   AnimalId,
   BuildingId,
@@ -39,24 +40,31 @@ import type {
   GameSpeed,
   GameState,
 } from '../types/game';
+import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS } from './ClassicIcons';
 import { ICONS } from './Icons';
 
 const DOCK_ITEMS: readonly { id: DockCategory; label: string; icon: string }[] = [
-  { id: 'construction', label: 'Build', icon: ICONS.construction },
-  { id: 'animals', label: 'Animals', icon: ICONS.animals },
-  { id: 'exhibits', label: 'Exhibits', icon: ICONS.exhibits },
-  { id: 'staff', label: 'Staff', icon: ICONS.staff },
-  { id: 'buildings', label: 'Guest', icon: ICONS.buildings },
-  { id: 'finances', label: 'Finances', icon: ICONS.finances },
-  { id: 'bulldoze', label: 'Clear', icon: ICONS.bulldoze },
+  { id: 'construction', label: 'Build', icon: CLASSIC_DOCK_ICONS.construction },
+  { id: 'animals', label: 'Animals', icon: CLASSIC_DOCK_ICONS.animals },
+  { id: 'exhibits', label: 'Exhibits', icon: CLASSIC_DOCK_ICONS.exhibits },
+  { id: 'staff', label: 'Staff', icon: CLASSIC_DOCK_ICONS.staff },
+  { id: 'buildings', label: 'Guest', icon: CLASSIC_DOCK_ICONS.buildings },
+  { id: 'finances', label: 'Finances', icon: CLASSIC_DOCK_ICONS.finances },
+  { id: 'bulldoze', label: 'Clear', icon: CLASSIC_DOCK_ICONS.bulldoze },
 ];
 
-function meterBar(label: string, value: number): string {
+type StatIconKey = keyof typeof CLASSIC_STAT_ICONS;
+
+function meterBar(label: string, value: number, iconKey?: StatIconKey): string {
   const pct = Math.max(0, Math.min(100, Math.round(value)));
   const cls = pct < 35 ? 'danger' : pct < 65 ? 'warn' : '';
+  const iconHtml = iconKey ? `<span class="zt-meter-icon">${CLASSIC_STAT_ICONS[iconKey]}</span>` : '';
   return `
     <div class="zt-meter-row">
-      <div class="zt-meter-head"><span>${label}</span><span>${pct}%</span></div>
+      <div class="zt-meter-head">
+        <span class="zt-meter-label">${iconHtml}<span>${label}</span></span>
+        <span>${pct}%</span>
+      </div>
       <div class="zt-meter-bar"><div class="zt-meter-fill ${cls}" style="width:${pct}%"></div></div>
     </div>
   `;
@@ -67,6 +75,7 @@ export class HudController {
   private canvas: HTMLCanvasElement;
   private store: GameStore;
   private sound: SoundManager;
+  private sprites: SpriteCache;
   private showObjectivesModal = false;
   private showPauseModal = false;
   private confirmExitUnsaved = false;
@@ -81,11 +90,13 @@ export class HudController {
     canvas: HTMLCanvasElement,
     store: GameStore,
     sound: SoundManager,
+    sprites: SpriteCache,
   ) {
     this.root = root;
     this.canvas = canvas;
     this.store = store;
     this.sound = sound;
+    this.sprites = sprites;
 
     this.toastContainer = document.createElement('div');
     this.toastContainer.className = 'zt-toast-stack';
@@ -191,8 +202,10 @@ export class HudController {
     const cash = state.economy.cash;
     const cashText = state.economy.unlimitedCash
       ? '∞'
-      : compactMobile && Math.abs(cash) >= 100000
-        ? `$${Math.round(cash / 1000)}k`
+      : compactMobile
+        ? Math.abs(cash) >= 100000
+          ? `${Math.round(cash / 1000)}k`
+          : cash.toLocaleString()
         : `$${cash.toLocaleString()}`;
     const limitSuffix = state.scenario.monthLimit ? `/${state.scenario.monthLimit}` : '';
     const dateText = `Y${state.date.year}·M${state.date.month}${limitSuffix}`;
@@ -201,7 +214,7 @@ export class HudController {
       <header class="zt-topbar" aria-label="Zoo Status Bar">
         <div class="zt-stats-group">
           <div class="zt-stat-pill cash" id="hud-cash" title="Zoo Cash">
-            <span class="icon-gold">${ICONS.cash}</span>
+            <span class="icon-gold">${CLASSIC_STAT_ICONS.coin}</span>
             <span>${cashText}</span>
           </div>
           <div class="zt-stat-pill" id="hud-rating" title="Zoo Rating">
@@ -223,7 +236,7 @@ export class HudController {
             aria-label="Scenario Objectives"
             title="Scenario Objectives"
           >
-            ${ICONS.trophy}
+            ${CLASSIC_STAT_ICONS.trophy}
             <span class="btn-text">Goals</span>
           </button>
 
@@ -447,11 +460,13 @@ export class HudController {
           ? 'This creature escaped! Repair/upgrade the fence and tap Recapture.'
           : breakdown?.tips[0] ?? 'Check habitat suitability in Exhibit Inspector.';
 
+      const portraitUrl = this.sprites.getAnimalThumbUrl(a.speciesId);
+
       return `
         <section class="zt-inspector" id="entity-inspector" aria-label="Animal Inspector">
           <div class="zt-inspector-head">
             <div class="zt-inspector-title">
-              <span class="zt-swatch-badge" style="background:${cfg.primaryColor}">${cfg.shortName.slice(0, 2)}</span>
+              <span class="zt-portrait-medallion"><img src="${portraitUrl}" alt="${cfg.name}" /></span>
               <span>${a.name} · ${cfg.name}</span>
             </div>
             <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
@@ -464,12 +479,12 @@ export class HudController {
           </div>
           ${
             a.isEgg
-              ? `<div class="zt-meter-grid">${meterBar('Egg Incubation', a.eggProgress)}${meterBar('Exhibit Suitability', a.suitability)}</div>`
+              ? `<div class="zt-meter-grid">${meterBar('Egg Incubation', a.eggProgress, 'star')}${meterBar('Exhibit Suitability', a.suitability, 'suitability')}</div>`
               : `<div class="zt-meter-grid">
-                  ${meterBar('Suitability', a.suitability)}
-                  ${meterBar('Happiness', a.happiness)}
-                  ${meterBar('Hunger', a.hunger)}
-                  ${cfg.trainableForShows ? meterBar('Show Training', a.trainingLevel) : meterBar('Health', a.health)}
+                  ${meterBar('Happiness', a.happiness, 'happiness')}
+                  ${meterBar('Hunger', a.hunger, 'hunger')}
+                  ${cfg.trainableForShows ? meterBar('Show Training', a.trainingLevel, 'star') : meterBar('Health', a.health, 'health')}
+                  ${meterBar('Suitability', a.suitability, 'suitability')}
                 </div>`
           }
           <div class="zt-inspector-tip"><strong>Advisor:</strong> ${tip}</div>
@@ -517,10 +532,10 @@ export class HudController {
             primary
               ? `
             <div class="zt-meter-grid">
-              ${meterBar(ex.isTank ? 'Water & Depth' : 'Terrain Mix', (primary.terrainScore / 38) * 100)}
-              ${meterBar('Space', (primary.spaceScore / 16) * 100)}
-              ${meterBar(ex.isTank ? 'Toys & Coral' : 'Foliage', (primary.foliageScore / 14) * 100)}
-              ${meterBar(ex.isTank ? 'Filter & Clean' : 'Shelter & Rocks', ((primary.shelterScore + primary.rockScore) / 20) * 100)}
+              ${meterBar(ex.isTank ? 'Water & Depth' : 'Terrain Mix', (primary.terrainScore / 38) * 100, ex.isTank ? 'thirst' : 'suitability')}
+              ${meterBar('Space', (primary.spaceScore / 16) * 100, 'happiness')}
+              ${meterBar(ex.isTank ? 'Toys & Coral' : 'Foliage', (primary.foliageScore / 14) * 100, 'suitability')}
+              ${meterBar(ex.isTank ? 'Filter & Clean' : 'Shelter & Rocks', ((primary.shelterScore + primary.rockScore) / 20) * 100, ex.isTank ? 'health' : 'star')}
             </div>
           `
               : ''
@@ -558,10 +573,10 @@ export class HudController {
             <span class="zt-badge">${g.leaving ? 'Heading to Exit' : 'Exploring Park'}</span>
           </div>
           <div class="zt-meter-grid">
-            ${meterBar('Happiness', g.happiness)}
-            ${meterBar('Hunger', g.hunger)}
-            ${meterBar('Thirst', g.thirst)}
-            ${meterBar('Restroom', g.restroom)}
+            ${meterBar('Happiness', g.happiness, 'happiness')}
+            ${meterBar('Hunger', g.hunger, 'hunger')}
+            ${meterBar('Thirst', g.thirst, 'thirst')}
+            ${meterBar('Restroom', g.restroom, 'restroom')}
           </div>
           <div class="zt-inspector-tip"><strong>Thought:</strong> “${g.thought}”</div>
         </section>
@@ -572,10 +587,14 @@ export class HudController {
       const st = this.store.staff.find((item) => item.id === ins.staffId);
       if (!st) return '';
       const cfg = STAFF_CATALOG[st.role];
+      const staffUrl = this.sprites.getStaffThumbUrl(st.role);
       return `
         <section class="zt-inspector" id="entity-inspector" aria-label="Staff Inspector">
           <div class="zt-inspector-head">
-            <div class="zt-inspector-title"><span>${st.name} · ${cfg.name}</span></div>
+            <div class="zt-inspector-title">
+              <span class="zt-portrait-medallion"><img src="${staffUrl}" alt="${cfg.name}" /></span>
+              <span>${st.name} · ${cfg.name}</span>
+            </div>
             <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
           </div>
           <div class="zt-inspector-meta">
@@ -594,10 +613,14 @@ export class HudController {
       const b = this.store.buildings.find((item) => item.id === ins.buildingId);
       if (!b) return '';
       const cfg = BUILDING_CATALOG[b.buildingId];
+      const bldgUrl = this.sprites.getBuildingThumbUrl(b.buildingId);
       return `
         <section class="zt-inspector" id="entity-inspector" aria-label="Building Inspector">
           <div class="zt-inspector-head">
-            <div class="zt-inspector-title"><span>${cfg.name}</span></div>
+            <div class="zt-inspector-title">
+              <span class="zt-portrait-medallion"><img src="${bldgUrl}" alt="${cfg.name}" /></span>
+              <span>${cfg.name}</span>
+            </div>
             <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
           </div>
           <div class="zt-inspector-meta">
@@ -689,9 +712,10 @@ export class HudController {
             ${TERRAIN_LIST.map((t) => {
               const active =
                 state.activeTool.kind === 'terrain' && state.activeTool.terrain === t.id;
+              const thumb = this.sprites.getTerrainThumbUrl(t.id);
               return `
                 <button type="button" id="terrain-${t.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-terrain" data-terrain="${t.id}">
-                  <span class="zt-swatch-diamond" style="background:linear-gradient(135deg,${t.lightColor},${t.baseColor} 60%,${t.darkColor});"></span>
+                  <span class="zt-sprite-frame tile"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                   <span class="zt-swatch-name">${t.shortName}</span>
                   <span class="zt-swatch-cost">$${t.cost}</span>
                 </button>
@@ -704,9 +728,10 @@ export class HudController {
           <div class="zt-palette-strip" role="listbox" aria-label="Path Styles">
             ${PATH_LIST.map((p) => {
               const active = state.activeTool.kind === 'path' && state.activeTool.path === p.id;
+              const thumb = this.sprites.getPathThumbUrl(p.id);
               return `
                 <button type="button" id="path-${p.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-path" data-path="${p.id}">
-                  <span class="zt-swatch-diamond" style="background:${p.baseColor};box-shadow:inset 0 0 0 2px ${p.edgeColor};"></span>
+                  <span class="zt-sprite-frame tile"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                   <span class="zt-swatch-name">${p.shortName}</span>
                   <span class="zt-swatch-cost">$${p.cost}</span>
                 </button>
@@ -791,11 +816,10 @@ export class HudController {
                   : a.requiresTank
                     ? `Depth ${a.minWaterDepth}+${a.trainableForShows ? ' · Show' : ''}`
                     : a.biome.split('/')[0].trim();
-                const badgeCode =
-                  a.id === 'tyrannosaurus_rex' ? 'REX' : a.shortName.slice(0, 3).toUpperCase();
+                const thumb = this.sprites.getAnimalThumbUrl(a.id);
                 return `
                   <button type="button" id="animal-${a.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-animal" data-animal="${a.id}">
-                    <span class="zt-swatch-badge" style="background:linear-gradient(135deg,${a.primaryColor},${a.secondaryColor});">${badgeCode}</span>
+                    <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                     <span class="zt-swatch-name">${a.shortName}</span>
                     <span class="zt-swatch-sub">${tag}</span>
                     <span class="zt-swatch-cost">$${a.cost.toLocaleString()}</span>
@@ -830,9 +854,10 @@ export class HudController {
             ${landFences
               .map((f) => {
                 const active = state.activeTool.kind === 'fence' && state.activeTool.fenceId === f.id;
+                const thumb = this.sprites.getFenceThumbUrl(f.id);
                 return `
                   <button type="button" id="fence-${f.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-fence" data-fence="${f.id}">
-                    <span class="zt-swatch-badge" style="background:${f.color};border-color:${f.postColor};">${f.isElectrified ? '⚡' : `S${f.strength}`}</span>
+                    <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                     <span class="zt-swatch-name">${f.shortName}</span>
                     <span class="zt-swatch-cost">$${f.cost}</span>
                   </button>
@@ -850,9 +875,10 @@ export class HudController {
             ${tankWalls
               .map((f) => {
                 const active = state.activeTool.kind === 'fence' && state.activeTool.fenceId === f.id;
+                const thumb = this.sprites.getFenceThumbUrl(f.id);
                 return `
                   <button type="button" id="fence-${f.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-fence" data-fence="${f.id}">
-                    <span class="zt-swatch-badge" style="background:${f.color};border-color:${f.postColor};">H2O</span>
+                    <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                     <span class="zt-swatch-name">${f.shortName}</span>
                     <span class="zt-swatch-cost">$${f.cost}</span>
                   </button>
@@ -863,9 +889,10 @@ export class HudController {
               .map((s) => {
                 const active =
                   state.activeTool.kind === 'scenery' && state.activeTool.sceneryId === s.id;
+                const thumb = this.sprites.getSceneryThumbUrl(s.id);
                 return `
                   <button type="button" id="scenery-${s.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-scenery" data-scenery="${s.id}">
-                    <span class="zt-swatch-badge" style="background:linear-gradient(135deg,${s.primaryColor},${s.accentColor});">${s.shortName.slice(0, 3).toUpperCase()}</span>
+                    <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                     <span class="zt-swatch-name">${s.shortName}</span>
                     <span class="zt-swatch-cost">$${s.cost}</span>
                   </button>
@@ -883,9 +910,10 @@ export class HudController {
               .map((s) => {
                 const active =
                   state.activeTool.kind === 'scenery' && state.activeTool.sceneryId === s.id;
+                const thumb = this.sprites.getSceneryThumbUrl(s.id);
                 return `
                   <button type="button" id="scenery-${s.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-scenery" data-scenery="${s.id}">
-                    <span class="zt-swatch-badge" style="background:linear-gradient(135deg,${s.primaryColor},${s.accentColor});">${s.shortName.slice(0, 2).toUpperCase()}</span>
+                    <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                     <span class="zt-swatch-name">${s.shortName}</span>
                     <span class="zt-swatch-cost">$${s.cost}</span>
                   </button>
@@ -932,9 +960,13 @@ export class HudController {
               .map((s) => {
                 const active = state.activeTool.kind === 'staff' && state.activeTool.role === s.role;
                 const hired = this.store.staff.filter((m) => m.role === s.role).length;
+                const thumb = this.sprites.getStaffThumbUrl(s.role);
                 return `
                   <button type="button" id="staff-${s.role}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-staff" data-role="${s.role}">
-                    <span class="zt-swatch-badge" style="background:${s.shirtColor};border-color:${s.hatColor};color:${s.role === 'scientist' ? '#243442' : '#fff'};text-shadow:none;">${hired}</span>
+                    <span class="zt-sprite-frame">
+                      <img src="${thumb}" alt="" class="zt-sprite-thumb" />
+                      ${hired > 0 ? `<span class="zt-count-pip">${hired}</span>` : ''}
+                    </span>
                     <span class="zt-swatch-name">${s.shortName}</span>
                     <span class="zt-swatch-cost">$${s.hireCost} ($${s.monthlySalary}/m)</span>
                   </button>
@@ -961,9 +993,10 @@ export class HudController {
               .map((b) => {
                 const active =
                   state.activeTool.kind === 'building' && state.activeTool.buildingId === b.id;
+                const thumb = this.sprites.getBuildingThumbUrl(b.id);
                 return `
                   <button type="button" id="bldg-${b.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-building" data-building="${b.id}">
-                    <span class="zt-swatch-badge" style="background:${b.roofColor};">${b.shortName.slice(0, 3).toUpperCase()}</span>
+                    <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                     <span class="zt-swatch-name">${b.shortName}</span>
                     <span class="zt-swatch-cost">$${b.cost}</span>
                   </button>

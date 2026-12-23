@@ -48,7 +48,7 @@ function bootstrap(): void {
 
   const cameraController = new CameraController(canvas, store, renderer, sound);
   const miniMap = new MiniMap(store, renderer);
-  new HudController(hudRoot, canvas, store, sound);
+  new HudController(hudRoot, canvas, store, sound, renderer.getSprites());
   new MenuController(menuRoot, store, sound);
 
   // Periodic background autosave every 45s while actively playing

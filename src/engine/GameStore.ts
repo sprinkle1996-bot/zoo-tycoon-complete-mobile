@@ -189,7 +189,7 @@ export class GameStore {
     addTree(ex - 7, plazaY + 3, secondaryTree);
     addTree(ex + 7, plazaY + 3, primaryTree);
 
-    // Classic starter Burger Stand & Park Benches flanking the central fountain plaza
+    // Classic paired Burger Stand & Drink Kiosk + Park Bench flanking the central fountain plaza (photo-1.png style!)
     const standTile = this.map.getTile(ex - 3, plazaY + 2);
     if (standTile && !standTile.path && !TERRAIN_MAP[standTile.terrain].isWater) {
       this.buildings.push({
@@ -197,6 +197,17 @@ export class GameStore {
         buildingId: 'burger_stand',
         x: ex - 3,
         y: plazaY + 2,
+        totalVisits: 0,
+        totalRevenue: 0,
+      });
+    }
+    const drinkTile = this.map.getTile(ex - 3, plazaY + 3);
+    if (drinkTile && !drinkTile.path && !TERRAIN_MAP[drinkTile.terrain].isWater) {
+      this.buildings.push({
+        id: `bldg_${this.entitySeq++}`,
+        buildingId: 'lemonade_kiosk',
+        x: ex - 3,
+        y: plazaY + 3,
         totalVisits: 0,
         totalRevenue: 0,
       });
