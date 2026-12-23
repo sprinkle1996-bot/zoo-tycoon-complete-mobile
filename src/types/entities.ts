@@ -94,12 +94,28 @@ export interface PlacedBuilding {
   y: number;
   totalVisits: number;
   totalRevenue: number;
+  itemPrice?: number;
+  monthlyRevenue?: number;
 }
+
+export type AnimalSex = 'M' | 'F';
+
+export type AnimalAIState =
+  | 'Walking'
+  | 'Swimming'
+  | 'Eating'
+  | 'Drinking'
+  | 'Playing'
+  | 'Sleeping'
+  | 'Angry'
+  | 'Escaped'
+  | 'Incubating';
 
 export interface AnimalEntity {
   id: string;
   speciesId: AnimalId;
   name: string;
+  sex: AnimalSex;
   x: number;
   y: number;
   targetX: number;
@@ -112,8 +128,12 @@ export interface AnimalEntity {
   health: number; // 0..100
   suitability: number; // 0..100
   privacy: number; // 0..100
+  energy: number; // 0..100
+  aiState: AnimalAIState;
   ageMonths: number;
   isBaby: boolean;
+  isPregnant: boolean;
+  pregnancyProgress: number; // 0..100
   isEgg: boolean; // Dinosaur Digs egg awaiting Scientist hatching
   eggProgress: number; // 0..100
   trainingLevel: number; // 0..100 for Marine Mania show animals
@@ -124,9 +144,17 @@ export interface AnimalEntity {
   needsCleanCount: number;
 }
 
+export interface GuestThought {
+  text: string;
+  date: string;
+  tone: 'good' | 'neutral' | 'bad';
+}
+
 export interface GuestEntity {
   id: string;
   name: string;
+  ageGroup: 'Adult' | 'Child';
+  favoriteAnimal: AnimalId;
   x: number;
   y: number;
   targetX: number;
@@ -137,13 +165,31 @@ export interface GuestEntity {
   thirst: number;
   restroom: number;
   energy: number;
+  fun: number;
   happiness: number;
   cash: number;
+  moneySpent: number;
+  inventory: string[];
+  visitedExhibits: string[];
   thought: string;
+  thoughts: GuestThought[];
   timeInPark: number;
   leaving: boolean;
   seenSpecies: string[];
   moveTimer: number;
+  decisionTimer: number;
+}
+
+export interface StaffDuties {
+  feedAnimals: boolean;
+  cleanExhibits: boolean;
+  healAnimals: boolean;
+  sweepTrash: boolean;
+  repairFences: boolean;
+  emptyBins: boolean;
+  hatchEggs: boolean;
+  trainAnimals: boolean;
+  leadTours: boolean;
 }
 
 export interface StaffEntity {
@@ -157,6 +203,8 @@ export interface StaffEntity {
   status: string;
   actionTimer: number;
   assignedExhibitId: string | null;
+  assignedExhibitIds: string[];
+  duties: StaffDuties;
 }
 
 export interface LitterItem {
@@ -236,8 +284,11 @@ export interface MonthlyLedger {
   concessions: number;
   gifts: number;
   animalUpkeep: number;
+  buildingUpkeep: number;
   staffSalaries: number;
   loanInterest: number;
+  constructionCosts: number;
+  researchCosts: number;
 }
 
 export type PathOrTerrain = PathType | TerrainType;

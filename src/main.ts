@@ -84,6 +84,7 @@ function bootstrap(): void {
 
     cameraController.stepInertia(dtSeconds);
     store.stepRotationAnimation(dtSeconds);
+    store.stepFollowCamera(dtSeconds);
     store.stepSimulation(dtSeconds);
     const stats = renderer.render(store, nowMs);
     miniMap.render(nowMs);

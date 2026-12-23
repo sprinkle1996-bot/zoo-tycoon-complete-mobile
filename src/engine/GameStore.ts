@@ -21,6 +21,7 @@ import type {
   PlacedBuilding,
   PlacedScenery,
   SceneryId,
+  StaffDuties,
   StaffEntity,
   StaffRole,
   StagedFenceEdge,
@@ -39,6 +40,7 @@ import type {
   GameState,
   InspectorTarget,
   MapRotation,
+  OverlapCandidate,
   ToastMessage,
 } from '../types/game';
 import type { TileCoord } from '../types/grid';
@@ -54,16 +56,20 @@ import {
 } from './ExhibitManager';
 import {
   getViewDimensions,
+  HALF_H,
   mapToViewFloat,
+  mapToViewTile,
   normalizeAngleRad,
+  pickTileAtScreen,
   tileFloatToWorldCenter,
   tileToWorld,
   viewToMapFloat,
+  worldToScreen,
   worldToTileFloat,
   type CanonicalFenceEdge,
 } from './IsoMath';
 import { markScenarioCompleted, type ZooSaveFile } from './SaveManager';
-import { SimulationEngine } from './Simulation';
+import { createDefaultStaffDuties, SimulationEngine } from './Simulation';
 import { TileMap, type MapLayoutType } from './TileMap';
 
 type StateListener = (state: GameState) => void;
@@ -83,23 +89,6 @@ export interface SandboxOptions {
 const SIM_TICK_SECONDS = 1 / 20;
 const DAYS_PER_SECOND_1X = 0.55;
 
-const ANIMAL_NAMES = [
-  'Simba',
-  'Nala',
-  'Kibo',
-  'Raja',
-  'Bao',
-  'Rexy',
-  'Topsy',
-  'Blue',
-  'Manny',
-  'Flipper',
-  'Shamu',
-  'Bruce',
-  'Splash',
-  'Nanook',
-];
-
 const STAFF_NAMES: Record<StaffRole, string[]> = {
   zookeeper: ['Keeper Alex', 'Keeper Jordan', 'Keeper Priya', 'Keeper Mateo'],
   maintenance: ['Tech Marcus', 'Tech Elena', 'Tech Devon', 'Tech Hana'],
@@ -114,8 +103,11 @@ function emptyLedger(): MonthlyLedger {
     concessions: 0,
     gifts: 0,
     animalUpkeep: 0,
+    buildingUpkeep: 0,
     staffSalaries: 0,
     loanInterest: 0,
+    constructionCosts: 0,
+    researchCosts: 0,
   };
 }
 
@@ -148,6 +140,8 @@ export class GameStore {
   private rotAnimDuration = 0.36;
   private rotAnimEase: 'inout' | 'out' = 'inout';
   private twistActive = false;
+  private lastPickScreenPt: { x: number; y: number } | null = null;
+  private lastPickCycleIdx = 0;
   private exhibitsDirty = true;
   private toastSeq = 1;
   private entitySeq = 1;
@@ -296,6 +290,12 @@ export class GameStore {
       },
       metrics: {
         zooRating: 18,
+        ratingBreakdown: {
+          animalScore: 0,
+          guestScore: 26,
+          varietyScore: 0,
+          cleanlinessScore: 10,
+        },
         guestCount: 0,
         guestHappiness: 75,
         animalHappiness: 0,
@@ -309,6 +309,7 @@ export class GameStore {
         bestShowRating: 0,
         escapedCount: 0,
         staffCount: 0,
+        cleanlinessRating: 100,
       },
       scenario: {
         id: sc.id,
@@ -339,6 +340,8 @@ export class GameStore {
       isMuted: false,
       hoveredTile: null,
       inspector: null,
+      followTarget: null,
+      overlapCandidates: [],
       fps: 60,
       visibleTileCount: 0,
       totalTileCount: sc.mapWidth * sc.mapHeight,
@@ -351,6 +354,8 @@ export class GameStore {
     if (view !== 'PLAYING') {
       this.state.pendingPlacement = null;
       this.state.inspector = null;
+      this.state.followTarget = null;
+      this.state.overlapCandidates = [];
       this.state.activeTool = { kind: 'pan' };
     }
     this.emit();
@@ -456,10 +461,34 @@ export class GameStore {
       save.entranceCenter,
       save.tiles,
     );
-    this.animals = save.animals.map((a) => ({ ...a }));
+    this.animals = save.animals.map((a, idx) => ({
+      ...a,
+      sex: a.sex ?? (idx % 2 === 0 ? 'M' : 'F'),
+      energy: typeof a.energy === 'number' ? a.energy : 82,
+      aiState: a.aiState ?? (a.isEgg ? 'Incubating' : a.isEscaped ? 'Escaped' : 'Walking'),
+      isPregnant: Boolean(a.isPregnant),
+      pregnancyProgress: typeof a.pregnancyProgress === 'number' ? a.pregnancyProgress : 0,
+    }));
     this.scenery = save.scenery.map((s) => ({ ...s }));
-    this.buildings = save.buildings.map((b) => ({ ...b }));
-    this.staff = save.staff.map((st) => ({ ...st }));
+    this.buildings = save.buildings.map((b) => ({
+      ...b,
+      itemPrice: b.itemPrice ?? BUILDING_CATALOG[b.buildingId]?.pricePerUse ?? 0,
+      monthlyRevenue: b.monthlyRevenue ?? 0,
+    }));
+    this.staff = save.staff.map((st) => {
+      const assignedList = Array.isArray(st.assignedExhibitIds)
+        ? [...st.assignedExhibitIds]
+        : st.assignedExhibitId
+          ? [st.assignedExhibitId]
+          : [];
+      return {
+        ...st,
+        assignedExhibitIds: assignedList,
+        duties: st.duties
+          ? { ...createDefaultStaffDuties(st.role), ...st.duties }
+          : createDefaultStaffDuties(st.role),
+      };
+    });
     this.litter = save.litter.map((l) => ({ ...l }));
     this.guests = [];
     this.exhibits = [];
@@ -495,8 +524,8 @@ export class GameStore {
     this.state.date = { ...save.date };
     this.state.economy = {
       ...save.economy,
-      lastMonthLedger: { ...save.economy.lastMonthLedger },
-      currentMonthLedger: { ...save.economy.currentMonthLedger },
+      lastMonthLedger: { ...emptyLedger(), ...save.economy.lastMonthLedger },
+      currentMonthLedger: { ...emptyLedger(), ...save.economy.currentMonthLedger },
     };
     this.state.scenario = {
       ...save.scenario,
@@ -506,6 +535,8 @@ export class GameStore {
     this.state.activeTool = { kind: 'pan' };
     this.state.pendingPlacement = null;
     this.state.inspector = null;
+    this.state.followTarget = null;
+    this.state.overlapCandidates = [];
     if (!packs.dinoDigs && this.state.animalPackTab === 'dinoDigs') {
       this.state.animalPackTab = 'base';
     }
@@ -604,6 +635,9 @@ export class GameStore {
       this.recomputeExhibits();
     }
 
+    const date = this.state.date;
+    const dateLabel = `Y${date.year}·M${date.month}·D${date.day}`;
+
     this.sim.step(
       simDt,
       this.map,
@@ -615,6 +649,7 @@ export class GameStore {
       this.litter,
       this.state.economy.admissionPrice,
       this.state.metrics.zooRating,
+      dateLabel,
       {
         onRevenue: (kind, amount) => {
           this.state.economy.cash += amount;
@@ -622,8 +657,15 @@ export class GameStore {
         },
         onNotify: (text, tone) => this.notify(text, tone),
         onBirth: (speciesId, x, y, exhibitId) => {
-          this.spawnAnimal(speciesId, x, y, exhibitId, true, false);
-          this.notify(`A baby ${ANIMAL_CATALOG[speciesId].name} was born!`, 'success');
+          const cfg = ANIMAL_CATALOG[speciesId];
+          const isEgg = Boolean(cfg?.hatchedFromEgg);
+          this.spawnAnimal(speciesId, x, y, exhibitId, !isEgg, isEgg);
+          this.notify(
+            isEgg
+              ? `A new ${cfg.name} egg was laid!`
+              : `A baby ${cfg.name} was born!`,
+            'success',
+          );
           this.exhibitsDirty = true;
         },
         onExhibitsDirty: () => {
@@ -632,7 +674,6 @@ export class GameStore {
       },
     );
 
-    const date = this.state.date;
     date.dayProgress += simDt * DAYS_PER_SECOND_1X;
     let shouldEmit = false;
 
@@ -682,6 +723,7 @@ export class GameStore {
     let buildingUpkeep = 0;
     for (const b of this.buildings) {
       buildingUpkeep += BUILDING_CATALOG[b.buildingId]?.monthlyUpkeep ?? 15;
+      b.monthlyRevenue = 0;
     }
     let staffSalaries = 0;
     for (const s of this.staff) {
@@ -690,7 +732,8 @@ export class GameStore {
     const loanInterest = Math.round(econ.loanBalance * 0.02);
 
     const totalUpkeep = animalUpkeep + buildingUpkeep + staffSalaries + loanInterest;
-    econ.currentMonthLedger.animalUpkeep = animalUpkeep + buildingUpkeep;
+    econ.currentMonthLedger.animalUpkeep = animalUpkeep;
+    econ.currentMonthLedger.buildingUpkeep = buildingUpkeep;
     econ.currentMonthLedger.staffSalaries = staffSalaries;
     econ.currentMonthLedger.loanInterest = loanInterest;
 
@@ -766,34 +809,37 @@ export class GameStore {
         ? Math.round(this.guests.reduce((acc, g) => acc + g.happiness, 0) / this.guests.length)
         : 75;
 
-    const speciesScore = Math.min(36, allSpecies.size * 8.5);
-    const animalScore = activeAnimals.length > 0 ? m.animalHappiness * 0.26 : 0;
-    const guestScore = m.guestHappiness * 0.22;
-    const showBonus = Math.min(12, Math.round(bestShowRating * 0.14));
-    const tourGuideBonus = Math.min(8, this.staff.filter((s) => s.role === 'tour_guide').length * 4);
-    const amenityBonus = Math.min(
-      8,
-      new Set(this.buildings.map((b) => BUILDING_CATALOG[b.buildingId].serviceType)).size * 2,
+    // Zoo Rating Formula (0–100):
+    // Animal Happiness (40%) + Guest Happiness (35%) + Species Variety & Appeal (15%) + Cleanliness / No Escapes (10%)
+    const animalScore = activeAnimals.length > 0 ? (m.animalHappiness / 100) * 40 : 0;
+    const guestScore = (m.guestHappiness / 100) * 35;
+
+    let appealSum = 0;
+    for (const sp of allSpecies) {
+      appealSum += ANIMAL_CATALOG[sp]?.guestAppeal ?? 60;
+    }
+    const avgAppeal = allSpecies.size > 0 ? appealSum / allSpecies.size : 0;
+    const showLift = bestShowRating * 0.04;
+    const varietyScore = Math.min(
+      15,
+      allSpecies.size * 2.6 + (avgAppeal / 100) * Math.min(4.5, allSpecies.size * 1.1) + showLift,
     );
-    const escapePenalty = m.escapedCount * 22;
-    const litterPenalty = Math.min(10, Math.floor(this.litter.length / 4));
+
+    const litterPenalty = Math.min(60, this.litter.length * 4);
+    const escapePenalty = m.escapedCount * 45;
+    m.cleanlinessRating = Math.max(0, Math.min(100, Math.round(100 - litterPenalty - escapePenalty)));
+    const cleanlinessScore = (m.cleanlinessRating / 100) * 10;
+
+    m.ratingBreakdown = {
+      animalScore: Math.round(animalScore),
+      guestScore: Math.round(guestScore),
+      varietyScore: Math.round(varietyScore),
+      cleanlinessScore: Math.round(cleanlinessScore),
+    };
 
     m.zooRating = Math.max(
       0,
-      Math.min(
-        100,
-        Math.round(
-          10 +
-            speciesScore +
-            animalScore +
-            guestScore +
-            showBonus +
-            tourGuideBonus +
-            amenityBonus -
-            escapePenalty -
-            litterPenalty,
-        ),
-      ),
+      Math.min(100, Math.round(animalScore + guestScore + varietyScore + cleanlinessScore)),
     );
 
     const sc = this.state.scenario;
@@ -1144,9 +1190,237 @@ export class GameStore {
     this.state.hoveredTile = coord;
   }
 
-  setInspector(target: InspectorTarget): void {
+  setInspector(target: InspectorTarget, keepOverlaps = false): void {
     this.state.inspector = target;
+    if (!target) {
+      this.state.followTarget = null;
+      this.state.overlapCandidates = [];
+      this.lastPickScreenPt = null;
+      this.lastPickCycleIdx = 0;
+    } else if (!keepOverlaps) {
+      this.state.overlapCandidates = [];
+      this.lastPickScreenPt = null;
+      this.lastPickCycleIdx = 0;
+    }
     this.emit();
+  }
+
+  toggleFollowTarget(target: InspectorTarget): void {
+    if (!target) {
+      this.state.followTarget = null;
+      this.emit();
+      return;
+    }
+    const cur = this.state.followTarget;
+    const same =
+      cur &&
+      cur.kind === target.kind &&
+      ((cur.kind === 'animal' && target.kind === 'animal' && cur.animalId === target.animalId) ||
+        (cur.kind === 'guest' && target.kind === 'guest' && cur.guestId === target.guestId) ||
+        (cur.kind === 'staff' && target.kind === 'staff' && cur.staffId === target.staffId));
+    this.state.followTarget = same ? null : target;
+    this.emit();
+  }
+
+  clearFollowTarget(): void {
+    if (!this.state.followTarget) return;
+    this.state.followTarget = null;
+    this.emit();
+  }
+
+  stepFollowCamera(dtSeconds: number): void {
+    const target = this.state.followTarget;
+    if (!target) return;
+
+    let mx: number | null = null;
+    let my: number | null = null;
+    if (target.kind === 'animal') {
+      const a = this.animals.find((x) => x.id === target.animalId);
+      if (a) {
+        mx = a.x;
+        my = a.y;
+      }
+    } else if (target.kind === 'guest') {
+      const g = this.guests.find((x) => x.id === target.guestId);
+      if (g) {
+        mx = g.x;
+        my = g.y;
+      }
+    } else if (target.kind === 'staff') {
+      const s = this.staff.find((x) => x.id === target.staffId);
+      if (s) {
+        mx = s.x;
+        my = s.y;
+      }
+    }
+
+    if (mx === null || my === null) {
+      this.state.followTarget = null;
+      return;
+    }
+
+    const v = mapToViewFloat(mx, my, this.map.width, this.map.height, this.state.mapRotation);
+    const desired = tileFloatToWorldCenter(v.x, v.y);
+    const alpha = 1 - Math.exp(-8.5 * Math.min(dtSeconds, 0.08));
+    this.camera.x += (desired.x - this.camera.x) * alpha;
+    this.camera.y += (desired.y - this.camera.y) * alpha;
+    this.clampCamera();
+  }
+
+  /**
+   * Mobile-first screen-space entity picker with generous touch hitboxes (>= 24px),
+   * automatic overlap candidate detection, and tap-again cycling on the same spot!
+   */
+  pickAndInspectAtScreen(sx: number, sy: number, viewportW: number, viewportH: number): boolean {
+    const rot = this.state.mapRotation;
+    const visualAngle = this.getVisualRotationOffset();
+    const cam = this.camera;
+
+    interface ScoredCandidate {
+      candidate: OverlapCandidate;
+      score: number;
+    }
+    const scored: ScoredCandidate[] = [];
+
+    const projectFloat = (mx: number, my: number, yOffsetWorld = 0): { x: number; y: number } => {
+      const tile = this.map.getTile(Math.floor(mx), Math.floor(my));
+      const elev = tile ? tile.elevation : 0;
+      const v = mapToViewFloat(mx, my, this.map.width, this.map.height, rot);
+      const pos = tileToWorld(v.x - 0.5, v.y - 0.5, elev);
+      return worldToScreen(pos.x, pos.y + HALF_H + yOffsetWorld, cam, viewportW, viewportH, visualAngle);
+    };
+
+    // 1. Animals (generous 30px hitbox centered on body)
+    for (const a of this.animals) {
+      const sp = projectFloat(a.x, a.y, -10);
+      const dist = Math.hypot(sp.x - sx, sp.y - sy);
+      if (dist <= Math.max(30, 26 * cam.zoom)) {
+        scored.push({
+          candidate: {
+            target: { kind: 'animal', animalId: a.id },
+            label: a.name,
+            kindLabel: ANIMAL_CATALOG[a.speciesId]?.shortName ?? 'Animal',
+          },
+          score: dist - 6, // slight priority for moving animals
+        });
+      }
+    }
+
+    // 2. Staff (generous 28px hitbox)
+    for (const s of this.staff) {
+      const sp = projectFloat(s.x, s.y, -12);
+      const dist = Math.hypot(sp.x - sx, sp.y - sy);
+      if (dist <= Math.max(28, 24 * cam.zoom)) {
+        scored.push({
+          candidate: {
+            target: { kind: 'staff', staffId: s.id },
+            label: s.name,
+            kindLabel: STAFF_CATALOG[s.role]?.shortName ?? 'Staff',
+          },
+          score: dist - 4,
+        });
+      }
+    }
+
+    // 3. Guests (generous 26px hitbox)
+    for (const g of this.guests) {
+      const sp = projectFloat(g.x, g.y, -10);
+      const dist = Math.hypot(sp.x - sx, sp.y - sy);
+      if (dist <= Math.max(26, 22 * cam.zoom)) {
+        scored.push({
+          candidate: {
+            target: { kind: 'guest', guestId: g.id },
+            label: g.name,
+            kindLabel: g.ageGroup,
+          },
+          score: dist - 1,
+        });
+      }
+    }
+
+    // 4. Buildings (generous 30px hitbox)
+    for (const b of this.buildings) {
+      const tile = this.map.getTile(b.x, b.y);
+      const v = mapToViewTile(b.x, b.y, this.map.width, this.map.height, rot);
+      const pos = tileToWorld(v.x, v.y, tile?.elevation ?? 0);
+      const sp = worldToScreen(pos.x, pos.y + HALF_H - 10, cam, viewportW, viewportH, visualAngle);
+      const dist = Math.hypot(sp.x - sx, sp.y - sy);
+      if (dist <= Math.max(30, 28 * cam.zoom)) {
+        scored.push({
+          candidate: {
+            target: { kind: 'building', buildingId: b.id },
+            label: BUILDING_CATALOG[b.buildingId]?.shortName ?? 'Building',
+            kindLabel: 'Shop',
+          },
+          score: dist - 2,
+        });
+      }
+    }
+
+    // 5. Exhibit / Tile under tap
+    const tileCoord = pickTileAtScreen(
+      sx,
+      sy,
+      cam,
+      viewportW,
+      viewportH,
+      this.map.width,
+      this.map.height,
+      (x, y) => this.map.getTile(x, y),
+      rot,
+      visualAngle,
+    );
+    if (tileCoord) {
+      const tile = this.map.getTile(tileCoord.x, tileCoord.y);
+      if (tile?.exhibitId) {
+        const ex = this.exhibits.find((e) => e.id === tile.exhibitId);
+        if (ex) {
+          scored.push({
+            candidate: {
+              target: { kind: 'exhibit', exhibitId: ex.id },
+              label: ex.name,
+              kindLabel: ex.isTank ? 'Tank' : 'Exhibit',
+            },
+            score: 26, // behind direct animal/guest hits, selectable via cycle/quick-pick
+          });
+        }
+      }
+    }
+
+    scored.sort((a, b) => a.score - b.score);
+    const candidates = scored.slice(0, 4).map((s) => s.candidate);
+
+    if (candidates.length === 0) {
+      if (tileCoord) {
+        this.setInspector({ kind: 'tile', coord: tileCoord });
+        return true;
+      }
+      this.setInspector(null);
+      return false;
+    }
+
+    // Overlap cycling: tapping the same spot again cycles through overlapping candidates!
+    const isSameSpot =
+      this.lastPickScreenPt !== null &&
+      Math.hypot(this.lastPickScreenPt.x - sx, this.lastPickScreenPt.y - sy) <= 22 &&
+      candidates.length > 1;
+
+    if (isSameSpot) {
+      this.lastPickCycleIdx = (this.lastPickCycleIdx + 1) % candidates.length;
+    } else {
+      this.lastPickCycleIdx = 0;
+    }
+    this.lastPickScreenPt = { x: sx, y: sy };
+
+    const picked = candidates[this.lastPickCycleIdx];
+    this.state.overlapCandidates = candidates.length > 1 ? candidates : [];
+    this.state.inspector = picked.target;
+    // Keep follow camera off unless explicitly toggled for this entity
+    if (this.state.followTarget && this.state.followTarget.kind !== picked.target.kind) {
+      this.state.followTarget = null;
+    }
+    this.emit();
+    return true;
   }
 
   inspectAtTile(coord: TileCoord): void {
@@ -1560,6 +1834,7 @@ export class GameStore {
       );
       if (!econ.unlimitedCash) econ.cash -= p.cost;
       econ.totalSpentConstruction += p.cost;
+      econ.currentMonthLedger.constructionCosts += p.cost;
       this.recomputeExhibits();
       this.notify(`Built ${p.label}!`, 'success');
     } else if (p.kind === 'fence_gate') {
@@ -1571,6 +1846,7 @@ export class GameStore {
       }
       if (!econ.unlimitedCash) econ.cash -= p.cost;
       econ.totalSpentConstruction += p.cost;
+      econ.currentMonthLedger.constructionCosts += p.cost;
       this.recomputeExhibits();
       this.notify(`Placed ${p.label}!`, 'success');
     } else if (p.kind === 'animal') {
@@ -1580,6 +1856,7 @@ export class GameStore {
       const startsAsEgg = Boolean(cfg.hatchedFromEgg);
       this.spawnAnimal(speciesId, p.coord.x + 0.5, p.coord.y + 0.5, tile?.exhibitId ?? null, false, startsAsEgg);
       if (!econ.unlimitedCash) econ.cash -= p.cost;
+      econ.currentMonthLedger.constructionCosts += p.cost;
       this.recomputeExhibits();
       this.notify(
         startsAsEgg
@@ -1596,24 +1873,31 @@ export class GameStore {
       });
       if (!econ.unlimitedCash) econ.cash -= p.cost;
       econ.totalSpentConstruction += p.cost;
+      econ.currentMonthLedger.constructionCosts += p.cost;
       this.recomputeExhibits();
     } else if (p.kind === 'building') {
+      const bId = p.itemId as BuildingId;
       this.buildings.push({
         id: `bldg_${this.entitySeq++}`,
-        buildingId: p.itemId as BuildingId,
+        buildingId: bId,
         x: p.coord.x,
         y: p.coord.y,
         totalVisits: 0,
         totalRevenue: 0,
+        itemPrice: BUILDING_CATALOG[bId]?.pricePerUse ?? 0,
+        monthlyRevenue: 0,
       });
       if (!econ.unlimitedCash) econ.cash -= p.cost;
       econ.totalSpentConstruction += p.cost;
+      econ.currentMonthLedger.constructionCosts += p.cost;
       this.recomputeExhibits();
       this.notify(`Built ${p.label}!`, 'success');
     } else if (p.kind === 'staff') {
       const role = p.itemId as StaffRole;
       const pool = STAFF_NAMES[role];
-      const name = pool[this.staff.length % pool.length];
+      const roleCount = this.staff.filter((s) => s.role === role).length;
+      const baseName = pool[roleCount % pool.length];
+      const name = roleCount >= pool.length ? `${baseName} ${Math.floor(roleCount / pool.length) + 1}` : baseName;
       this.staff.push({
         id: `staff_${this.entitySeq++}`,
         role,
@@ -1625,6 +1909,8 @@ export class GameStore {
         status: 'Ready for duty',
         actionTimer: 0.4,
         assignedExhibitId: null,
+        assignedExhibitIds: [],
+        duties: createDefaultStaffDuties(role),
       });
       if (!econ.unlimitedCash) econ.cash -= p.cost;
       this.refreshMetricsAndObjectives();
@@ -1646,11 +1932,16 @@ export class GameStore {
     isEgg: boolean,
   ): void {
     const id = `animal_${this.entitySeq++}`;
-    const name = `${ANIMAL_NAMES[this.entitySeq % ANIMAL_NAMES.length]}${isBaby ? ' Jr.' : ''}`;
+    const cfg = ANIMAL_CATALOG[speciesId];
+    const sameSpeciesCount = this.animals.filter((a) => a.speciesId === speciesId).length;
+    const name = `${cfg.name} ${sameSpeciesCount + 1}`;
+    // Alternate sex cleanly per species so adopting 2 of any species yields a M/F pair!
+    const sex: 'M' | 'F' = sameSpeciesCount % 2 === 0 ? 'M' : 'F';
     this.animals.push({
       id,
       speciesId,
       name,
+      sex,
       x,
       y,
       targetX: x,
@@ -1662,18 +1953,200 @@ export class GameStore {
       happiness: 76,
       health: 100,
       suitability: 60,
-      privacy: 80,
+      privacy: 84,
+      energy: 88,
+      aiState: isEgg ? 'Incubating' : !exhibitId ? 'Escaped' : cfg.requiresTank ? 'Swimming' : 'Walking',
       ageMonths: isBaby || isEgg ? 0 : 6,
       isBaby,
+      isPregnant: false,
+      pregnancyProgress: 0,
       isEgg,
       eggProgress: isEgg ? 10 : 100,
-      trainingLevel: ANIMAL_CATALOG[speciesId]?.trainableForShows ? 25 : 0,
+      trainingLevel: cfg?.trainableForShows ? 25 : 0,
       isEscaped: !exhibitId,
       isSick: false,
       breedCooldown: 30,
       wanderTimer: 0.8,
       needsCleanCount: 0,
     });
+  }
+
+  renameAnimal(animalId: string, rawName: string): void {
+    const a = this.animals.find((x) => x.id === animalId);
+    const trimmed = rawName.trim().slice(0, 28);
+    if (!a || !trimmed) return;
+    a.name = trimmed;
+    for (const c of this.state.overlapCandidates) {
+      if (c.target.kind === 'animal' && c.target.animalId === animalId) c.label = trimmed;
+    }
+    this.state.hasUnsavedChanges = true;
+    this.notify(`Renamed animal to "${trimmed}".`, 'info');
+    this.emit();
+  }
+
+  releaseAnimalToWild(animalId: string): void {
+    const idx = this.animals.findIndex((a) => a.id === animalId);
+    if (idx < 0) return;
+    const a = this.animals[idx];
+    const cfg = ANIMAL_CATALOG[a.speciesId];
+    this.animals.splice(idx, 1);
+    if (this.state.inspector?.kind === 'animal' && this.state.inspector.animalId === animalId) {
+      this.state.inspector = null;
+      this.state.followTarget = null;
+      this.state.overlapCandidates = [];
+    }
+    this.recomputeExhibits();
+    // Conservation release boosts guest happiness slightly
+    for (const g of this.guests) {
+      g.happiness = Math.min(100, g.happiness + 3);
+    }
+    this.notify(`Released ${a.name} (${cfg.shortName}) back to the wild! Conservation boost!`, 'success');
+    this.emit();
+  }
+
+  startRelocateAnimal(animalId: string): void {
+    const a = this.animals.find((x) => x.id === animalId);
+    if (!a) return;
+    this.state.activeTool = { kind: 'relocate_animal', animalId };
+    this.state.pendingPlacement = null;
+    this.state.followTarget = null;
+    this.notify(`Tap an exhibit or tile to move ${a.name}.`, 'info');
+    this.emit();
+  }
+
+  completeRelocateAnimal(animalId: string, coord: TileCoord): boolean {
+    const a = this.animals.find((x) => x.id === animalId);
+    const tile = this.map.getTile(coord.x, coord.y);
+    if (!a || !tile) return false;
+    const cfg = ANIMAL_CATALOG[a.speciesId];
+    const isWater = TERRAIN_MAP[tile.terrain].isWater;
+    if (cfg.requiresTank && !cfg.isHybrid && !isWater) {
+      this.notify(`Move ${a.name} into a Salt Water Tank tile.`, 'warning');
+      return false;
+    }
+    if (!cfg.requiresTank && isWater) {
+      this.notify(`Move ${a.name} onto dry land.`, 'warning');
+      return false;
+    }
+    a.x = coord.x + 0.5;
+    a.y = coord.y + 0.5;
+    a.targetX = a.x;
+    a.targetY = a.y;
+    a.exhibitId = tile.exhibitId;
+    a.isEscaped = !tile.exhibitId && !cfg.requiresTank;
+    a.aiState = a.isEgg ? 'Incubating' : a.isEscaped ? 'Escaped' : cfg.requiresTank ? 'Swimming' : 'Walking';
+    this.state.activeTool = { kind: 'pan' };
+    this.state.inspector = { kind: 'animal', animalId: a.id };
+    this.state.hasUnsavedChanges = true;
+    this.recomputeExhibits();
+    const ex = tile.exhibitId ? this.exhibits.find((e) => e.id === tile.exhibitId) : null;
+    this.notify(
+      ex ? `Moved ${a.name} to ${ex.name}!` : `Dropped ${a.name} outside an exhibit!`,
+      ex ? 'success' : 'warning',
+    );
+    this.emit();
+    return true;
+  }
+
+  renameStaff(staffId: string, rawName: string): void {
+    const s = this.staff.find((x) => x.id === staffId);
+    const trimmed = rawName.trim().slice(0, 28);
+    if (!s || !trimmed) return;
+    s.name = trimmed;
+    for (const c of this.state.overlapCandidates) {
+      if (c.target.kind === 'staff' && c.target.staffId === staffId) c.label = trimmed;
+    }
+    this.state.hasUnsavedChanges = true;
+    this.notify(`Renamed staff to "${trimmed}".`, 'info');
+    this.emit();
+  }
+
+  toggleStaffDuty(staffId: string, duty: keyof StaffDuties): void {
+    const s = this.staff.find((x) => x.id === staffId);
+    if (!s) return;
+    if (!s.duties) s.duties = createDefaultStaffDuties(s.role);
+    s.duties[duty] = !s.duties[duty];
+    this.state.hasUnsavedChanges = true;
+    this.emit();
+  }
+
+  toggleStaffExhibitAssignment(staffId: string, exhibitId: string): void {
+    const s = this.staff.find((x) => x.id === staffId);
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    if (!s || !ex) return;
+    if (!Array.isArray(s.assignedExhibitIds)) s.assignedExhibitIds = [];
+    const idx = s.assignedExhibitIds.indexOf(exhibitId);
+    if (idx >= 0) {
+      s.assignedExhibitIds.splice(idx, 1);
+      this.notify(`Unassigned ${s.name} from ${ex.name}.`, 'info');
+    } else {
+      s.assignedExhibitIds.push(exhibitId);
+      this.notify(`Assigned ${s.name} to ${ex.name}!`, 'success');
+    }
+    s.assignedExhibitId = s.assignedExhibitIds[0] ?? null;
+    this.state.hasUnsavedChanges = true;
+    this.emit();
+  }
+
+  startRelocateStaff(staffId: string): void {
+    const s = this.staff.find((x) => x.id === staffId);
+    if (!s) return;
+    this.state.activeTool = { kind: 'relocate_staff', staffId };
+    this.state.pendingPlacement = null;
+    this.state.followTarget = null;
+    this.notify(`Tap any dry tile to drop ${s.name}.`, 'info');
+    this.emit();
+  }
+
+  completeRelocateStaff(staffId: string, coord: TileCoord): boolean {
+    const s = this.staff.find((x) => x.id === staffId);
+    const tile = this.map.getTile(coord.x, coord.y);
+    if (!s || !tile) return false;
+    if (TERRAIN_MAP[tile.terrain].isWater) {
+      this.notify(`Drop ${s.name} on dry land or walkways.`, 'warning');
+      return false;
+    }
+    s.x = coord.x + 0.5;
+    s.y = coord.y + 0.5;
+    s.targetX = s.x;
+    s.targetY = s.y;
+    s.actionTimer = 0.2;
+    this.state.activeTool = { kind: 'pan' };
+    this.state.inspector = { kind: 'staff', staffId: s.id };
+    this.state.hasUnsavedChanges = true;
+    this.notify(`Dropped ${s.name} at new post!`, 'success');
+    this.emit();
+    return true;
+  }
+
+  startAssignStaffExhibit(staffId: string): void {
+    const s = this.staff.find((x) => x.id === staffId);
+    if (!s) return;
+    this.state.activeTool = { kind: 'assign_staff_exhibit', staffId };
+    this.state.pendingPlacement = null;
+    this.state.followTarget = null;
+    this.notify(`Tap exhibits on the map to assign or unassign ${s.name}.`, 'info');
+    this.emit();
+  }
+
+  handleSpecialToolTap(coord: TileCoord): boolean {
+    const tool = this.state.activeTool;
+    if (tool.kind === 'relocate_animal') {
+      return this.completeRelocateAnimal(tool.animalId, coord);
+    }
+    if (tool.kind === 'relocate_staff') {
+      return this.completeRelocateStaff(tool.staffId, coord);
+    }
+    if (tool.kind === 'assign_staff_exhibit') {
+      const tile = this.map.getTile(coord.x, coord.y);
+      if (!tile?.exhibitId) {
+        this.notify('Tap inside an Exhibit or Tank to toggle assignment.', 'warning');
+        return false;
+      }
+      this.toggleStaffExhibitAssignment(tool.staffId, tile.exhibitId);
+      return true;
+    }
+    return false;
   }
 
   adjustExhibitTankDepth(exhibitId: string, delta: number): void {
@@ -1729,6 +2202,7 @@ export class GameStore {
     a.targetX = a.x;
     a.targetY = a.y;
     a.isEscaped = false;
+    a.aiState = cfg.requiresTank ? 'Swimming' : 'Walking';
     a.exhibitId = targetEx.id;
     this.recomputeExhibits();
     this.notify(`${a.name} safely returned to ${targetEx.name}!`, 'success');
@@ -1743,8 +2217,10 @@ export class GameStore {
     this.animals.splice(idx, 1);
     this.state.economy.cash += refund;
     this.state.inspector = null;
+    this.state.followTarget = null;
+    this.state.overlapCandidates = [];
     this.recomputeExhibits();
-    this.notify(`Released ${a.name} (+$${refund.toLocaleString()} grant)`, 'info');
+    this.notify(`Sold ${a.name} (+$${refund.toLocaleString()})`, 'info');
     this.emit();
   }
 
@@ -1753,6 +2229,15 @@ export class GameStore {
     if (idx < 0) return;
     const removed = this.staff.splice(idx, 1)[0];
     this.state.inspector = null;
+    this.state.followTarget = null;
+    this.state.overlapCandidates = [];
+    if (
+      (this.state.activeTool.kind === 'relocate_staff' ||
+        this.state.activeTool.kind === 'assign_staff_exhibit') &&
+      this.state.activeTool.staffId === staffId
+    ) {
+      this.state.activeTool = { kind: 'pan' };
+    }
     this.refreshMetricsAndObjectives();
     this.notify(`Dismissed ${removed.name}`, 'info');
     this.emit();
@@ -1765,6 +2250,7 @@ export class GameStore {
     const refund = Math.round((BUILDING_CATALOG[b.buildingId]?.cost ?? 100) * 0.4);
     this.state.economy.cash += refund;
     this.state.inspector = null;
+    this.state.overlapCandidates = [];
     this.recomputeExhibits();
     this.notify(`Demolished building (+$${refund})`, 'info');
     this.emit();

@@ -26,6 +26,8 @@ export function evaluateSpeciesSuitability(
 
   // 1. Terrain / Tank Mix Score (0..38)
   let terrainOverlap = 0;
+  let dominantMissingTerrain: { name: string; deficit: number; pctNow: number; pctGoal: number } | null =
+    null;
   for (const [terrainKey, idealRatio] of Object.entries(cfg.terrainMix) as [
     TerrainType,
     number,
@@ -34,13 +36,39 @@ export function evaluateSpeciesSuitability(
     const actualRatio = actualCount / totalTiles;
     terrainOverlap += Math.min(actualRatio, idealRatio);
 
-    if (actualRatio + 0.14 < idealRatio) {
+    const deficit = idealRatio - actualRatio;
+    if (deficit > 0.14) {
       const tName = TERRAIN_MAP[terrainKey].name;
       const pctNow = Math.round(actualRatio * 100);
       const pctGoal = Math.round(idealRatio * 100);
-      tips.push(`Add more ${tName} (${pctNow}% now, wants ~${pctGoal}%).`);
+      if (!dominantMissingTerrain || deficit > dominantMissingTerrain.deficit) {
+        dominantMissingTerrain = { name: tName, deficit, pctNow, pctGoal };
+      }
+      tips.push(`Add more ${tName} terrain (${pctNow}% now, wants ~${pctGoal}%).`);
     }
   }
+
+  // Classic 2003 diagnostic: flag unwanted excess terrain ("Too much Grass terrain; add more Savannah")
+  for (const [terrainKey, count] of Object.entries(exhibit.terrainCounts) as [
+    TerrainType,
+    number,
+  ][]) {
+    if (!count) continue;
+    const actualRatio = count / totalTiles;
+    const idealRatio = cfg.terrainMix[terrainKey] ?? 0;
+    if (actualRatio - idealRatio >= 0.22) {
+      const excessName = TERRAIN_MAP[terrainKey].name;
+      if (dominantMissingTerrain) {
+        tips.unshift(
+          `Too much ${excessName} terrain; add more ${dominantMissingTerrain.name}.`,
+        );
+      } else {
+        tips.push(`Too much ${excessName} terrain (${Math.round(actualRatio * 100)}%).`);
+      }
+      break;
+    }
+  }
+
   let terrainScore = Math.round(Math.min(1, terrainOverlap) * 38);
 
   // Marine Mania: Tank depth & water cleanliness checks
@@ -66,7 +94,7 @@ export function evaluateSpeciesSuitability(
   const spaceRatio = Math.min(1, totalTiles / Math.max(1, requiredTiles));
   const spaceScore = Math.round(spaceRatio * 16);
   if (totalTiles < requiredTiles) {
-    tips.push(`${cfg.shortName} feels cramped (${totalTiles} tiles, needs ${requiredTiles}+).`);
+    tips.push(`Exhibit is too crowded (${totalTiles} tiles, needs ${requiredTiles}+ for ${countForCalc}).`);
   }
 
   // 3. Foliage / Coral Enrichment Score (0..14)
@@ -76,7 +104,7 @@ export function evaluateSpeciesSuitability(
     const idealEnrich = Math.max(1, countForCalc);
     foliageScore = Math.round(Math.min(1, marineEnrich / idealEnrich) * 14);
     if (marineEnrich < idealEnrich) {
-      tips.push('Add Coral Reef, Buoy Toys, or Show Hoops to enrich this tank.');
+      tips.push('Not enough tank enrichment — add Coral Reef, Buoy Toys, or Show Hoops.');
     }
   } else {
     let preferredFoliageCount = 0;
@@ -90,7 +118,7 @@ export function evaluateSpeciesSuitability(
     foliageScore = Math.round(foliageRatio * 14);
     if (foliageRatio < 0.85) {
       const wantedName = SCENERY_CATALOG[cfg.preferredFoliage[0]].name;
-      tips.push(`Plant more ${wantedName} (${preferredFoliageCount}/${idealFoliage}).`);
+      tips.push(`Not enough foliage — plant more ${wantedName} (${preferredFoliageCount}/${idealFoliage}).`);
     }
   }
 
@@ -101,9 +129,9 @@ export function evaluateSpeciesSuitability(
     const cleanBonus = exhibit.waterCleanliness >= 75 ? 6 : exhibit.waterCleanliness >= 50 ? 3 : 0;
     shelterScore = (hasFilter ? 6 : 0) + cleanBonus;
     if (!hasFilter) {
-      tips.push('Install a Tank Water Filter to keep seawater sparkling clean.');
+      tips.push('Needs a Tank Water Filter to keep seawater sparkling clean.');
     } else if (exhibit.waterCleanliness < 70) {
-      tips.push('Tank water is murky — hire a Marine Specialist or add another Water Filter.');
+      tips.push('Tank water is murky — assign a Marine Specialist or add another Water Filter.');
     }
   } else {
     const hasRequiredShelter = cfg.requiredShelters.some((s) => exhibit.shelters.includes(s));
@@ -111,7 +139,7 @@ export function evaluateSpeciesSuitability(
     shelterScore = hasRequiredShelter ? 12 : hasAnyShelter ? 6 : 0;
     if (!hasRequiredShelter) {
       const wantedShelter = SCENERY_CATALOG[cfg.requiredShelters[0]].name;
-      tips.push(`Place a ${wantedShelter} for shade and privacy.`);
+      tips.push(`Needs a ${wantedShelter} shelter for shade and privacy.`);
     }
   }
 
@@ -147,7 +175,7 @@ export function evaluateSpeciesSuitability(
     tips.push(
       cfg.requiresTank
         ? 'Add a Tank Portal so Marine Specialists can feed and train.'
-        : 'Add a Zookeeper Gate so staff can enter this exhibit.',
+        : 'Add an Exhibit Gate so Zookeepers can enter and care for animals.',
     );
   }
   if (exhibit.minFenceStrength < cfg.minFenceStrength) {
@@ -162,7 +190,7 @@ export function evaluateSpeciesSuitability(
           : cfg.minFenceStrength === 3
             ? FENCE_CATALOG.high_chainlink.name
             : FENCE_CATALOG.wooden_post.name;
-    tips.push(`Barrier too weak for ${cfg.shortName} — upgrade to ${minNeededName}.`);
+    tips.push(`Fence is too weak for ${cfg.shortName} — upgrade to ${minNeededName}.`);
   }
   if (cfg.requiresElectricFence && (!exhibit.isElectrified || !exhibit.isPowered)) {
     fenceScore = 0;
@@ -174,7 +202,7 @@ export function evaluateSpeciesSuitability(
   }
   if (exhibit.damagedFenceCount > 0) {
     fenceScore = Math.max(0, fenceScore - 2);
-    tips.push('Damaged barrier detected — Maintenance Worker or Scientist needed.');
+    tips.push('Fence is damaged — Maintenance Worker needed to repair.');
   }
   fenceScore = Math.max(0, fenceScore);
 
@@ -195,10 +223,10 @@ export function evaluateSpeciesSuitability(
     tips.push(`${cfg.shortName} is stressed by incompatible species in this exhibit!`);
   } else if (sameSpeciesCount > 0 && sameSpeciesCount < cfg.idealGroupMin) {
     socialScore = 3;
-    tips.push(`${cfg.shortName} prefers a group of ${cfg.idealGroupMin}+ (social bonus).`);
+    tips.push(`${cfg.shortName} is lonely — prefers a group of ${cfg.idealGroupMin}+.`);
   } else if (sameSpeciesCount > cfg.idealGroupMax) {
     socialScore = 2;
-    tips.push(`Too many ${cfg.shortName}s together (ideal max ${cfg.idealGroupMax}).`);
+    tips.push(`Exhibit is too crowded with ${cfg.shortName}s (ideal max ${cfg.idealGroupMax}).`);
   }
 
   let rawScore =
@@ -232,7 +260,7 @@ export function evaluateSpeciesSuitability(
     spaceScore,
     fenceScore,
     socialScore,
-    tips: tips.slice(0, 4),
+    tips: tips.slice(0, 6),
   };
 }
 

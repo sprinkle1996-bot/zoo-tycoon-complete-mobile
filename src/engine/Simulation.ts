@@ -1,4 +1,4 @@
-import { ANIMAL_CATALOG, BUILDING_CATALOG, FENCE_CATALOG } from '../data/catalog';
+import { ALL_ANIMALS, ANIMAL_CATALOG, BUILDING_CATALOG, FENCE_CATALOG } from '../data/catalog';
 import { TERRAIN_MAP } from '../data/terrain';
 import type {
   AnimalEntity,
@@ -6,37 +6,21 @@ import type {
   ExhibitInfo,
   FenceId,
   GuestEntity,
+  GuestThought,
   LitterItem,
   PlacedBuilding,
+  StaffDuties,
   StaffEntity,
+  StaffRole,
 } from '../types/entities';
 import type { CardinalEdge, TileCoord } from '../types/grid';
 import { restoreExhibitPower, setSymmetricFence } from './ExhibitManager';
 import type { TileMap } from './TileMap';
 
-const GUEST_FIRST_NAMES = [
-  'Maya',
-  'Liam',
-  'Chloe',
-  'Noah',
-  'Sofia',
-  'Lucas',
-  'Aria',
-  'Ethan',
-  'Zoe',
-  'Owen',
-  'Nora',
-  'Caleb',
-  'Mila',
-  'Leo',
-  'Hannah',
-  'Sam',
-];
-
 const SHIRT_COLORS = ['#d9534f', '#3b82c4', '#e6a23c', '#53a653', '#c96bb8', '#3da6a6'];
 const HAT_COLORS = ['#f3e2b8', '#425870', '#8c5332', '#2f633c', '#d4823b'];
 
-const MAX_ACTIVE_GUESTS = 64;
+const MAX_ACTIVE_GUESTS = 96;
 
 export interface SimCallbacks {
   onRevenue: (kind: 'admissions' | 'concessions' | 'gifts', amount: number) => void;
@@ -45,8 +29,37 @@ export interface SimCallbacks {
   onExhibitsDirty: () => void;
 }
 
+export function createDefaultStaffDuties(role: StaffRole): StaffDuties {
+  return {
+    feedAnimals: role === 'zookeeper' || role === 'scientist' || role === 'marine_specialist',
+    cleanExhibits: role === 'zookeeper' || role === 'scientist' || role === 'marine_specialist',
+    healAnimals: role === 'zookeeper' || role === 'scientist' || role === 'marine_specialist',
+    sweepTrash: role === 'maintenance',
+    repairFences: role === 'maintenance' || role === 'scientist',
+    emptyBins: role === 'maintenance',
+    hatchEggs: role === 'scientist',
+    trainAnimals: role === 'marine_specialist',
+    leadTours: role === 'tour_guide',
+  };
+}
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+function pushGuestThought(
+  g: GuestEntity,
+  text: string,
+  dateLabel: string,
+  tone: GuestThought['tone'] = 'neutral',
+): void {
+  g.thought = text;
+  if (!Array.isArray(g.thoughts)) g.thoughts = [];
+  if (g.thoughts[0]?.text === text) return;
+  g.thoughts.unshift({ text, date: dateLabel, tone });
+  if (g.thoughts.length > 14) {
+    g.thoughts.length = 14;
+  }
 }
 
 function moveToward(
@@ -83,13 +96,23 @@ export class SimulationEngine {
     litter: LitterItem[],
     admissionPrice: number,
     zooRating: number,
+    dateLabel: string,
     callbacks: SimCallbacks,
   ): void {
-    this.updateExhibitsAndShows(dt, exhibits, animals, guests, callbacks);
-    this.updateAnimals(dt, map, exhibits, animals, litter, callbacks);
-    this.updateGuestSpawning(dt, map, animals, guests, admissionPrice, zooRating, callbacks);
-    this.updateGuests(dt, map, exhibits, animals, guests, buildings, litter, callbacks);
-    this.updateStaff(dt, map, exhibits, animals, guests, staff, litter, callbacks);
+    this.updateExhibitsAndShows(dt, exhibits, animals, guests, dateLabel, callbacks);
+    this.updateAnimals(dt, map, exhibits, animals, guests, litter, callbacks);
+    this.updateGuestSpawning(
+      dt,
+      map,
+      animals,
+      guests,
+      admissionPrice,
+      zooRating,
+      dateLabel,
+      callbacks,
+    );
+    this.updateGuests(dt, map, exhibits, animals, guests, buildings, litter, dateLabel, callbacks);
+    this.updateStaff(dt, map, exhibits, animals, guests, staff, buildings, litter, dateLabel, callbacks);
   }
 
   private updateExhibitsAndShows(
@@ -97,6 +120,7 @@ export class SimulationEngine {
     exhibits: ExhibitInfo[],
     animals: readonly AnimalEntity[],
     guests: GuestEntity[],
+    dateLabel: string,
     callbacks: SimCallbacks,
   ): void {
     for (const ex of exhibits) {
@@ -113,13 +137,18 @@ export class SimulationEngine {
             ex.showActiveTimer = Math.max(0, ex.showActiveTimer - dt);
           } else if (Math.random() < dt * 0.06) {
             ex.showActiveTimer = 9;
-            // Delight nearby guests and collect show seat bonus
             let spectators = 0;
             const center = ex.tiles[Math.floor(ex.tiles.length / 2)];
             for (const g of guests) {
               if (center && Math.hypot(g.x - center.x, g.y - center.y) <= 12) {
                 g.happiness = clamp(g.happiness + 12 + ex.showRating * 0.1, 0, 100);
-                g.thought = `Amazing Marine Show! (${ex.showRating}% rating!)`;
+                g.fun = clamp(g.fun + 24, 0, 100);
+                pushGuestThought(
+                  g,
+                  `Amazing Marine Show in ${ex.name}! (${ex.showRating}% rating!)`,
+                  dateLabel,
+                  'good',
+                );
                 spectators++;
               }
             }
@@ -169,6 +198,7 @@ export class SimulationEngine {
     map: TileMap,
     exhibits: readonly ExhibitInfo[],
     animals: AnimalEntity[],
+    guests: readonly GuestEntity[],
     litter: LitterItem[],
     callbacks: SimCallbacks,
   ): void {
@@ -182,36 +212,63 @@ export class SimulationEngine {
 
       // Dinosaur Digs Egg Incubation State
       if (animal.isEgg) {
+        animal.aiState = 'Incubating';
         const passiveRate = exhibit && exhibit.incubatorCount > 0 ? 2.4 : 0.45;
         animal.eggProgress = clamp(animal.eggProgress + dt * passiveRate, 0, 100);
         if (animal.eggProgress >= 100) {
           animal.isEgg = false;
           animal.isBaby = true;
           animal.ageMonths = 0;
-          callbacks.onNotify(`A ${cfg.name} hatched from its egg!`, 'success');
+          animal.aiState = 'Walking';
+          callbacks.onNotify(`${animal.name} (${cfg.name}) hatched from its egg!`, 'success');
           callbacks.onExhibitsDirty();
         }
         continue;
       }
 
-      // Needs decay
-      animal.hunger = clamp(animal.hunger - dt * 0.42, 0, 100);
-      animal.thirst = clamp(animal.thirst - dt * (cfg.requiresTank ? 0.08 : 0.48), 0, 100);
+      // 1. Hunger & Thirst decay
+      animal.hunger = clamp(animal.hunger - dt * 0.4, 0, 100);
+      animal.thirst = clamp(animal.thirst - dt * (cfg.requiresTank ? 0.06 : 0.44), 0, 100);
 
       if (cfg.requiresTank) {
         animal.thirst = 100;
       } else if (exhibit && (exhibit.terrainCounts.fresh_water ?? 0) > 0) {
-        animal.thirst = clamp(animal.thirst + dt * 0.36, 0, 100);
+        if (animal.thirst < 78) {
+          animal.thirst = clamp(animal.thirst + dt * 0.9, 0, 100);
+        } else {
+          animal.thirst = clamp(animal.thirst + dt * 0.3, 0, 100);
+        }
       }
 
+      // 2. Privacy / Crowding (affected by staring guests + shelter availability)
       const hasShelter = exhibit
         ? cfg.requiresTank
           ? exhibit.filterCount > 0
           : exhibit.shelters.length > 0
         : false;
-      animal.privacy = clamp(animal.privacy + (hasShelter ? dt * 0.4 : -dt * 0.2), 15, 100);
+      let nearbyGuests = 0;
+      for (const g of guests) {
+        if (Math.hypot(g.x - animal.x, g.y - animal.y) <= 5.2) nearbyGuests++;
+      }
+      const crowdStress = !hasShelter && nearbyGuests >= 2 ? nearbyGuests * 0.35 : 0;
+      const privacyDelta = hasShelter ? 0.45 - Math.max(0, nearbyGuests - 5) * 0.08 : -0.18 - crowdStress;
+      animal.privacy = clamp(animal.privacy + privacyDelta * dt, 10, 100);
 
-      // Health logic (including murky water check for Marine Mania)
+      // 3. Energy / Rest cycle
+      const isSleeping = animal.aiState === 'Sleeping';
+      if (isSleeping) {
+        animal.energy = clamp(animal.energy + dt * (hasShelter ? 5.2 : 3.6), 0, 100);
+        if (animal.energy >= 82) {
+          animal.aiState = cfg.requiresTank ? 'Swimming' : 'Walking';
+        }
+      } else {
+        animal.energy = clamp(animal.energy - dt * 0.34, 0, 100);
+        if (animal.energy < 26 && !animal.isEscaped) {
+          animal.aiState = 'Sleeping';
+        }
+      }
+
+      // 4. Health logic (starving, dehydrated, dirty waste, or murky water)
       const wasteNearby = litter.filter(
         (l) => l.isAnimalWaste && Math.hypot(l.x - animal.x, l.y - animal.y) < 5,
       ).length;
@@ -223,19 +280,35 @@ export class SimulationEngine {
         animal.health = clamp(animal.health + dt * 0.14, 0, 100);
       }
 
-      // Happiness trends smoothly toward suitability + needs
+      // 5. Weighted Happiness (Suitability 38%, Hunger 17%, Thirst 13%, Health 14%, Privacy 10%, Energy 8%)
       const targetHappiness = animal.isEscaped
-        ? 25
-        : animal.suitability * 0.52 +
-          animal.hunger * 0.18 +
-          animal.thirst * 0.12 +
-          animal.health * 0.12 +
-          animal.privacy * 0.06;
+        ? 22
+        : animal.suitability * 0.38 +
+          animal.hunger * 0.17 +
+          animal.thirst * 0.13 +
+          animal.health * 0.14 +
+          animal.privacy * 0.1 +
+          animal.energy * 0.08;
       animal.happiness = clamp(
-        animal.happiness + (targetHappiness - animal.happiness) * Math.min(1, dt * 0.38),
+        animal.happiness + (targetHappiness - animal.happiness) * Math.min(1, dt * 0.42),
         0,
         100,
       );
+
+      // 6. Live AI State assignment
+      if (animal.isEscaped) {
+        animal.aiState = 'Escaped';
+      } else if (animal.happiness < 34) {
+        animal.aiState = 'Angry';
+      } else if (animal.aiState !== 'Sleeping' && animal.aiState !== 'Eating') {
+        if (animal.thirst < 55 && exhibit && (exhibit.terrainCounts.fresh_water ?? 0) > 0 && !cfg.requiresTank) {
+          animal.aiState = 'Drinking';
+        } else if (animal.happiness >= 78 && animal.energy >= 55 && exhibit && (exhibit.toyCount > 0 || exhibit.animalIds.length >= 2)) {
+          animal.aiState = Math.sin(animal.wanderTimer * 2) > 0.3 ? 'Playing' : cfg.requiresTank ? 'Swimming' : 'Walking';
+        } else {
+          animal.aiState = cfg.requiresTank ? 'Swimming' : 'Walking';
+        }
+      }
 
       // Gentle passive show training practice if hoop/buoy is in the tank
       if (cfg.trainableForShows && exhibit && (exhibit.hoopCount > 0 || exhibit.toyCount > 0)) {
@@ -248,7 +321,7 @@ export class SimulationEngine {
         !cfg.requiresTank &&
         !animal.isEscaped &&
         Math.random() < dt * 0.014 &&
-        litter.length < 40
+        litter.length < 44
       ) {
         litter.push({
           id: `waste_${this.litterIdSeq++}`,
@@ -258,11 +331,18 @@ export class SimulationEngine {
         });
       }
 
-      // Dinosaur Digs: Electrified fence power flicker & extreme escape risk
+      // 7. Fence wear, Dinosaur Digs power flicker & escape risk
       if (exhibit && !animal.isEscaped) {
         const weakFence = exhibit.minFenceStrength < cfg.minFenceStrength;
-        const missingElectric = Boolean(cfg.requiresElectricFence && (!exhibit.isElectrified || !exhibit.isPowered));
-        const agitated = animal.happiness < 40;
+        const missingElectric = Boolean(
+          cfg.requiresElectricFence && (!exhibit.isElectrified || !exhibit.isPowered),
+        );
+        const agitated = animal.happiness < 42;
+
+        // Ambient gentle fence wear so Maintenance Workers have meaningful upkeep work
+        if (Math.random() < dt * 0.008) {
+          this.damageExhibitFence(map, exhibit, 4, callbacks);
+        }
 
         // Rare power surge if dinosaur is unhappy inside an electrified exhibit
         if (
@@ -275,26 +355,41 @@ export class SimulationEngine {
           this.tripExhibitPower(map, exhibit, callbacks);
         }
 
-        if ((weakFence || missingElectric || agitated) && Math.random() < dt * cfg.escapeRisk * 0.1) {
-          this.damageExhibitFence(map, exhibit, missingElectric ? 28 : weakFence ? 18 : 10, callbacks);
+        if ((weakFence || missingElectric || agitated) && Math.random() < dt * cfg.escapeRisk * 0.11) {
+          this.damageExhibitFence(
+            map,
+            exhibit,
+            missingElectric ? 28 : weakFence ? 18 : 12,
+            callbacks,
+          );
         }
       } else if (!exhibit && !animal.isEscaped && !cfg.requiresTank) {
         animal.isEscaped = true;
-        callbacks.onNotify(`${cfg.name} escaped its exhibit!`, 'error');
+        animal.aiState = 'Escaped';
+        callbacks.onNotify(`${animal.name} (${cfg.name}) escaped its exhibit!`, 'error');
       }
 
-      // Breeding check for happy adult pairs
+      // 8. Pregnancy & Breeding cycle
       if (animal.breedCooldown > 0) {
         animal.breedCooldown = Math.max(0, animal.breedCooldown - dt);
       }
-      if (
+      if (animal.isPregnant) {
+        animal.pregnancyProgress = clamp(animal.pregnancyProgress + dt * 4.5, 0, 100);
+        if (animal.pregnancyProgress >= 100) {
+          animal.isPregnant = false;
+          animal.pregnancyProgress = 0;
+          animal.breedCooldown = 95;
+          callbacks.onBirth(animal.speciesId, animal.x, animal.y, exhibit?.id ?? null);
+        }
+      } else if (
         exhibit &&
+        animal.sex === 'F' &&
         !animal.isBaby &&
         !animal.isEscaped &&
         animal.breedCooldown <= 0 &&
         animal.suitability >= 70 &&
         animal.happiness >= 75 &&
-        Math.random() < dt * 0.012
+        Math.random() < dt * 0.014
       ) {
         const peers = animals.filter(
           (a) =>
@@ -303,16 +398,18 @@ export class SimulationEngine {
             !a.isEscaped &&
             !a.isEgg,
         );
-        const adultPeers = peers.filter((a) => !a.isBaby);
+        const hasAdultMale = peers.some((a) => !a.isBaby && a.sex === 'M');
         const maxRoom = Math.floor(exhibit.tiles.length / Math.max(4, cfg.minSpacePerAnimal));
-        if (adultPeers.length >= 2 && peers.length < Math.min(cfg.idealGroupMax + 1, maxRoom)) {
-          animal.breedCooldown = 90;
-          for (const p of adultPeers) p.breedCooldown = 90;
-          callbacks.onBirth(animal.speciesId, animal.x, animal.y, exhibit.id);
+        if (hasAdultMale && peers.length < Math.min(cfg.idealGroupMax + 1, maxRoom)) {
+          animal.isPregnant = true;
+          animal.pregnancyProgress = 5;
+          callbacks.onNotify(`${animal.name} (${cfg.shortName}) is expecting offspring!`, 'info');
         }
       }
 
-      // Movement & swimming
+      // 9. Movement & swimming (pauses while Sleeping)
+      if (animal.aiState === 'Sleeping') continue;
+
       animal.wanderTimer -= dt;
       const prevX = animal.x;
       const speed = animal.isEscaped
@@ -328,6 +425,9 @@ export class SimulationEngine {
       }
 
       if (arrived && animal.wanderTimer <= 0) {
+        if (animal.aiState === 'Eating') {
+          animal.aiState = cfg.requiresTank ? 'Swimming' : 'Walking';
+        }
         animal.wanderTimer = cfg.requiresTank ? 0.6 + Math.random() * 1.4 : 1.4 + Math.random() * 2.6;
         if (exhibit && !animal.isEscaped && exhibit.tiles.length > 0) {
           const candidates = exhibit.tiles.filter((tc) => {
@@ -403,6 +503,8 @@ export class SimulationEngine {
           if (nextHealth <= 0) {
             callbacks.onNotify(`A fence broke in ${exhibit.name}!`, 'error');
             callbacks.onExhibitsDirty();
+          } else if (nextHealth < 55 && seg.health >= 55) {
+            callbacks.onExhibitsDirty();
           }
           return;
         }
@@ -417,19 +519,23 @@ export class SimulationEngine {
     guests: GuestEntity[],
     admissionPrice: number,
     zooRating: number,
+    dateLabel: string,
     callbacks: SimCallbacks,
   ): void {
     if (guests.length >= MAX_ACTIVE_GUESTS) return;
 
-    const speciesCount = new Set(
-      animals.filter((a) => !a.isEscaped && !a.isEgg).map((a) => a.speciesId),
-    ).size;
-    const fairPrice = 15 + speciesCount * 6.5 + zooRating * 0.26;
+    const speciesList = Array.from(
+      new Set(animals.filter((a) => !a.isEscaped && !a.isEgg).map((a) => a.speciesId)),
+    );
+    const speciesCount = speciesList.length;
+    const fairPrice = 15 + speciesCount * 6.5 + zooRating * 0.28;
     const priceFactor =
-      admissionPrice <= fairPrice ? 1 : Math.max(0.15, fairPrice / admissionPrice);
+      admissionPrice <= fairPrice ? 1.05 : Math.max(0.15, fairPrice / admissionPrice);
 
-    const baseInterval = speciesCount === 0 ? 7.0 : Math.max(1.4, 5.0 - speciesCount * 0.6);
-    const interval = baseInterval / priceFactor;
+    // Higher Zoo Rating organically increases guest spawn rate at the entrance
+    const ratingBoost = 0.65 + (zooRating / 100) * 1.15;
+    const baseInterval = speciesCount === 0 ? 6.4 : Math.max(1.1, 4.6 - speciesCount * 0.45);
+    const interval = baseInterval / (priceFactor * ratingBoost);
 
     this.guestSpawnTimer += dt;
     if (this.guestSpawnTimer < interval) return;
@@ -437,31 +543,57 @@ export class SimulationEngine {
 
     const ex = map.entranceCenter.x;
     const ey = map.entranceCenter.y;
-    const id = `guest_${this.guestIdSeq++}`;
-    const name = `${GUEST_FIRST_NAMES[this.guestIdSeq % GUEST_FIRST_NAMES.length]} #${this.guestIdSeq}`;
+    const seq = this.guestIdSeq++;
+    const id = `guest_${seq}`;
+    const name = `Guest ${seq}`;
+    const ageGroup: 'Adult' | 'Child' = seq % 3 === 0 ? 'Child' : 'Adult';
+    const favoritePool = speciesList.length > 0 ? speciesList : ALL_ANIMALS.map((a) => a.id);
+    const favoriteAnimal = favoritePool[seq % favoritePool.length];
 
-    guests.push({
+    let initialHappiness = 76;
+    let initialThought = 'Excited to explore the zoo!';
+    let initialTone: GuestThought['tone'] = 'good';
+    if (admissionPrice <= Math.max(15, fairPrice * 0.88)) {
+      initialHappiness = 84;
+      initialThought = 'Admission is a great value!';
+      initialTone = 'good';
+    } else if (admissionPrice > fairPrice + 10) {
+      initialHappiness = 56;
+      initialThought = `Admission ($${admissionPrice}) feels a bit expensive.`;
+      initialTone = 'bad';
+    }
+
+    const guest: GuestEntity = {
       id,
       name,
+      ageGroup,
+      favoriteAnimal,
       x: ex + 0.5,
       y: ey + 0.5,
       targetX: ex + 0.5,
       targetY: Math.max(2, ey - 3) + 0.5,
-      shirtColor: SHIRT_COLORS[this.guestIdSeq % SHIRT_COLORS.length],
-      hatColor: HAT_COLORS[this.guestIdSeq % HAT_COLORS.length],
-      hunger: 72 + Math.random() * 25,
-      thirst: 70 + Math.random() * 25,
+      shirtColor: SHIRT_COLORS[seq % SHIRT_COLORS.length],
+      hatColor: HAT_COLORS[seq % HAT_COLORS.length],
+      hunger: 74 + Math.random() * 24,
+      thirst: 72 + Math.random() * 24,
       restroom: 78 + Math.random() * 20,
-      energy: 82 + Math.random() * 18,
-      happiness: admissionPrice > fairPrice + 12 ? 58 : 78,
-      cash: 55 + Math.floor(Math.random() * 65),
-      thought: 'Excited to explore the park!',
+      energy: 84 + Math.random() * 16,
+      fun: 64 + Math.random() * 20,
+      happiness: initialHappiness,
+      cash: ageGroup === 'Child' ? 35 + Math.floor(Math.random() * 35) : 65 + Math.floor(Math.random() * 75),
+      moneySpent: admissionPrice,
+      inventory: [],
+      visitedExhibits: [],
+      thought: initialThought,
+      thoughts: [{ text: initialThought, date: dateLabel, tone: initialTone }],
       timeInPark: 0,
       leaving: false,
       seenSpecies: [],
       moveTimer: 0,
-    });
+      decisionTimer: 1.5,
+    };
 
+    guests.push(guest);
     callbacks.onRevenue('admissions', admissionPrice);
   }
 
@@ -473,45 +605,91 @@ export class SimulationEngine {
     guests: GuestEntity[],
     buildings: readonly PlacedBuilding[],
     litter: LitterItem[],
+    dateLabel: string,
     callbacks: SimCallbacks,
   ): void {
     const escapedAnimals = animals.filter((a) => a.isEscaped);
+    const walkwayLitterCount = litter.filter((l) => !l.isAnimalWaste).length;
 
     for (let i = guests.length - 1; i >= 0; i--) {
       const g = guests[i];
       g.timeInPark += dt;
-      g.hunger = clamp(g.hunger - dt * 0.5, 0, 100);
-      g.thirst = clamp(g.thirst - dt * 0.6, 0, 100);
-      g.restroom = clamp(g.restroom - dt * 0.45, 0, 100);
-      g.energy = clamp(g.energy - dt * 0.32, 0, 100);
+      g.hunger = clamp(g.hunger - dt * 0.48, 0, 100);
+      g.thirst = clamp(g.thirst - dt * 0.56, 0, 100);
+      g.restroom = clamp(g.restroom - dt * 0.42, 0, 100);
+      g.energy = clamp(g.energy - dt * 0.3, 0, 100);
+      g.fun = clamp(g.fun - dt * 0.32, 0, 100);
 
       for (const esc of escapedAnimals) {
         if (Math.hypot(esc.x - g.x, esc.y - g.y) < 6.5) {
           g.happiness = clamp(g.happiness - dt * 16, 5, 100);
-          g.thought = 'Run! A creature escaped!';
+          pushGuestThought(g, 'Run! An animal escaped!', dateLabel, 'bad');
           g.leaving = true;
         }
       }
 
       const nearbyLitter = litter.find(
-        (l) => !l.isAnimalWaste && Math.hypot(l.x - g.x, l.y - g.y) < 2.2,
+        (l) => !l.isAnimalWaste && Math.hypot(l.x - g.x, l.y - g.y) < 2.6,
       );
       if (nearbyLitter) {
-        g.happiness = clamp(g.happiness - dt * 1.3, 10, 100);
+        g.happiness = clamp(g.happiness - dt * 1.6, 5, 100);
+        if (Math.random() < dt * 0.35) {
+          pushGuestThought(g, "There's trash everywhere!", dateLabel, 'bad');
+        }
+      } else if (walkwayLitterCount === 0 && g.timeInPark > 25 && Math.random() < dt * 0.03) {
+        pushGuestThought(g, 'This zoo is so clean!', dateLabel, 'good');
       }
 
-      if (g.hunger < 20) {
-        g.happiness = clamp(g.happiness - dt * 1.4, 10, 100);
-        g.thought = "I'm hungry — looking for a burger stand!";
-      } else if (g.thirst < 20) {
-        g.happiness = clamp(g.happiness - dt * 1.4, 10, 100);
-        g.thought = 'So thirsty! Need a lemonade kiosk.';
-      } else if (g.restroom < 18) {
-        g.happiness = clamp(g.happiness - dt * 1.6, 10, 100);
-        g.thought = 'Need to find a restroom!';
+      // Critical need checks (if any need hits 0, happiness tanks and guest leaves early!)
+      if (g.hunger <= 0 || g.thirst <= 0 || g.restroom <= 0 || g.energy <= 0) {
+        g.happiness = clamp(g.happiness - dt * 5.5, 0, 100);
+        if (g.restroom <= 0) pushGuestThought(g, "I can't find a restroom! I'm leaving.", dateLabel, 'bad');
+        else if (g.hunger <= 0) pushGuestThought(g, "I'm starving! Heading home.", dateLabel, 'bad');
+        else if (g.thirst <= 0) pushGuestThought(g, "I'm parched with no drinks anywhere!", dateLabel, 'bad');
+        else pushGuestThought(g, "I'm exhausted — time to go home.", dateLabel, 'bad');
+        g.leaving = true;
+      } else {
+        g.decisionTimer -= dt;
+        if (g.decisionTimer <= 0) {
+          g.decisionTimer = 3.5 + Math.random() * 2.5;
+          if (g.restroom < 26) {
+            const hasRR = buildings.some((b) => BUILDING_CATALOG[b.buildingId]?.serviceType === 'restroom');
+            pushGuestThought(
+              g,
+              hasRR ? 'Looking for a restroom.' : "I can't find a restroom!",
+              dateLabel,
+              'bad',
+            );
+          } else if (g.hunger < 26) {
+            const hasFood = buildings.some((b) => BUILDING_CATALOG[b.buildingId]?.serviceType === 'food');
+            pushGuestThought(
+              g,
+              hasFood ? "I'm getting hungry — heading for food." : "I'm really hungry, where is a food stand?",
+              dateLabel,
+              'bad',
+            );
+          } else if (g.thirst < 26) {
+            const hasDrink = buildings.some((b) => BUILDING_CATALOG[b.buildingId]?.serviceType === 'drink');
+            pushGuestThought(
+              g,
+              hasDrink ? 'So thirsty! Looking for a drink.' : "I'm so thirsty — where is a drink stand?",
+              dateLabel,
+              'bad',
+            );
+          } else if (g.energy < 24) {
+            pushGuestThought(g, 'My feet hurt — looking for a bench.', dateLabel, 'neutral');
+          }
+        }
+
+        // Smooth happiness coupling with needs
+        const avgNeeds =
+          g.hunger * 0.2 + g.thirst * 0.2 + g.restroom * 0.2 + g.energy * 0.15 + g.fun * 0.25;
+        if (avgNeeds < 45) {
+          g.happiness = clamp(g.happiness - dt * 1.1, 5, 100);
+        }
       }
 
-      if (g.timeInPark > 165 || (g.happiness < 22 && g.timeInPark > 30)) {
+      if (g.timeInPark > 180 || (g.happiness < 20 && g.timeInPark > 28)) {
         g.leaving = true;
       }
 
@@ -527,12 +705,12 @@ export class SimulationEngine {
           continue;
         }
 
-        this.checkGuestExhibitViewing(g, exhibits, animals);
-        this.checkGuestBuildingUse(g, buildings, litter, callbacks);
+        this.checkGuestExhibitViewing(g, exhibits, animals, dateLabel);
+        this.checkGuestBuildingUse(g, buildings, litter, dateLabel, callbacks);
 
         g.moveTimer -= dt;
         if (g.moveTimer <= 0) {
-          g.moveTimer = 0.25 + Math.random() * 0.45;
+          g.moveTimer = 0.22 + Math.random() * 0.4;
           const next = this.pickNextGuestStep(g, map, exhibits, buildings);
           g.targetX = next.x + 0.25 + Math.random() * 0.5;
           g.targetY = next.y + 0.25 + Math.random() * 0.5;
@@ -545,28 +723,39 @@ export class SimulationEngine {
     g: GuestEntity,
     exhibits: readonly ExhibitInfo[],
     animals: readonly AnimalEntity[],
+    dateLabel: string,
   ): void {
     for (const ex of exhibits) {
       if (ex.animalIds.length === 0) continue;
       const resident = animals.find(
-        (a) => a.exhibitId === ex.id && !a.isEgg && Math.hypot(a.x - g.x, a.y - g.y) <= 4.5,
+        (a) => a.exhibitId === ex.id && !a.isEgg && Math.hypot(a.x - g.x, a.y - g.y) <= 4.8,
       );
       if (!resident) continue;
       const cfg = ANIMAL_CATALOG[resident.speciesId];
       if (!cfg) continue;
 
+      if (!g.visitedExhibits.includes(ex.name)) {
+        g.visitedExhibits.push(ex.name);
+      }
+
+      const isFav = resident.speciesId === g.favoriteAnimal;
       if (!g.seenSpecies.includes(resident.speciesId)) {
         g.seenSpecies.push(resident.speciesId);
-        const thrill = (cfg.guestAppeal / 100) * 15 * (0.45 + resident.happiness / 140);
+        const thrill =
+          (cfg.guestAppeal / 100) * (isFav ? 22 : 15) * (0.45 + resident.happiness / 140);
         g.happiness = clamp(g.happiness + thrill, 0, 100);
-        g.thought =
-          cfg.pack === 'dinoDigs'
-            ? `Unbelievable! A real ${cfg.name}!`
+        g.fun = clamp(g.fun + (isFav ? 32 : 22), 0, 100);
+        const viewText = isFav
+          ? `Yes! Seeing ${resident.name} (${cfg.shortName}), my favorite animal!`
+          : cfg.pack === 'dinoDigs'
+            ? `Unbelievable! The view of ${resident.name} is incredible!`
             : cfg.pack === 'marineMania'
-              ? `The ${cfg.name} tank is breathtaking!`
-              : `Wow, the ${cfg.name} looks so happy!`;
+              ? `The view of ${resident.name}'s tank is breathtaking!`
+              : `The view of ${resident.name} is great!`;
+        pushGuestThought(g, viewText, dateLabel, 'good');
       } else {
-        g.happiness = clamp(g.happiness + 0.9, 0, 100);
+        g.fun = clamp(g.fun + 2.2, 0, 100);
+        g.happiness = clamp(g.happiness + 0.8, 0, 100);
       }
       return;
     }
@@ -576,72 +765,111 @@ export class SimulationEngine {
     g: GuestEntity,
     buildings: readonly PlacedBuilding[],
     litter: LitterItem[],
+    dateLabel: string,
     callbacks: SimCallbacks,
   ): void {
     for (const b of buildings) {
-      if (Math.hypot(b.x + 0.5 - g.x, b.y + 0.5 - g.y) > 2.4) continue;
+      if (Math.hypot(b.x + 0.5 - g.x, b.y + 0.5 - g.y) > 2.5) continue;
       const cfg = BUILDING_CATALOG[b.buildingId];
       if (!cfg) continue;
+      const price = b.itemPrice ?? cfg.pricePerUse;
+      const overpriced = cfg.pricePerUse > 0 && price > cfg.pricePerUse * 1.45;
 
-      if (b.buildingId === 'show_grandstand' && g.cash >= cfg.pricePerUse && Math.random() < 0.35) {
-        g.cash -= cfg.pricePerUse;
+      if (b.buildingId === 'show_grandstand' && g.cash >= price && Math.random() < 0.35) {
+        if (overpriced && Math.random() < 0.65) {
+          pushGuestThought(g, `${cfg.name} tickets are too expensive.`, dateLabel, 'bad');
+          return;
+        }
+        g.cash -= price;
+        g.moneySpent += price;
         g.happiness = clamp(g.happiness + 12, 0, 100);
+        g.fun = clamp(g.fun + 28, 0, 100);
         b.totalVisits++;
-        b.totalRevenue += cfg.pricePerUse;
-        g.thought = 'Got front-row seats at the Marine Show Grandstand!';
-        callbacks.onRevenue('admissions', cfg.pricePerUse);
+        b.totalRevenue += price;
+        b.monthlyRevenue = (b.monthlyRevenue ?? 0) + price;
+        if (!g.inventory.includes('Show Ticket')) g.inventory.push('Show Ticket');
+        pushGuestThought(g, 'Got front-row seats at the Marine Show Grandstand!', dateLabel, 'good');
+        callbacks.onRevenue('admissions', price);
         return;
       }
 
-      if (cfg.serviceType === 'food' && g.hunger < 60 && g.cash >= cfg.pricePerUse) {
+      if (cfg.serviceType === 'food' && g.hunger < 62) {
+        if (g.cash < price || (overpriced && Math.random() < 0.65)) {
+          pushGuestThought(g, `The ${cfg.name} is too expensive.`, dateLabel, 'bad');
+          return;
+        }
         g.hunger = clamp(g.hunger + cfg.needRestore, 0, 100);
         g.happiness = clamp(g.happiness + 9, 0, 100);
-        g.cash -= cfg.pricePerUse;
+        g.cash -= price;
+        g.moneySpent += price;
         b.totalVisits++;
-        b.totalRevenue += cfg.pricePerUse;
-        g.thought = 'That Safari Burger hit the spot!';
-        callbacks.onRevenue('concessions', cfg.pricePerUse);
+        b.totalRevenue += price;
+        b.monthlyRevenue = (b.monthlyRevenue ?? 0) + price;
+        g.inventory.push('Safari Burger');
+        pushGuestThought(g, 'That Safari Burger hit the spot!', dateLabel, 'good');
+        callbacks.onRevenue('concessions', price);
         this.maybeDropLitter(g, buildings, litter);
         return;
       }
-      if (cfg.serviceType === 'drink' && g.thirst < 60 && g.cash >= cfg.pricePerUse) {
+
+      if (cfg.serviceType === 'drink' && g.thirst < 62) {
+        if (g.cash < price || (overpriced && Math.random() < 0.65)) {
+          pushGuestThought(g, `The ${cfg.name} is too expensive.`, dateLabel, 'bad');
+          return;
+        }
         g.thirst = clamp(g.thirst + cfg.needRestore, 0, 100);
         g.happiness = clamp(g.happiness + 8, 0, 100);
-        g.cash -= cfg.pricePerUse;
+        g.cash -= price;
+        g.moneySpent += price;
         b.totalVisits++;
-        b.totalRevenue += cfg.pricePerUse;
-        g.thought = 'Ice-cold lemonade — refreshing!';
-        callbacks.onRevenue('concessions', cfg.pricePerUse);
+        b.totalRevenue += price;
+        b.monthlyRevenue = (b.monthlyRevenue ?? 0) + price;
+        g.inventory.push('Lemonade');
+        pushGuestThought(g, 'Ice-cold lemonade — refreshing!', dateLabel, 'good');
+        callbacks.onRevenue('concessions', price);
         this.maybeDropLitter(g, buildings, litter);
         return;
       }
-      if (cfg.serviceType === 'restroom' && g.restroom < 55) {
+
+      if (cfg.serviceType === 'restroom' && g.restroom < 58) {
         g.restroom = 100;
         g.happiness = clamp(g.happiness + 7, 0, 100);
         b.totalVisits++;
-        g.thought = 'Much better!';
+        pushGuestThought(g, 'Glad I found a clean restroom!', dateLabel, 'good');
         return;
       }
+
       if (cfg.serviceType === 'bench' && g.energy < 65) {
         g.energy = clamp(g.energy + cfg.needRestore, 0, 100);
         g.happiness = clamp(g.happiness + 5, 0, 100);
         b.totalVisits++;
+        pushGuestThought(g, 'Nice bench to rest my feet.', dateLabel, 'neutral');
         return;
       }
+
       if (
         cfg.serviceType === 'gift' &&
         b.buildingId === 'gift_shop' &&
-        g.happiness >= 72 &&
+        g.happiness >= 68 &&
         g.seenSpecies.length >= 1 &&
-        g.cash >= cfg.pricePerUse &&
+        g.cash >= price &&
         Math.random() < 0.35
       ) {
-        g.cash -= cfg.pricePerUse;
+        if (overpriced && Math.random() < 0.7) {
+          pushGuestThought(g, `The ${cfg.name} is too expensive.`, dateLabel, 'bad');
+          return;
+        }
+        g.cash -= price;
+        g.moneySpent += price;
         g.happiness = clamp(g.happiness + 10, 0, 100);
+        g.fun = clamp(g.fun + 14, 0, 100);
         b.totalVisits++;
-        b.totalRevenue += cfg.pricePerUse;
-        g.thought = 'Bought a souvenir from the Gift Shop!';
-        callbacks.onRevenue('gifts', cfg.pricePerUse);
+        b.totalRevenue += price;
+        b.monthlyRevenue = (b.monthlyRevenue ?? 0) + price;
+        const item = g.ageGroup === 'Child' ? 'Zoo Balloon' : 'Plush Souvenir';
+        g.inventory.push(item);
+        pushGuestThought(g, `Bought a ${item} from the Gift Shop!`, dateLabel, 'good');
+        callbacks.onRevenue('gifts', price);
         return;
       }
     }
@@ -652,11 +880,11 @@ export class SimulationEngine {
     buildings: readonly PlacedBuilding[],
     litter: LitterItem[],
   ): void {
-    if (litter.length >= 36) return;
+    if (litter.length >= 44) return;
     const hasTrashBin = buildings.some(
       (b) => b.buildingId === 'trash_can' && Math.hypot(b.x - g.x, b.y - g.y) <= 5.5,
     );
-    if (!hasTrashBin && Math.random() < 0.35) {
+    if (!hasTrashBin && Math.random() < 0.4) {
       litter.push({
         id: `litter_${this.litterIdSeq++}`,
         x: Math.floor(g.x),
@@ -678,16 +906,28 @@ export class SimulationEngine {
     let goal: TileCoord | null = null;
     if (g.leaving) {
       goal = map.entranceCenter;
-    } else if (g.restroom < 45) {
-      goal = this.findNearestBuilding(g, buildings, 'restroom');
-    } else if (g.hunger < 48) {
-      goal = this.findNearestBuilding(g, buildings, 'food');
-    } else if (g.thirst < 48) {
-      goal = this.findNearestBuilding(g, buildings, 'drink');
-    } else if (g.energy < 42) {
-      goal = this.findNearestBuilding(g, buildings, 'bench');
-    } else if (g.happiness >= 74 && g.seenSpecies.length > 0 && Math.random() < 0.3) {
-      goal = this.findNearestBuilding(g, buildings, 'gift');
+    } else {
+      // Pick the guest's lowest urgent need first!
+      const urgentNeeds: Array<{ value: number; service: string }> = [
+        { value: g.restroom, service: 'restroom' },
+        { value: g.hunger, service: 'food' },
+        { value: g.thirst, service: 'drink' },
+        { value: g.energy, service: 'bench' },
+      ].sort((a, b) => a.value - b.value);
+
+      for (const need of urgentNeeds) {
+        if (need.value < 50) {
+          const bld = this.findNearestBuilding(g, buildings, need.service);
+          if (bld) {
+            goal = bld;
+            break;
+          }
+        }
+      }
+
+      if (!goal && g.happiness >= 72 && g.seenSpecies.length > 0 && Math.random() < 0.3) {
+        goal = this.findNearestBuilding(g, buildings, 'gift');
+      }
     }
 
     if (!goal && exhibits.length > 0) {
@@ -725,7 +965,7 @@ export class SimulationEngine {
         (a, b) =>
           Math.hypot(a.x - goal.x, a.y - goal.y) - Math.hypot(b.x - goal.x, b.y - goal.y),
       );
-      if (Math.random() < 0.78) return walkable[0];
+      if (Math.random() < 0.82) return walkable[0];
     }
 
     return walkable[Math.floor(Math.random() * walkable.length)];
@@ -757,13 +997,27 @@ export class SimulationEngine {
     animals: AnimalEntity[],
     guests: GuestEntity[],
     staff: StaffEntity[],
+    buildings: readonly PlacedBuilding[],
     litter: LitterItem[],
+    dateLabel: string,
     callbacks: SimCallbacks,
   ): void {
     for (const member of staff) {
-      const arrived = moveToward(member, 1.9, dt);
+      const duties = member.duties ?? createDefaultStaffDuties(member.role);
+      const assignedSet =
+        member.assignedExhibitIds && member.assignedExhibitIds.length > 0
+          ? new Set(member.assignedExhibitIds)
+          : null;
+
+      const arrived = moveToward(member, 1.95, dt);
       member.actionTimer -= dt;
       if (!arrived || member.actionTimer > 0) continue;
+
+      const isAllowedExhibit = (exhibitId: string | null): boolean => {
+        if (!exhibitId) return false;
+        if (!assignedSet) return true;
+        return assignedSet.has(exhibitId);
+      };
 
       if (member.role === 'zookeeper') {
         const needyHere = animals.filter(
@@ -771,23 +1025,36 @@ export class SimulationEngine {
             !a.isEscaped &&
             !a.isEgg &&
             ANIMAL_CATALOG[a.speciesId]?.pack === 'base' &&
-            Math.hypot(a.x - member.x, a.y - member.y) <= 2.6 &&
-            (a.hunger < 85 || a.thirst < 85 || a.isSick || a.health < 90),
+            isAllowedExhibit(a.exhibitId) &&
+            Math.hypot(a.x - member.x, a.y - member.y) <= 2.8 &&
+            ((duties.feedAnimals && (a.hunger < 85 || a.thirst < 85)) ||
+              (duties.healAnimals && (a.isSick || a.health < 90))),
         );
         if (needyHere.length > 0) {
           for (const a of needyHere) {
-            a.hunger = 100;
-            a.thirst = 100;
-            a.health = 100;
-            a.isSick = false;
+            if (duties.feedAnimals) {
+              a.hunger = 100;
+              a.thirst = 100;
+              a.aiState = 'Eating';
+            }
+            if (duties.healAnimals) {
+              a.health = 100;
+              a.isSick = false;
+            }
           }
-          this.clearNearbyWaste(litter, member.x, member.y);
-          member.status = 'Feeding & caring for animals';
+          if (duties.cleanExhibits) {
+            this.clearNearbyWaste(litter, member.x, member.y);
+          }
+          member.status = `Feeding ${needyHere[0].name}`;
           member.actionTimer = 1.5;
           continue;
         }
 
-        const gatedIds = new Set(exhibits.filter((e) => e.hasGate && !e.isTank).map((e) => e.id));
+        const gatedIds = new Set(
+          exhibits
+            .filter((e) => e.hasGate && !e.isTank && (!assignedSet || assignedSet.has(e.id)))
+            .map((e) => e.id),
+        );
         const candidates = animals
           .filter(
             (a) =>
@@ -804,64 +1071,93 @@ export class SimulationEngine {
 
         if (
           candidates.length > 0 &&
-          Math.min(candidates[0].hunger, candidates[0].thirst, candidates[0].health) < 85
+          ((duties.feedAnimals && Math.min(candidates[0].hunger, candidates[0].thirst) < 85) ||
+            (duties.healAnimals && (candidates[0].isSick || candidates[0].health < 90)))
         ) {
           member.targetX = candidates[0].x;
           member.targetY = candidates[0].y;
-          member.status = `Feeding ${ANIMAL_CATALOG[candidates[0].speciesId].shortName}`;
+          member.status =
+            candidates[0].isSick || candidates[0].health < 80
+              ? `Healing ${candidates[0].name}`
+              : `Feeding ${candidates[0].name}`;
           continue;
         }
 
-        const waste = litter.find((l) => l.isAnimalWaste);
-        if (waste) {
-          member.targetX = waste.x + 0.5;
-          member.targetY = waste.y + 0.5;
-          member.status = 'Cleaning exhibit';
-          continue;
+        if (duties.cleanExhibits) {
+          const waste = litter.find((l) => {
+            if (!l.isAnimalWaste) return false;
+            const tile = map.getTile(l.x, l.y);
+            return !assignedSet || (tile?.exhibitId ? assignedSet.has(tile.exhibitId) : false);
+          });
+          if (waste) {
+            if (Math.hypot(waste.x + 0.5 - member.x, waste.y + 0.5 - member.y) <= 2.4) {
+              this.clearNearbyWaste(litter, member.x, member.y);
+              member.status = 'Cleaning Exhibit';
+              member.actionTimer = 1.2;
+            } else {
+              member.targetX = waste.x + 0.5;
+              member.targetY = waste.y + 0.5;
+              member.status = 'Heading to clean Exhibit';
+            }
+            continue;
+          }
         }
 
-        member.status = 'Patrolling Base exhibits';
+        member.status = assignedSet ? 'Patrolling assigned exhibits' : 'Idle — patrolling exhibits';
         member.actionTimer = 2.0;
-        this.wanderStaffNearExhibits(member, map, exhibits.filter((e) => !e.isTank));
+        const pool = exhibits.filter((e) => !e.isTank && (!assignedSet || assignedSet.has(e.id)));
+        this.wanderStaffNearExhibits(member, map, pool);
       } else if (member.role === 'scientist') {
-        // 1. Restore unpowered electrified exhibit if standing nearby
-        const unpoweredNear = exhibits.find(
-          (e) =>
-            e.isElectrified &&
-            !e.isPowered &&
-            e.gateCoord &&
-            Math.hypot(e.gateCoord.x - member.x, e.gateCoord.y - member.y) <= 3.2,
-        );
-        if (unpoweredNear) {
-          restoreExhibitPower(map, unpoweredNear);
-          callbacks.onNotify(`Scientist restored electric power in ${unpoweredNear.name}!`, 'success');
-          callbacks.onExhibitsDirty();
-          member.status = 'Restored electric fence power';
-          member.actionTimer = 1.4;
-          continue;
-        }
-
-        // 2. Incubate & hatch nearby dinosaur egg!
-        const eggHere = animals.find(
-          (a) => a.isEgg && Math.hypot(a.x - member.x, a.y - member.y) <= 2.6,
-        );
-        if (eggHere) {
-          const ex = exhibits.find((e) => e.id === eggHere.exhibitId);
-          const boost = ex && ex.incubatorCount > 0 ? 52 : 36;
-          eggHere.eggProgress = clamp(eggHere.eggProgress + boost, 0, 100);
-          member.status = `Incubating ${ANIMAL_CATALOG[eggHere.speciesId].shortName} egg (${Math.round(eggHere.eggProgress)}%)`;
-          member.actionTimer = 1.3;
-          if (eggHere.eggProgress >= 100) {
-            eggHere.isEgg = false;
-            eggHere.isBaby = true;
-            eggHere.ageMonths = 0;
+        // 1. Restore unpowered electrified exhibit
+        if (duties.repairFences) {
+          const unpoweredNear = exhibits.find(
+            (e) =>
+              e.isElectrified &&
+              !e.isPowered &&
+              (!assignedSet || assignedSet.has(e.id)) &&
+              e.gateCoord &&
+              Math.hypot(e.gateCoord.x - member.x, e.gateCoord.y - member.y) <= 3.2,
+          );
+          if (unpoweredNear) {
+            restoreExhibitPower(map, unpoweredNear);
             callbacks.onNotify(
-              `${member.name} hatched a ${ANIMAL_CATALOG[eggHere.speciesId].name}!`,
+              `${member.name} restored electric power in ${unpoweredNear.name}!`,
               'success',
             );
             callbacks.onExhibitsDirty();
+            member.status = `Restoring power (${unpoweredNear.name})`;
+            member.actionTimer = 1.4;
+            continue;
           }
-          continue;
+        }
+
+        // 2. Incubate & hatch nearby dinosaur egg
+        if (duties.hatchEggs) {
+          const eggHere = animals.find(
+            (a) =>
+              a.isEgg &&
+              isAllowedExhibit(a.exhibitId) &&
+              Math.hypot(a.x - member.x, a.y - member.y) <= 2.8,
+          );
+          if (eggHere) {
+            const ex = exhibits.find((e) => e.id === eggHere.exhibitId);
+            const boost = ex && ex.incubatorCount > 0 ? 52 : 36;
+            eggHere.eggProgress = clamp(eggHere.eggProgress + boost, 0, 100);
+            member.status = `Hatching ${ANIMAL_CATALOG[eggHere.speciesId].shortName} Egg (${Math.round(eggHere.eggProgress)}%)`;
+            member.actionTimer = 1.3;
+            if (eggHere.eggProgress >= 100) {
+              eggHere.isEgg = false;
+              eggHere.isBaby = true;
+              eggHere.ageMonths = 0;
+              eggHere.aiState = 'Walking';
+              callbacks.onNotify(
+                `${member.name} hatched ${eggHere.name} (${ANIMAL_CATALOG[eggHere.speciesId].name})!`,
+                'success',
+              );
+              callbacks.onExhibitsDirty();
+            }
+            continue;
+          }
         }
 
         // 3. Feed/heal nearby Dinosaur Digs species
@@ -870,47 +1166,62 @@ export class SimulationEngine {
             !a.isEscaped &&
             !a.isEgg &&
             ANIMAL_CATALOG[a.speciesId]?.pack === 'dinoDigs' &&
+            isAllowedExhibit(a.exhibitId) &&
             Math.hypot(a.x - member.x, a.y - member.y) <= 2.8 &&
-            (a.hunger < 86 || a.thirst < 86 || a.health < 92 || a.isSick),
+            ((duties.feedAnimals && (a.hunger < 86 || a.thirst < 86)) ||
+              (duties.healAnimals && (a.health < 92 || a.isSick))),
         );
         if (dinoHere.length > 0) {
           for (const d of dinoHere) {
-            d.hunger = 100;
-            d.thirst = 100;
-            d.health = 100;
-            d.isSick = false;
+            if (duties.feedAnimals) {
+              d.hunger = 100;
+              d.thirst = 100;
+              d.aiState = 'Eating';
+            }
+            if (duties.healAnimals) {
+              d.health = 100;
+              d.isSick = false;
+            }
           }
-          this.clearNearbyWaste(litter, member.x, member.y);
-          member.status = 'Caring for dinosaurs';
+          if (duties.cleanExhibits) this.clearNearbyWaste(litter, member.x, member.y);
+          member.status = `Caring for ${dinoHere[0].name}`;
           member.actionTimer = 1.5;
           continue;
         }
 
-        // Seek unpowered electric exhibit first
-        const unpowered = exhibits.find((e) => e.isElectrified && !e.isPowered && e.gateCoord);
-        if (unpowered && unpowered.gateCoord) {
-          member.targetX = unpowered.gateCoord.x + 0.5;
-          member.targetY = unpowered.gateCoord.y + 0.5;
-          member.status = 'Rushing to restore fence power!';
-          continue;
+        if (duties.repairFences) {
+          const unpowered = exhibits.find(
+            (e) =>
+              e.isElectrified &&
+              !e.isPowered &&
+              e.gateCoord &&
+              (!assignedSet || assignedSet.has(e.id)),
+          );
+          if (unpowered && unpowered.gateCoord) {
+            member.targetX = unpowered.gateCoord.x + 0.5;
+            member.targetY = unpowered.gateCoord.y + 0.5;
+            member.status = `Restoring power (${unpowered.name})`;
+            continue;
+          }
         }
 
-        // Seek next unhatched egg
-        const nextEgg = animals.find((a) => a.isEgg);
-        if (nextEgg) {
-          member.targetX = nextEgg.x;
-          member.targetY = nextEgg.y;
-          member.status = `Heading to hatch ${ANIMAL_CATALOG[nextEgg.speciesId].shortName} egg`;
-          continue;
+        if (duties.hatchEggs) {
+          const nextEgg = animals.find((a) => a.isEgg && isAllowedExhibit(a.exhibitId));
+          if (nextEgg) {
+            member.targetX = nextEgg.x;
+            member.targetY = nextEgg.y;
+            member.status = `Hatching ${ANIMAL_CATALOG[nextEgg.speciesId].shortName} Egg`;
+            continue;
+          }
         }
 
-        // Seek hungry/sick dino
         const needyDino = animals
           .filter(
             (a) =>
               !a.isEscaped &&
               !a.isEgg &&
-              ANIMAL_CATALOG[a.speciesId]?.pack === 'dinoDigs',
+              ANIMAL_CATALOG[a.speciesId]?.pack === 'dinoDigs' &&
+              isAllowedExhibit(a.exhibitId),
           )
           .sort(
             (a, b) =>
@@ -920,54 +1231,62 @@ export class SimulationEngine {
         if (needyDino && Math.min(needyDino.hunger, needyDino.thirst, needyDino.health) < 86) {
           member.targetX = needyDino.x;
           member.targetY = needyDino.y;
-          member.status = `Caring for ${ANIMAL_CATALOG[needyDino.speciesId].shortName}`;
+          member.status = `Caring for ${needyDino.name}`;
           continue;
         }
 
-        member.status = 'Monitoring Dinosaur exhibits';
+        member.status = 'Idle — monitoring Dinosaur exhibits';
         member.actionTimer = 2.0;
-        this.wanderStaffNearExhibits(member, map, exhibits.filter((e) => e.isElectrified));
+        const dinoPool = exhibits.filter((e) => e.isElectrified && (!assignedSet || assignedSet.has(e.id)));
+        this.wanderStaffNearExhibits(member, map, dinoPool);
       } else if (member.role === 'marine_specialist') {
-        // 1. Tend nearby Marine Tank (clean water, feed marine animals, train show performers!)
         const nearTank = exhibits.find(
           (e) =>
             e.isTank &&
+            (!assignedSet || assignedSet.has(e.id)) &&
             e.tiles.some((tc) => Math.hypot(tc.x + 0.5 - member.x, tc.y + 0.5 - member.y) <= 3.2),
         );
         if (nearTank) {
-          nearTank.waterCleanliness = clamp(nearTank.waterCleanliness + 24, 0, 100);
+          if (duties.cleanExhibits) {
+            nearTank.waterCleanliness = clamp(nearTank.waterCleanliness + 24, 0, 100);
+          }
           const tankAnimals = animals.filter((a) => a.exhibitId === nearTank.id && !a.isEscaped);
-          let trainedAny = false;
+          let trainedTarget: AnimalEntity | null = null;
           for (const ma of tankAnimals) {
-            ma.hunger = 100;
-            ma.thirst = 100;
-            ma.health = 100;
-            ma.isSick = false;
-            if (ANIMAL_CATALOG[ma.speciesId]?.trainableForShows && ma.trainingLevel < 100) {
+            if (duties.feedAnimals) {
+              ma.hunger = 100;
+              ma.thirst = 100;
+            }
+            if (duties.healAnimals) {
+              ma.health = 100;
+              ma.isSick = false;
+            }
+            if (duties.trainAnimals && ANIMAL_CATALOG[ma.speciesId]?.trainableForShows && ma.trainingLevel < 100) {
               ma.trainingLevel = clamp(ma.trainingLevel + 24, 0, 100);
-              trainedAny = true;
+              trainedTarget = ma;
             }
           }
           if (tankAnimals.length > 0) {
-            member.status = trainedAny
-              ? `Training Marine Show stars in ${nearTank.name}`
-              : `Feeding & servicing ${nearTank.name}`;
+            member.status = trainedTarget
+              ? `Training ${trainedTarget.name}`
+              : `Caring for ${nearTank.name}`;
             member.actionTimer = 1.6;
             callbacks.onExhibitsDirty();
             continue;
           }
         }
 
-        // Seek marine tank with trainable performers or dirty water / hungry residents
-        const tanks = exhibits.filter((e) => e.isTank && e.animalIds.length > 0);
+        const tanks = exhibits.filter(
+          (e) => e.isTank && e.animalIds.length > 0 && (!assignedSet || assignedSet.has(e.id)),
+        );
         if (tanks.length > 0) {
           tanks.sort((a, b) => {
             const aNeeds =
               (a.waterCleanliness < 80 ? 30 : 0) +
-              (a.hasGrandstand && a.showRating < 85 ? 40 : 0);
+              (duties.trainAnimals && a.hasGrandstand && a.showRating < 85 ? 40 : 0);
             const bNeeds =
               (b.waterCleanliness < 80 ? 30 : 0) +
-              (b.hasGrandstand && b.showRating < 85 ? 40 : 0);
+              (duties.trainAnimals && b.hasGrandstand && b.showRating < 85 ? 40 : 0);
             return bNeeds - aNeeds;
           });
           const pick = tanks[0];
@@ -980,58 +1299,82 @@ export class SimulationEngine {
           }
         }
 
-        member.status = 'Checking Salt Water Tanks';
+        member.status = 'Idle — checking Salt Water Tanks';
         member.actionTimer = 2.0;
-        this.wanderStaffNearExhibits(member, map, exhibits.filter((e) => e.isTank));
+        const tankPool = exhibits.filter((e) => e.isTank && (!assignedSet || assignedSet.has(e.id)));
+        this.wanderStaffNearExhibits(member, map, tankPool);
       } else if (member.role === 'maintenance') {
-        const trashIdx = litter.findIndex(
-          (l) => !l.isAnimalWaste && Math.hypot(l.x + 0.5 - member.x, l.y + 0.5 - member.y) <= 2.0,
-        );
-        if (trashIdx >= 0) {
-          litter.splice(trashIdx, 1);
-          member.status = 'Sweeping walkway litter';
-          member.actionTimer = 1.2;
-          continue;
+        if (duties.sweepTrash) {
+          const trashIdx = litter.findIndex(
+            (l) => !l.isAnimalWaste && Math.hypot(l.x + 0.5 - member.x, l.y + 0.5 - member.y) <= 2.2,
+          );
+          if (trashIdx >= 0) {
+            litter.splice(trashIdx, 1);
+            member.status = 'Sweeping Trash';
+            member.actionTimer = 1.2;
+            continue;
+          }
         }
 
-        const repaired = this.repairNearbyFence(map, Math.floor(member.x), Math.floor(member.y));
-        if (repaired) {
-          member.status = 'Repairing barrier & power';
-          member.actionTimer = 1.4;
-          callbacks.onExhibitsDirty();
-          continue;
+        if (duties.repairFences) {
+          const repaired = this.repairNearbyFence(map, Math.floor(member.x), Math.floor(member.y));
+          if (repaired) {
+            member.status = 'Repairing Fence';
+            member.actionTimer = 1.4;
+            callbacks.onExhibitsDirty();
+            continue;
+          }
+
+          const damagedTile = this.findDamagedOrUnpoweredFenceTile(map);
+          if (damagedTile) {
+            member.targetX = damagedTile.x + 0.5;
+            member.targetY = damagedTile.y + 0.5;
+            member.status = 'Heading to repair fence';
+            continue;
+          }
         }
 
-        const damagedTile = this.findDamagedOrUnpoweredFenceTile(map);
-        if (damagedTile) {
-          member.targetX = damagedTile.x + 0.5;
-          member.targetY = damagedTile.y + 0.5;
-          member.status = 'Heading to repair fence';
-          continue;
+        if (duties.sweepTrash) {
+          const nextTrash = litter.find((l) => !l.isAnimalWaste);
+          if (nextTrash) {
+            member.targetX = nextTrash.x + 0.5;
+            member.targetY = nextTrash.y + 0.5;
+            member.status = 'Heading to sweep trash';
+            continue;
+          }
         }
 
-        const nextTrash = litter.find((l) => !l.isAnimalWaste);
-        if (nextTrash) {
-          member.targetX = nextTrash.x + 0.5;
-          member.targetY = nextTrash.y + 0.5;
-          member.status = 'Heading to pick up litter';
-          continue;
+        if (duties.emptyBins) {
+          const bins = buildings.filter((b) => b.buildingId === 'trash_can');
+          if (bins.length > 0 && Math.random() < 0.45) {
+            const bin = bins[Math.floor(Math.random() * bins.length)];
+            member.targetX = bin.x + 0.5;
+            member.targetY = bin.y + 0.5;
+            member.status = 'Emptying Trash Bins';
+            member.actionTimer = 1.8;
+            continue;
+          }
         }
 
-        member.status = 'Inspecting park paths';
+        member.status = 'Idle — patrolling paths';
         member.actionTimer = 2.2;
         member.targetX = clamp(map.entranceCenter.x + (Math.random() * 14 - 7), 3, map.width - 4);
         member.targetY = clamp(map.entranceCenter.y - 4 - Math.random() * 12, 3, map.height - 4);
       } else if (member.role === 'tour_guide') {
-        let boosted = 0;
-        for (const g of guests) {
-          if (Math.hypot(g.x - member.x, g.y - member.y) <= 5.8) {
-            g.happiness = clamp(g.happiness + 5, 0, 100);
-            g.thought = 'That Tour Guide shared awesome facts!';
-            boosted++;
+        if (duties.leadTours) {
+          let boosted = 0;
+          for (const g of guests) {
+            if (Math.hypot(g.x - member.x, g.y - member.y) <= 5.8) {
+              g.happiness = clamp(g.happiness + 5, 0, 100);
+              g.fun = clamp(g.fun + 10, 0, 100);
+              pushGuestThought(g, `${member.name} shared awesome animal facts!`, dateLabel, 'good');
+              boosted++;
+            }
           }
+          member.status = boosted > 0 ? `Hosting tour (${boosted} guests)` : 'Leading park tour';
+        } else {
+          member.status = 'Idle';
         }
-        member.status = boosted > 0 ? `Hosting tour (${boosted} guests)` : 'Leading park tour';
         member.actionTimer = 2.2;
         this.wanderStaffNearExhibits(member, map, exhibits.filter((e) => e.animalIds.length > 0));
       }

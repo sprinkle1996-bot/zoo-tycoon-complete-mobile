@@ -29,6 +29,7 @@ import type {
   ExpansionPack,
   FenceId,
   SceneryId,
+  StaffDuties,
   StaffRole,
 } from '../types/entities';
 import type {
@@ -39,9 +40,28 @@ import type {
   ExhibitSubTab,
   GameSpeed,
   GameState,
+  InspectorTarget,
 } from '../types/game';
 import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS } from './ClassicIcons';
 import { ICONS } from './Icons';
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function inspectorTargetKey(target: InspectorTarget): string {
+  if (!target) return '';
+  if (target.kind === 'animal') return `animal:${target.animalId}`;
+  if (target.kind === 'guest') return `guest:${target.guestId}`;
+  if (target.kind === 'staff') return `staff:${target.staffId}`;
+  if (target.kind === 'exhibit') return `exhibit:${target.exhibitId}`;
+  if (target.kind === 'building') return `building:${target.buildingId}`;
+  return `tile:${target.coord.x},${target.coord.y}`;
+}
 
 const DOCK_ITEMS: readonly { id: DockCategory; label: string; icon: string }[] = [
   { id: 'construction', label: 'Build', icon: CLASSIC_DOCK_ICONS.construction },
@@ -54,6 +74,16 @@ const DOCK_ITEMS: readonly { id: DockCategory; label: string; icon: string }[] =
 ];
 
 type StatIconKey = keyof typeof CLASSIC_STAT_ICONS;
+type InspectorTabId =
+  | 'status'
+  | 'advisor'
+  | 'info'
+  | 'needs'
+  | 'thoughts'
+  | 'bag'
+  | 'task'
+  | 'duties'
+  | 'zones';
 
 function meterBar(label: string, value: number, iconKey?: StatIconKey): string {
   const pct = Math.max(0, Math.min(100, Math.round(value)));
@@ -82,6 +112,11 @@ export class HudController {
   private speedBeforePause: GameSpeed | null = null;
   private modalTab: 'goals' | 'save' = 'goals';
   private dismissedResultModal = false;
+  private inspectorTab: InspectorTabId = 'status';
+  private inspectorExpanded = false;
+  private editingEntityName = false;
+  private lastInspectorKey = '';
+  private sheetDragStartY: number | null = null;
   private toastContainer: HTMLElement;
   private fileInput: HTMLInputElement;
 
@@ -122,11 +157,64 @@ export class HudController {
 
     this.root.addEventListener('click', this.onClick);
     this.root.addEventListener('input', this.onInput);
+    this.root.addEventListener('keydown', this.onKeyDown);
+    this.root.addEventListener('pointerdown', this.onSheetPointerDown);
+    this.root.addEventListener('pointerup', this.onSheetPointerUp);
     this.store.subscribe((state) => {
-      if (document.activeElement?.id === 'pause-zoom-slider') return;
+      const activeId = document.activeElement?.id;
+      if (activeId === 'pause-zoom-slider' || activeId === 'inspector-name-input') return;
       this.render(state);
     });
   }
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    const el = e.target as HTMLInputElement;
+    if (el && el.id === 'inspector-name-input') {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.commitEntityRename(el.dataset.entityKind ?? '', el.dataset.entityId ?? '', el.value);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.editingEntityName = false;
+        this.render(this.store.getState());
+      }
+    }
+  };
+
+  private commitEntityRename(kind: string, id: string, value: string): void {
+    this.editingEntityName = false;
+    if (kind === 'animal') this.store.renameAnimal(id, value);
+    else if (kind === 'staff') this.store.renameStaff(id, value);
+    else this.render(this.store.getState());
+  }
+
+  private onSheetPointerDown = (e: PointerEvent): void => {
+    const handle = (e.target as HTMLElement).closest('.zt-sheet-handle-row');
+    if (!handle) {
+      this.sheetDragStartY = null;
+      return;
+    }
+    this.sheetDragStartY = e.clientY;
+  };
+
+  private onSheetPointerUp = (e: PointerEvent): void => {
+    if (this.sheetDragStartY === null) return;
+    const dy = e.clientY - this.sheetDragStartY;
+    this.sheetDragStartY = null;
+    if (dy > 44) {
+      if (this.inspectorExpanded) {
+        this.inspectorExpanded = false;
+        this.render(this.store.getState());
+      } else {
+        this.store.setInspector(null);
+      }
+      this.sound.playClick();
+    } else if (dy < -36) {
+      this.inspectorExpanded = true;
+      this.render(this.store.getState());
+      this.sound.playClick();
+    }
+  };
 
   private onInput = (e: Event): void => {
     const el = e.target as HTMLInputElement;
@@ -178,8 +266,22 @@ export class HudController {
       this.confirmExitUnsaved = false;
       this.showObjectivesModal = false;
       this.speedBeforePause = null;
+      this.editingEntityName = false;
+      this.inspectorExpanded = false;
+      this.lastInspectorKey = '';
       this.root.innerHTML = '';
       return;
+    }
+
+    const nextKey = inspectorTargetKey(state.inspector);
+    if (nextKey !== this.lastInspectorKey) {
+      this.lastInspectorKey = nextKey;
+      this.editingEntityName = false;
+      this.inspectorExpanded = false;
+      if (state.inspector?.kind === 'animal') this.inspectorTab = 'status';
+      else if (state.inspector?.kind === 'guest') this.inspectorTab = 'needs';
+      else if (state.inspector?.kind === 'staff') this.inspectorTab = 'task';
+      else this.inspectorTab = 'status';
     }
 
     this.canvas.classList.toggle('tool-active', state.activeTool.kind !== 'pan');
@@ -189,6 +291,7 @@ export class HudController {
       ${this.renderTopBar(state)}
       ${this.renderMapControls(state)}
       <div class="zt-bottom-zone">
+        ${this.renderOverlapPicker(state)}
         ${this.renderInspector(state)}
         ${this.renderActiveToolOrConfirmPill(state)}
         ${this.renderBottomDock(state)}
@@ -412,6 +515,18 @@ export class HudController {
       const cfg = STAFF_CATALOG[tool.role];
       label = `Hire ${cfg.shortName}`;
       hint = 'Drag pan · Tap to place';
+    } else if (tool.kind === 'relocate_animal') {
+      const a = this.store.animals.find((x) => x.id === tool.animalId);
+      label = `Move ${a?.name ?? 'Animal'}`;
+      hint = 'Drag pan · Tap destination exhibit';
+    } else if (tool.kind === 'relocate_staff') {
+      const s = this.store.staff.find((x) => x.id === tool.staffId);
+      label = `Move ${s?.name ?? 'Staff'}`;
+      hint = 'Drag pan · Tap dry tile to drop';
+    } else if (tool.kind === 'assign_staff_exhibit') {
+      const s = this.store.staff.find((x) => x.id === tool.staffId);
+      label = `Assign ${s?.name ?? 'Staff'}`;
+      hint = 'Tap Exhibits/Tanks on map to toggle';
     }
 
     const brushHtml = hasBrush
@@ -450,9 +565,32 @@ export class HudController {
     `;
   }
 
+  private renderOverlapPicker(state: GameState): string {
+    if (!state.inspector || state.overlapCandidates.length <= 1) return '';
+    const activeKey = inspectorTargetKey(state.inspector);
+    return `
+      <div class="zt-overlap-bar" id="overlap-picker" aria-label="Overlapping Entities">
+        <span class="zt-overlap-caption">Nearby:</span>
+        ${state.overlapCandidates
+          .map((c, idx) => {
+            const isActive = inspectorTargetKey(c.target) === activeKey;
+            return `<button type="button" class="zt-overlap-chip ${isActive ? 'active' : ''}" data-action="pick-overlap" data-idx="${idx}">${escapeHtml(c.label)} · ${escapeHtml(c.kindLabel)}</button>`;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  private isFollowing(state: GameState, target: InspectorTarget): boolean {
+    if (!state.followTarget || !target) return false;
+    return inspectorTargetKey(state.followTarget) === inspectorTargetKey(target);
+  }
+
   private renderInspector(state: GameState): string {
     const ins = state.inspector;
     if (!ins) return '';
+    const sheetCls = `zt-inspector zt-sheet${this.inspectorExpanded ? ' expanded' : ''}`;
+    const handleHtml = `<div class="zt-sheet-handle-row" data-action="toggle-sheet-expand" title="Tap to expand or swipe down to close"><span class="zt-sheet-handle"></span></div>`;
 
     if (ins.kind === 'animal') {
       const a = this.store.animals.find((item) => item.id === ins.animalId);
@@ -462,45 +600,373 @@ export class HudController {
         ? this.store.exhibits.find((e) => e.id === a.exhibitId)
         : null;
       const breakdown = exhibit?.suitabilityBySpecies[a.speciesId];
-      const tip = a.isEgg
-        ? 'Dinosaur Egg incubating! Hire a Dino Scientist or place an Egg Incubator nearby to hatch it rapidly.'
+      const tips = a.isEgg
+        ? [
+            'Dinosaur Egg incubating! Hire a Dino Scientist or place an Egg Incubator nearby to hatch it rapidly.',
+          ]
         : a.isEscaped
-          ? 'This creature escaped! Repair/upgrade the fence and tap Recapture.'
-          : breakdown?.tips[0] ?? 'Check habitat suitability in Exhibit Inspector.';
+          ? ['This creature escaped! Repair/upgrade the fence and tap Recapture or Pick Up / Move.']
+          : breakdown?.tips ?? ['Place inside an enclosed Exhibit so Zookeepers can evaluate suitability.'];
 
       const portraitUrl = this.sprites.getAnimalThumbUrl(a.speciesId);
+      const following = this.isFollowing(state, ins);
+      const tab =
+        this.inspectorTab === 'advisor' || this.inspectorTab === 'info'
+          ? this.inspectorTab
+          : 'status';
+      const sexBadge = a.sex === 'M' ? '♂ Male' : '♀ Female';
+      const ageLabel = a.isEgg ? 'Egg' : a.isBaby ? `Young (${a.ageMonths}m)` : `Adult (${a.ageMonths}m)`;
+      const aiTone =
+        a.aiState === 'Escaped' || a.aiState === 'Angry'
+          ? 'danger'
+          : a.aiState === 'Sleeping' || a.aiState === 'Incubating'
+            ? 'warn'
+            : '';
+
+      const compatibleNames = cfg.compatibleWith
+        .filter((sid) => sid !== a.speciesId)
+        .map((sid) => ANIMAL_CATALOG[sid]?.shortName)
+        .filter(Boolean);
+
+      const titleHtml = this.editingEntityName
+        ? `
+          <span class="zt-rename-form">
+            <input type="text" id="inspector-name-input" class="zt-rename-input" value="${escapeHtml(a.name)}" maxlength="28" data-entity-kind="animal" data-entity-id="${a.id}" />
+            <button type="button" id="btn-save-name" class="zt-rename-save" data-action="save-edit-name" data-kind="animal" data-id="${a.id}">Save</button>
+          </span>
+        `
+        : `
+          <span class="zt-inspector-name-row">
+            <span class="zt-inspector-name-text">${escapeHtml(a.name)}</span>
+            <button type="button" id="btn-edit-name" class="zt-inline-edit-btn" data-action="start-edit-name" aria-label="Rename Animal" title="Rename">${ICONS.edit}</button>
+          </span>
+        `;
+
+      const bodyHtml =
+        tab === 'advisor'
+          ? `
+            <div class="zt-advisor-list" id="animal-advisor-list">
+              ${tips
+                .map(
+                  (t) =>
+                    `<div class="zt-advisor-item ${t.includes('loves this habitat') ? 'good' : ''}">${escapeHtml(t)}</div>`,
+                )
+                .join('')}
+            </div>
+            ${
+              exhibit
+                ? `<div class="zt-inspector-actions"><button type="button" class="zt-action-btn secondary" data-action="inspect-exhibit" data-id="${exhibit.id}">Open ${escapeHtml(exhibit.name)} (${exhibit.overallSuitability}%)</button></div>`
+                : ''
+            }
+          `
+          : tab === 'info'
+            ? `
+              <div class="zt-inspector-meta">
+                <span class="zt-badge">${cfg.biome}</span>
+                <span class="zt-badge">Upkeep $${cfg.monthlyUpkeep}/mo</span>
+                <span class="zt-badge">Appeal ${cfg.guestAppeal}</span>
+                ${
+                  a.isEgg
+                    ? `<span class="zt-badge">Egg ${Math.round(a.eggProgress)}%</span>`
+                    : a.isPregnant
+                      ? `<span class="zt-badge" style="background:#dff5e1;color:#1b6327;">Expecting (${Math.round(a.pregnancyProgress)}%)</span>`
+                      : `<span class="zt-badge">${a.isBaby ? 'Too young to breed' : 'Ready to breed'}</span>`
+                }
+              </div>
+              <div class="zt-inspector-tip">
+                <strong>Compatible Species:</strong> ${compatibleNames.length > 0 ? compatibleNames.join(', ') : 'Same species only'}
+              </div>
+              <div class="zt-inspector-actions">
+                ${a.isEscaped ? `<button type="button" class="zt-action-btn" data-action="recapture-animal" data-id="${a.id}">Recapture</button>` : ''}
+                <button type="button" id="btn-move-animal" class="zt-action-btn secondary" data-action="relocate-animal" data-id="${a.id}">${ICONS.move} Pick Up / Move</button>
+                <button type="button" id="btn-release-wild" class="zt-action-btn secondary" data-action="release-animal" data-id="${a.id}">Release to Wild</button>
+                <button type="button" id="btn-sell-animal" class="zt-action-btn danger" data-action="sell-animal" data-id="${a.id}">Sell (+$${Math.round(cfg.cost * 0.5)})</button>
+              </div>
+            `
+            : `
+              <div class="zt-inspector-meta">
+                <span class="zt-ai-pill ${aiTone}">${a.aiState}</span>
+                <span class="zt-badge">${sexBadge}</span>
+                <span class="zt-badge">${ageLabel}</span>
+                ${a.isSick ? `<span class="zt-badge" style="background:#fff2d6;color:#995c00;">Sick</span>` : ''}
+                ${a.isPregnant ? `<span class="zt-badge" style="background:#dff5e1;color:#1b6327;">Pregnant ${Math.round(a.pregnancyProgress)}%</span>` : ''}
+              </div>
+              ${
+                a.isEgg
+                  ? `<div class="zt-meter-grid">${meterBar('Egg Incubation', a.eggProgress, 'star')}${meterBar('Suitability', a.suitability, 'suitability')}</div>`
+                  : `<div class="zt-meter-grid">
+                      ${meterBar('Happiness', a.happiness, 'happiness')}
+                      ${meterBar('Suitability', a.suitability, 'suitability')}
+                      ${meterBar('Hunger', a.hunger, 'hunger')}
+                      ${meterBar('Thirst', a.thirst, 'thirst')}
+                      ${meterBar('Health', a.health, 'health')}
+                      ${meterBar('Privacy', a.privacy, 'suitability')}
+                      ${meterBar('Energy', a.energy, 'star')}
+                      ${cfg.trainableForShows ? meterBar('Show Training', a.trainingLevel, 'star') : ''}
+                    </div>`
+              }
+            `;
 
       return `
-        <section class="zt-inspector" id="entity-inspector" aria-label="Animal Inspector">
+        <section class="${sheetCls}" id="entity-inspector" aria-label="Animal Inspector">
+          ${handleHtml}
           <div class="zt-inspector-head">
             <div class="zt-inspector-title">
               <span class="zt-portrait-medallion"><img src="${portraitUrl}" alt="${cfg.name}" /></span>
-              <span>${a.name} · ${cfg.name}</span>
+              <div class="zt-inspector-name-block">
+                ${titleHtml}
+                <span class="zt-inspector-sub">${cfg.name} · ${exhibit ? escapeHtml(exhibit.name) : 'Unenclosed'}</span>
+              </div>
             </div>
-            <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
+            <div class="zt-inspector-head-actions">
+              <button type="button" id="btn-follow-entity" class="zt-icon-pill-btn ${following ? 'active' : ''}" data-action="toggle-follow" aria-label="Follow Camera" title="Follow Camera">${ICONS.target}</button>
+              <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
+            </div>
           </div>
-          <div class="zt-inspector-meta">
-            <span class="zt-badge">${a.isEgg ? 'Dinosaur Egg' : a.isBaby ? 'Baby' : 'Adult'} ${a.isEgg ? '' : `(${a.ageMonths}m)`}</span>
-            <span class="zt-badge">${cfg.biome}</span>
-            ${a.isEscaped ? `<span class="zt-badge" style="background:#fde8e5;color:#a82a20;">ESCAPED!</span>` : ''}
-            ${a.isSick ? `<span class="zt-badge" style="background:#fff2d6;color:#995c00;">Sick</span>` : ''}
+          <div class="zt-inspector-tabs" role="tablist">
+            <button type="button" class="zt-inspector-tab ${tab === 'status' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="status">Status</button>
+            <button type="button" class="zt-inspector-tab ${tab === 'advisor' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="advisor">Advisor (${tips.length})</button>
+            <button type="button" class="zt-inspector-tab ${tab === 'info' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="info">Actions</button>
           </div>
-          ${
-            a.isEgg
-              ? `<div class="zt-meter-grid">${meterBar('Egg Incubation', a.eggProgress, 'star')}${meterBar('Exhibit Suitability', a.suitability, 'suitability')}</div>`
-              : `<div class="zt-meter-grid">
-                  ${meterBar('Happiness', a.happiness, 'happiness')}
-                  ${meterBar('Hunger', a.hunger, 'hunger')}
-                  ${cfg.trainableForShows ? meterBar('Show Training', a.trainingLevel, 'star') : meterBar('Health', a.health, 'health')}
-                  ${meterBar('Suitability', a.suitability, 'suitability')}
-                </div>`
-          }
-          <div class="zt-inspector-tip"><strong>Advisor:</strong> ${tip}</div>
-          <div class="zt-inspector-actions">
-            ${a.isEscaped ? `<button type="button" class="zt-action-btn" data-action="recapture-animal" data-id="${a.id}">Recapture</button>` : ''}
-            ${exhibit ? `<button type="button" class="zt-action-btn secondary" data-action="inspect-exhibit" data-id="${exhibit.id}">View ${exhibit.name}</button>` : ''}
-            <button type="button" class="zt-action-btn danger" data-action="sell-animal" data-id="${a.id}">Release (+$${Math.round(cfg.cost * 0.5)})</button>
+          <div class="zt-sheet-body">${bodyHtml}</div>
+        </section>
+      `;
+    }
+
+    if (ins.kind === 'guest') {
+      const g = this.store.guests.find((item) => item.id === ins.guestId);
+      if (!g) return '';
+      const following = this.isFollowing(state, ins);
+      const favName = ANIMAL_CATALOG[g.favoriteAnimal]?.shortName ?? 'Lion';
+      const tab =
+        this.inspectorTab === 'thoughts' || this.inspectorTab === 'bag'
+          ? this.inspectorTab
+          : 'needs';
+
+      const invCounts = new Map<string, number>();
+      for (const item of g.inventory) {
+        invCounts.set(item, (invCounts.get(item) ?? 0) + 1);
+      }
+
+      const bodyHtml =
+        tab === 'thoughts'
+          ? `
+            <div class="zt-thought-list" id="guest-thoughts-list">
+              ${
+                g.thoughts.length > 0
+                  ? g.thoughts
+                      .map(
+                        (th) => `
+                          <div class="zt-thought-row">
+                            <span class="zt-thought-text">
+                              <span class="zt-thought-dot ${th.tone}"></span>
+                              <span>“${escapeHtml(th.text)}”</span>
+                            </span>
+                            <span class="zt-thought-date">${escapeHtml(th.date)}</span>
+                          </div>
+                        `,
+                      )
+                      .join('')
+                  : `<div class="zt-inspector-tip">“${escapeHtml(g.thought)}”</div>`
+              }
+            </div>
+          `
+          : tab === 'bag'
+            ? `
+              <div class="zt-inspector-meta">
+                <span class="zt-badge">Cash Left: $${g.cash}</span>
+                <span class="zt-badge">Spent in Zoo: $${g.moneySpent}</span>
+                <span class="zt-badge">Species Seen: ${g.seenSpecies.length}</span>
+              </div>
+              <div class="zt-inspector-tip">
+                <strong>Items Bought:</strong> ${
+                  invCounts.size > 0
+                    ? Array.from(invCounts.entries())
+                        .map(([k, n]) => (n > 1 ? `${k} ×${n}` : k))
+                        .join(', ')
+                    : 'No purchases yet'
+                }
+              </div>
+              <div class="zt-inspector-tip">
+                <strong>Exhibits Visited:</strong> ${
+                  g.visitedExhibits.length > 0 ? g.visitedExhibits.map(escapeHtml).join(', ') : 'Exploring park paths'
+                }
+              </div>
+            `
+            : `
+              <div class="zt-meter-grid">
+                ${meterBar('Happiness', g.happiness, 'happiness')}
+                ${meterBar('Hunger', g.hunger, 'hunger')}
+                ${meterBar('Thirst', g.thirst, 'thirst')}
+                ${meterBar('Bathroom', g.restroom, 'restroom')}
+                ${meterBar('Energy', g.energy, 'star')}
+                ${meterBar('Fun', g.fun, 'happiness')}
+              </div>
+              <div class="zt-inspector-tip"><strong>Latest Thought:</strong> “${escapeHtml(g.thought)}”</div>
+            `;
+
+      return `
+        <section class="${sheetCls}" id="entity-inspector" aria-label="Guest Inspector">
+          ${handleHtml}
+          <div class="zt-inspector-head">
+            <div class="zt-inspector-title">
+              <span class="zt-guest-avatar" style="background:${g.shirtColor};">${g.ageGroup === 'Child' ? 'C' : 'A'}</span>
+              <div class="zt-inspector-name-block">
+                <span class="zt-inspector-name-text">${escapeHtml(g.name)}</span>
+                <span class="zt-inspector-sub">${g.ageGroup} · $${g.cash} · Fav: ${favName}</span>
+              </div>
+            </div>
+            <div class="zt-inspector-head-actions">
+              <button type="button" id="btn-follow-entity" class="zt-icon-pill-btn ${following ? 'active' : ''}" data-action="toggle-follow" aria-label="Follow Guest" title="Follow Camera">${ICONS.target}</button>
+              <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
+            </div>
           </div>
+          <div class="zt-inspector-tabs" role="tablist">
+            <button type="button" class="zt-inspector-tab ${tab === 'needs' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="needs">Needs</button>
+            <button type="button" class="zt-inspector-tab ${tab === 'thoughts' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="thoughts">Thoughts (${g.thoughts.length})</button>
+            <button type="button" class="zt-inspector-tab ${tab === 'bag' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="bag">Bag &amp; History</button>
+          </div>
+          <div class="zt-sheet-body">${bodyHtml}</div>
+        </section>
+      `;
+    }
+
+    if (ins.kind === 'staff') {
+      const st = this.store.staff.find((item) => item.id === ins.staffId);
+      if (!st) return '';
+      const cfg = STAFF_CATALOG[st.role];
+      const staffUrl = this.sprites.getStaffThumbUrl(st.role);
+      const following = this.isFollowing(state, ins);
+      const tab =
+        this.inspectorTab === 'duties' || this.inspectorTab === 'zones'
+          ? this.inspectorTab
+          : 'task';
+
+      const roleDuties: Array<{ key: keyof StaffDuties; label: string }> =
+        st.role === 'maintenance'
+          ? [
+              { key: 'sweepTrash', label: 'Sweep Path Trash' },
+              { key: 'repairFences', label: 'Repair Damaged Fences' },
+              { key: 'emptyBins', label: 'Empty Trash Bins' },
+            ]
+          : st.role === 'zookeeper'
+            ? [
+                { key: 'feedAnimals', label: 'Feed & Water Animals' },
+                { key: 'cleanExhibits', label: 'Clean Animal Waste' },
+                { key: 'healAnimals', label: 'Heal Sick Animals' },
+              ]
+            : st.role === 'scientist'
+              ? [
+                  { key: 'hatchEggs', label: 'Incubate & Hatch Dino Eggs' },
+                  { key: 'feedAnimals', label: 'Feed Dinosaurs' },
+                  { key: 'healAnimals', label: 'Heal Dinosaurs' },
+                  { key: 'cleanExhibits', label: 'Clean Dino Exhibits' },
+                  { key: 'repairFences', label: 'Restore Electric Power' },
+                ]
+              : st.role === 'marine_specialist'
+                ? [
+                    { key: 'feedAnimals', label: 'Feed Marine Animals' },
+                    { key: 'cleanExhibits', label: 'Clean Tank Water' },
+                    { key: 'trainAnimals', label: 'Train Marine Show Stars' },
+                    { key: 'healAnimals', label: 'Heal Marine Animals' },
+                  ]
+                : [{ key: 'leadTours', label: 'Lead Guided Park Tours' }];
+
+      const titleHtml = this.editingEntityName
+        ? `
+          <span class="zt-rename-form">
+            <input type="text" id="inspector-name-input" class="zt-rename-input" value="${escapeHtml(st.name)}" maxlength="28" data-entity-kind="staff" data-entity-id="${st.id}" />
+            <button type="button" id="btn-save-name" class="zt-rename-save" data-action="save-edit-name" data-kind="staff" data-id="${st.id}">Save</button>
+          </span>
+        `
+        : `
+          <span class="zt-inspector-name-row">
+            <span class="zt-inspector-name-text">${escapeHtml(st.name)}</span>
+            <button type="button" id="btn-edit-name" class="zt-inline-edit-btn" data-action="start-edit-name" aria-label="Rename Staff" title="Rename">${ICONS.edit}</button>
+          </span>
+        `;
+
+      const assignableExhibits = this.store.exhibits.filter((e) =>
+        st.role === 'marine_specialist' ? e.isTank : st.role === 'zookeeper' ? !e.isTank : true,
+      );
+
+      const bodyHtml =
+        tab === 'duties'
+          ? `
+            <div class="zt-duty-list" id="staff-duties-list">
+              ${roleDuties
+                .map((d) => {
+                  const isOn = Boolean(st.duties?.[d.key]);
+                  return `
+                    <button type="button" class="zt-duty-row ${isOn ? 'on' : ''}" data-action="toggle-staff-duty" data-id="${st.id}" data-duty="${d.key}">
+                      <span>${d.label}</span>
+                      <span class="zt-duty-pill">${isOn ? 'ON' : 'OFF'}</span>
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+          `
+          : tab === 'zones'
+            ? `
+              <div class="zt-inspector-tip">
+                ${
+                  st.assignedExhibitIds.length === 0
+                    ? '<strong>Assignment:</strong> All compatible exhibits (tap below or on map to bind specific exhibits).'
+                    : `<strong>Assigned (${st.assignedExhibitIds.length}):</strong> Only tends selected exhibits.`
+                }
+              </div>
+              <div class="zt-zone-grid">
+                ${
+                  assignableExhibits.length > 0
+                    ? assignableExhibits
+                        .map((ex) => {
+                          const assigned = st.assignedExhibitIds.includes(ex.id);
+                          return `<button type="button" class="zt-zone-chip ${assigned ? 'assigned' : ''}" data-action="toggle-staff-exhibit" data-staff-id="${st.id}" data-exhibit-id="${ex.id}">${assigned ? '✓ ' : ''}${escapeHtml(ex.name)}</button>`;
+                        })
+                        .join('')
+                    : `<span class="zt-badge">No enclosed exhibits built yet</span>`
+                }
+              </div>
+              <div class="zt-inspector-actions">
+                <button type="button" id="btn-assign-on-map" class="zt-action-btn secondary" data-action="start-assign-exhibit" data-id="${st.id}">Tap Exhibits on Map</button>
+              </div>
+            `
+            : `
+              <div class="zt-inspector-meta">
+                <span class="zt-ai-pill">${escapeHtml(st.status)}</span>
+                <span class="zt-badge">Salary $${cfg.monthlySalary}/mo</span>
+                <span class="zt-badge">${st.assignedExhibitIds.length > 0 ? `${st.assignedExhibitIds.length} assigned` : 'All zones'}</span>
+              </div>
+              <div class="zt-inspector-tip">${cfg.description}</div>
+              <div class="zt-inspector-actions">
+                <button type="button" id="btn-move-staff" class="zt-action-btn secondary" data-action="relocate-staff" data-id="${st.id}">${ICONS.move} Pick Up / Drop</button>
+                <button type="button" id="btn-fire-staff" class="zt-action-btn danger" data-action="fire-staff" data-id="${st.id}">Fire Staff</button>
+              </div>
+            `;
+
+      return `
+        <section class="${sheetCls}" id="entity-inspector" aria-label="Staff Inspector">
+          ${handleHtml}
+          <div class="zt-inspector-head">
+            <div class="zt-inspector-title">
+              <span class="zt-portrait-medallion"><img src="${staffUrl}" alt="${cfg.name}" /></span>
+              <div class="zt-inspector-name-block">
+                ${titleHtml}
+                <span class="zt-inspector-sub">${cfg.name} · $${cfg.monthlySalary}/mo</span>
+              </div>
+            </div>
+            <div class="zt-inspector-head-actions">
+              <button type="button" id="btn-follow-entity" class="zt-icon-pill-btn ${following ? 'active' : ''}" data-action="toggle-follow" aria-label="Follow Staff" title="Follow Camera">${ICONS.target}</button>
+              <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
+            </div>
+          </div>
+          <div class="zt-inspector-tabs" role="tablist">
+            <button type="button" class="zt-inspector-tab ${tab === 'task' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="task">Task</button>
+            <button type="button" class="zt-inspector-tab ${tab === 'duties' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="duties">Duties</button>
+            <button type="button" class="zt-inspector-tab ${tab === 'zones' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="zones">Exhibits (${st.assignedExhibitIds.length || 'All'})</button>
+          </div>
+          <div class="zt-sheet-body">${bodyHtml}</div>
         </section>
       `;
     }
@@ -517,10 +983,11 @@ export class HudController {
           : 'Empty enclosed exhibit! Paint matching biome terrain, add foliage & shelter, then adopt animals or place dinosaur eggs inside.';
 
       return `
-        <section class="zt-inspector" id="entity-inspector" aria-label="Exhibit Inspector">
+        <section class="${sheetCls}" id="entity-inspector" aria-label="Exhibit Inspector">
+          ${handleHtml}
           <div class="zt-inspector-head">
             <div class="zt-inspector-title">
-              <span>${ex.name}</span>
+              <span>${escapeHtml(ex.name)}</span>
               ${
                 entries.length > 0
                   ? `<span class="zt-badge">Suitability ${ex.overallSuitability}%</span>`
@@ -529,89 +996,40 @@ export class HudController {
             </div>
             <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
           </div>
-          <div class="zt-inspector-meta">
-            <span class="zt-badge">${ex.tiles.length} tiles</span>
-            <span class="zt-badge">${ex.animalIds.length} residents</span>
-            ${ex.isElectrified ? `<span class="zt-badge" style="background:${ex.isPowered ? '#e5f5e8' : '#fde8e5'};color:${ex.isPowered ? '#1d6630' : '#a82a20'};">${ex.isPowered ? '⚡ Power ON' : '⚡ POWER OUT!'}</span>` : ''}
-            ${ex.isTank ? `<span class="zt-badge">Depth ${Math.round(ex.avgWaterDepth)}</span><span class="zt-badge">Clean ${Math.round(ex.waterCleanliness)}%</span>` : ''}
-            ${ex.hasGrandstand ? `<span class="zt-badge" style="background:#dff0fa;color:#14567a;">Show Rating ${ex.showRating}%</span>` : ''}
-          </div>
-          ${
-            primary
-              ? `
-            <div class="zt-meter-grid">
-              ${meterBar(ex.isTank ? 'Water & Depth' : 'Terrain Mix', (primary.terrainScore / 38) * 100, ex.isTank ? 'thirst' : 'suitability')}
-              ${meterBar('Space', (primary.spaceScore / 16) * 100, 'happiness')}
-              ${meterBar(ex.isTank ? 'Toys & Coral' : 'Foliage', (primary.foliageScore / 14) * 100, 'suitability')}
-              ${meterBar(ex.isTank ? 'Filter & Clean' : 'Shelter & Rocks', ((primary.shelterScore + primary.rockScore) / 20) * 100, ex.isTank ? 'health' : 'star')}
+          <div class="zt-sheet-body">
+            <div class="zt-inspector-meta">
+              <span class="zt-badge">${ex.tiles.length} tiles</span>
+              <span class="zt-badge">${ex.animalIds.length} residents</span>
+              ${ex.isElectrified ? `<span class="zt-badge" style="background:${ex.isPowered ? '#e5f5e8' : '#fde8e5'};color:${ex.isPowered ? '#1d6630' : '#a82a20'};">${ex.isPowered ? '⚡ Power ON' : '⚡ POWER OUT!'}</span>` : ''}
+              ${ex.isTank ? `<span class="zt-badge">Depth ${Math.round(ex.avgWaterDepth)}</span><span class="zt-badge">Clean ${Math.round(ex.waterCleanliness)}%</span>` : ''}
+              ${ex.hasGrandstand ? `<span class="zt-badge" style="background:#dff0fa;color:#14567a;">Show Rating ${ex.showRating}%</span>` : ''}
             </div>
-          `
-              : ''
-          }
-          <div class="zt-inspector-tip"><strong>Advisor:</strong> ${tips}</div>
-          <div class="zt-inspector-actions">
             ${
-              ex.isTank
-                ? `<button type="button" id="btn-tank-deeper" class="zt-action-btn" data-action="tank-depth-up" data-id="${ex.id}">Deepen +1 ($120)</button>
-                   <button type="button" id="btn-tank-shallower" class="zt-action-btn secondary" data-action="tank-depth-down" data-id="${ex.id}">Shallower -1</button>`
+              primary
+                ? `
+              <div class="zt-meter-grid">
+                ${meterBar(ex.isTank ? 'Water & Depth' : 'Terrain Mix', (primary.terrainScore / 38) * 100, ex.isTank ? 'thirst' : 'suitability')}
+                ${meterBar('Space', (primary.spaceScore / 16) * 100, 'happiness')}
+                ${meterBar(ex.isTank ? 'Toys & Coral' : 'Foliage', (primary.foliageScore / 14) * 100, 'suitability')}
+                ${meterBar(ex.isTank ? 'Filter & Clean' : 'Shelter & Rocks', ((primary.shelterScore + primary.rockScore) / 20) * 100, ex.isTank ? 'health' : 'star')}
+              </div>
+            `
                 : ''
             }
-            ${
-              ex.isElectrified && !ex.isPowered
-                ? `<button type="button" id="btn-restore-power" class="zt-action-btn danger" data-action="restore-power" data-id="${ex.id}">⚡ Restore Power ($150)</button>`
-                : ''
-            }
-          </div>
-        </section>
-      `;
-    }
-
-    if (ins.kind === 'guest') {
-      const g = this.store.guests.find((item) => item.id === ins.guestId);
-      if (!g) return '';
-      return `
-        <section class="zt-inspector" id="entity-inspector" aria-label="Guest Inspector">
-          <div class="zt-inspector-head">
-            <div class="zt-inspector-title"><span>${g.name}</span></div>
-            <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
-          </div>
-          <div class="zt-inspector-meta">
-            <span class="zt-badge">Cash $${g.cash}</span>
-            <span class="zt-badge">Saw ${g.seenSpecies.length} species</span>
-            <span class="zt-badge">${g.leaving ? 'Heading to Exit' : 'Exploring Park'}</span>
-          </div>
-          <div class="zt-meter-grid">
-            ${meterBar('Happiness', g.happiness, 'happiness')}
-            ${meterBar('Hunger', g.hunger, 'hunger')}
-            ${meterBar('Thirst', g.thirst, 'thirst')}
-            ${meterBar('Restroom', g.restroom, 'restroom')}
-          </div>
-          <div class="zt-inspector-tip"><strong>Thought:</strong> “${g.thought}”</div>
-        </section>
-      `;
-    }
-
-    if (ins.kind === 'staff') {
-      const st = this.store.staff.find((item) => item.id === ins.staffId);
-      if (!st) return '';
-      const cfg = STAFF_CATALOG[st.role];
-      const staffUrl = this.sprites.getStaffThumbUrl(st.role);
-      return `
-        <section class="zt-inspector" id="entity-inspector" aria-label="Staff Inspector">
-          <div class="zt-inspector-head">
-            <div class="zt-inspector-title">
-              <span class="zt-portrait-medallion"><img src="${staffUrl}" alt="${cfg.name}" /></span>
-              <span>${st.name} · ${cfg.name}</span>
+            <div class="zt-inspector-tip"><strong>Advisor:</strong> ${escapeHtml(tips)}</div>
+            <div class="zt-inspector-actions">
+              ${
+                ex.isTank
+                  ? `<button type="button" id="btn-tank-deeper" class="zt-action-btn" data-action="tank-depth-up" data-id="${ex.id}">Deepen +1 ($120)</button>
+                     <button type="button" id="btn-tank-shallower" class="zt-action-btn secondary" data-action="tank-depth-down" data-id="${ex.id}">Shallower -1</button>`
+                  : ''
+              }
+              ${
+                ex.isElectrified && !ex.isPowered
+                  ? `<button type="button" id="btn-restore-power" class="zt-action-btn danger" data-action="restore-power" data-id="${ex.id}">⚡ Restore Power ($150)</button>`
+                  : ''
+              }
             </div>
-            <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
-          </div>
-          <div class="zt-inspector-meta">
-            <span class="zt-badge">Salary $${cfg.monthlySalary}/mo</span>
-            <span class="zt-badge">${st.status}</span>
-          </div>
-          <div class="zt-inspector-tip">${cfg.description}</div>
-          <div class="zt-inspector-actions">
-            <button type="button" class="zt-action-btn danger" data-action="fire-staff" data-id="${st.id}">Dismiss Staff</button>
           </div>
         </section>
       `;
@@ -623,7 +1041,8 @@ export class HudController {
       const cfg = BUILDING_CATALOG[b.buildingId];
       const bldgUrl = this.sprites.getBuildingThumbUrl(b.buildingId);
       return `
-        <section class="zt-inspector" id="entity-inspector" aria-label="Building Inspector">
+        <section class="${sheetCls}" id="entity-inspector" aria-label="Building Inspector">
+          ${handleHtml}
           <div class="zt-inspector-head">
             <div class="zt-inspector-title">
               <span class="zt-portrait-medallion"><img src="${bldgUrl}" alt="${cfg.name}" /></span>
@@ -631,14 +1050,16 @@ export class HudController {
             </div>
             <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
           </div>
-          <div class="zt-inspector-meta">
-            <span class="zt-badge">Visits: ${b.totalVisits}</span>
-            <span class="zt-badge">Revenue: $${b.totalRevenue}</span>
-            <span class="zt-badge">Upkeep: $${cfg.monthlyUpkeep}/mo</span>
-          </div>
-          <div class="zt-inspector-tip">${cfg.description}</div>
-          <div class="zt-inspector-actions">
-            <button type="button" class="zt-action-btn danger" data-action="demolish-building" data-id="${b.id}">Demolish (+$${Math.round(cfg.cost * 0.4)})</button>
+          <div class="zt-sheet-body">
+            <div class="zt-inspector-meta">
+              <span class="zt-badge">Visits: ${b.totalVisits}</span>
+              <span class="zt-badge">Revenue: $${b.totalRevenue}</span>
+              <span class="zt-badge">Upkeep: $${cfg.monthlyUpkeep}/mo</span>
+            </div>
+            <div class="zt-inspector-tip">${cfg.description}</div>
+            <div class="zt-inspector-actions">
+              <button type="button" class="zt-action-btn danger" data-action="demolish-building" data-id="${b.id}">Demolish (+$${Math.round(cfg.cost * 0.4)})</button>
+            </div>
           </div>
         </section>
       `;
@@ -657,7 +1078,8 @@ export class HudController {
           : 'Buildable Parkland';
 
     return `
-      <section class="zt-inspector" id="tile-inspector" aria-label="Tile Inspector">
+      <section class="${sheetCls}" id="tile-inspector" aria-label="Tile Inspector">
+        ${handleHtml}
         <div class="zt-inspector-head">
           <div class="zt-inspector-title">
             <span class="zt-swatch-diamond" style="background:${tCfg.baseColor}"></span>
@@ -665,14 +1087,16 @@ export class HudController {
           </div>
           <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
         </div>
-        <div class="zt-inspector-meta">
-          <span class="zt-badge">Tile (${tile.x}, ${tile.y})</span>
-          <span class="zt-badge">Elev ${tile.elevation}</span>
-          <span class="zt-badge">${zoneLabel}</span>
-          ${pCfg ? `<span class="zt-badge">${pCfg.name}</span>` : ''}
-        </div>
-        <div class="zt-inspector-tip">
-          <strong>Advisor:</strong> ${tCfg.description} Favored by: ${tCfg.favoredBy}.
+        <div class="zt-sheet-body">
+          <div class="zt-inspector-meta">
+            <span class="zt-badge">Tile (${tile.x}, ${tile.y})</span>
+            <span class="zt-badge">Elev ${tile.elevation}</span>
+            <span class="zt-badge">${zoneLabel}</span>
+            ${pCfg ? `<span class="zt-badge">${pCfg.name}</span>` : ''}
+          </div>
+          <div class="zt-inspector-tip">
+            <strong>Advisor:</strong> ${tCfg.description} Favored by: ${tCfg.favoredBy}.
+          </div>
         </div>
       </section>
     `;
@@ -1567,6 +1991,65 @@ export class HudController {
         break;
       case 'close-inspector':
         this.store.setInspector(null);
+        break;
+      case 'pick-overlap': {
+        const idx = Number(target.dataset.idx);
+        const cand = this.store.getState().overlapCandidates[idx];
+        if (cand) {
+          this.store.setInspector(cand.target, true);
+        }
+        break;
+      }
+      case 'toggle-sheet-expand':
+        this.inspectorExpanded = !this.inspectorExpanded;
+        this.render(this.store.getState());
+        break;
+      case 'set-inspector-tab':
+        this.inspectorTab = target.dataset.tab as InspectorTabId;
+        this.render(this.store.getState());
+        break;
+      case 'toggle-follow':
+        this.store.toggleFollowTarget(this.store.getState().inspector);
+        break;
+      case 'start-edit-name':
+        this.editingEntityName = true;
+        this.render(this.store.getState());
+        window.setTimeout(() => {
+          const inp = document.getElementById('inspector-name-input') as HTMLInputElement | null;
+          inp?.focus();
+          inp?.select();
+        }, 0);
+        break;
+      case 'save-edit-name': {
+        const inp = document.getElementById('inspector-name-input') as HTMLInputElement | null;
+        if (inp) {
+          this.commitEntityRename(target.dataset.kind ?? '', target.dataset.id ?? '', inp.value);
+        } else {
+          this.editingEntityName = false;
+          this.render(this.store.getState());
+        }
+        break;
+      }
+      case 'relocate-animal':
+        this.store.startRelocateAnimal(target.dataset.id!);
+        break;
+      case 'release-animal':
+        this.store.releaseAnimalToWild(target.dataset.id!);
+        break;
+      case 'relocate-staff':
+        this.store.startRelocateStaff(target.dataset.id!);
+        break;
+      case 'toggle-staff-duty':
+        this.store.toggleStaffDuty(target.dataset.id!, target.dataset.duty as keyof StaffDuties);
+        break;
+      case 'toggle-staff-exhibit':
+        this.store.toggleStaffExhibitAssignment(
+          target.dataset.staffId!,
+          target.dataset.exhibitId!,
+        );
+        break;
+      case 'start-assign-exhibit':
+        this.store.startAssignStaffExhibit(target.dataset.id!);
         break;
       case 'inspect-exhibit':
         this.store.setInspector({ kind: 'exhibit', exhibitId: target.dataset.id! });

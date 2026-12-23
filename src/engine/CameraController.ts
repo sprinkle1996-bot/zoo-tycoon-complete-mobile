@@ -235,6 +235,13 @@ export class CameraController {
     const st = this.store.getState();
     const tool = st.activeTool;
     if (isTapPlacementTool(tool.kind)) return true;
+    if (
+      tool.kind === 'relocate_animal' ||
+      tool.kind === 'relocate_staff' ||
+      tool.kind === 'assign_staff_exhibit'
+    ) {
+      return true;
+    }
     if (tool.kind === 'fence') {
       if (tool.fenceId === 'exhibit_gate' || tool.fenceId === 'tank_portal') return true;
       // Pre-sized enclosures (6x6..14x14) let 1-finger drag PAN smoothly and single tap stage!
@@ -268,6 +275,7 @@ export class CameraController {
     });
 
     if (this.pointers.size >= 2) {
+      this.store.clearFollowTarget();
       // If a 2nd finger landed mid-fence-line stroke, cleanly restore staged segments before switching to 2-finger nav
       if (this.mode === 'fence_line') {
         this.store.restoreStagedFenceSegments(this.fenceLineBaseSegments);
@@ -362,6 +370,9 @@ export class CameraController {
       Math.hypot(pt.x - tracked.startX, pt.y - tracked.startY) > TAP_THRESHOLD_PX
     ) {
       this.movedBeyondTap = true;
+      if (this.mode === 'pan') {
+        this.store.clearFollowTarget();
+      }
     }
 
     if (this.mode === 'pinch' && this.pointers.size >= 2) {
@@ -452,20 +463,27 @@ export class CameraController {
       // Cancel residual inertia on taps
       this.velX = 0;
       this.velY = 0;
-      const tile = this.pickTile(tracked.x, tracked.y);
       const tool = this.store.getState().activeTool;
 
-      if (this.usesTapToStageWithPanDrag()) {
+      if (
+        tool.kind === 'relocate_animal' ||
+        tool.kind === 'relocate_staff' ||
+        tool.kind === 'assign_staff_exhibit'
+      ) {
+        const tile = this.pickTile(tracked.x, tracked.y);
+        if (tile && this.store.handleSpecialToolTap(tile)) {
+          this.sound.playPlace();
+        }
+      } else if (this.usesTapToStageWithPanDrag()) {
+        const tile = this.pickTile(tracked.x, tracked.y);
         if (tile) {
           this.store.stagePlacement(tile);
           this.sound.playClick();
         }
       } else if (tool.kind === 'pan') {
-        if (tile) {
-          this.store.inspectAtTile(tile);
+        const { width, height } = this.renderer.getViewportSize();
+        if (this.store.pickAndInspectAtScreen(tracked.x, tracked.y, width, height)) {
           this.sound.playClick();
-        } else {
-          this.store.setInspector(null);
         }
       }
     } else if (performance.now() - this.lastMoveTimeMs > 70) {

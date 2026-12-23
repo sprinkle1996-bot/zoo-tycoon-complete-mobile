@@ -58,7 +58,10 @@ export type ActiveTool =
   | { kind: 'scenery'; sceneryId: SceneryId }
   | { kind: 'building'; buildingId: BuildingId }
   | { kind: 'staff'; role: StaffRole }
-  | { kind: 'bulldoze'; brushSize: BrushSize };
+  | { kind: 'bulldoze'; brushSize: BrushSize }
+  | { kind: 'relocate_animal'; animalId: string }
+  | { kind: 'relocate_staff'; staffId: string }
+  | { kind: 'assign_staff_exhibit'; staffId: string };
 
 export interface CameraState {
   x: number;
@@ -87,8 +90,16 @@ export interface EconomyStats {
   currentMonthLedger: MonthlyLedger;
 }
 
+export interface ZooRatingBreakdown {
+  animalScore: number; // 0..40 (40%)
+  guestScore: number; // 0..35 (35%)
+  varietyScore: number; // 0..15 (15%)
+  cleanlinessScore: number; // 0..10 (10%)
+}
+
 export interface ZooMetrics {
   zooRating: number; // 0..100
+  ratingBreakdown: ZooRatingBreakdown;
   guestCount: number;
   guestHappiness: number; // 0..100
   animalHappiness: number; // 0..100
@@ -102,6 +113,7 @@ export interface ZooMetrics {
   bestShowRating: number;
   escapedCount: number;
   staffCount: number;
+  cleanlinessRating: number; // 0..100
 }
 
 export interface ScenarioObjective {
@@ -132,6 +144,12 @@ export type InspectorTarget =
   | { kind: 'staff'; staffId: string }
   | { kind: 'building'; buildingId: string }
   | null;
+
+export interface OverlapCandidate {
+  target: NonNullable<InspectorTarget>;
+  label: string;
+  kindLabel: string;
+}
 
 export interface ToastMessage {
   id: number;
@@ -168,6 +186,8 @@ export interface GameState {
   isMuted: boolean;
   hoveredTile: TileCoord | null;
   inspector: InspectorTarget;
+  followTarget: InspectorTarget;
+  overlapCandidates: OverlapCandidate[];
   fps: number;
   visibleTileCount: number;
   totalTileCount: number;

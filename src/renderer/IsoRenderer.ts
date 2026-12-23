@@ -168,8 +168,22 @@ export class IsoRenderer {
       staffMap.set(k, arr);
     }
 
-    const inspectedExhibitId =
-      state.inspector?.kind === 'exhibit' ? state.inspector.exhibitId : null;
+    const highlightedExhibitIds = new Set<string>();
+    if (state.inspector?.kind === 'exhibit') {
+      highlightedExhibitIds.add(state.inspector.exhibitId);
+    } else if (state.activeTool.kind === 'assign_staff_exhibit') {
+      const targetStaffId = state.activeTool.staffId;
+      const st = store.staff.find((m) => m.id === targetStaffId);
+      if (st?.assignedExhibitIds) {
+        for (const eid of st.assignedExhibitIds) highlightedExhibitIds.add(eid);
+      }
+    } else if (state.inspector?.kind === 'staff') {
+      const targetStaffId = state.inspector.staffId;
+      const st = store.staff.find((m) => m.id === targetStaffId);
+      if (st?.assignedExhibitIds) {
+        for (const eid of st.assignedExhibitIds) highlightedExhibitIds.add(eid);
+      }
+    }
     const shimmerPhase = timeMs * 0.0024;
     const entrance = map.entranceCenter;
     const fountainCoord = map.fountainCenter;
@@ -205,7 +219,7 @@ export class IsoRenderer {
           rot,
           state.showGrid,
           shimmerPhase,
-          inspectedExhibitId,
+          highlightedExhibitIds,
         );
         visibleTiles++;
 
@@ -421,7 +435,7 @@ export class IsoRenderer {
     rot: MapRotation,
     showGrid: boolean,
     shimmerPhase: number,
-    inspectedExhibitId: string | null,
+    highlightedExhibitIds: ReadonlySet<string>,
   ): void {
     const cfg = TERRAIN_MAP[tile.terrain];
     const nDir = edgeNeighborDelta(viewEdgeToMapEdge('n', rot));
@@ -536,8 +550,8 @@ export class IsoRenderer {
       ctx.stroke();
     }
 
-    if (inspectedExhibitId && tile.exhibitId === inspectedExhibitId) {
-      ctx.fillStyle = 'rgba(255, 224, 102, 0.14)';
+    if (tile.exhibitId && highlightedExhibitIds.has(tile.exhibitId)) {
+      ctx.fillStyle = 'rgba(255, 224, 102, 0.16)';
       ctx.beginPath();
       ctx.moveTo(pos.x, pos.y);
       ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H);
