@@ -7,6 +7,7 @@ import { GameStore } from './engine/GameStore';
 import { saveToLocalStorage } from './engine/SaveManager';
 import { IsoRenderer } from './renderer/IsoRenderer';
 import { HudController } from './ui/HudController';
+import { MiniMap } from './ui/MiniMap';
 
 function registerServiceWorker(): void {
   if ('serviceWorker' in navigator && import.meta.env.PROD) {
@@ -42,7 +43,8 @@ function bootstrap(): void {
     else if (evt === 'victory') sound.playVictory();
   });
 
-  new CameraController(canvas, store, renderer, sound);
+  const cameraController = new CameraController(canvas, store, renderer, sound);
+  const miniMap = new MiniMap(store, renderer);
   new HudController(hudRoot, canvas, store, sound);
 
   // Periodic background autosave every 45s once the player has started building
@@ -72,8 +74,10 @@ function bootstrap(): void {
     const dtSeconds = Math.max(0, (nowMs - lastFrameMs) / 1000);
     lastFrameMs = nowMs;
 
+    cameraController.stepInertia(dtSeconds);
     store.stepSimulation(dtSeconds);
     const stats = renderer.render(store, nowMs);
+    miniMap.render(nowMs);
 
     fpsFrameCount++;
     if (nowMs - fpsWindowStart >= 500) {

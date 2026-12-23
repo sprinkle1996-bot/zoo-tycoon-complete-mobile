@@ -13,12 +13,19 @@ interface TrackedPointer {
   button: number;
 }
 
-const TAP_THRESHOLD_PX = 8;
+const TAP_THRESHOLD_PX = 9;
 
 function isTapPlacementTool(kind: string): boolean {
   return kind === 'animal' || kind === 'scenery' || kind === 'building' || kind === 'staff';
 }
 
+/**
+ * Mobile-first unified Pointer Events controller:
+ * - Silky 1-finger panning with smooth momentum/inertia across Pan mode, tap-to-place tools,
+ *   AND pre-sized enclosure tools (6x6, 8x8, 10x10, 12x12, 14x14): drag to pan, single tap to place!
+ * - Continuous drag-to-paint for Terrain, Paths, Elevation, Bulldoze, and Custom Drag Fences.
+ * - 2-finger pinch-zoom + pan works seamlessly in EVERY tool mode.
+ */
 export class CameraController {
   private canvas: HTMLCanvasElement;
   private store: GameStore;
@@ -26,7 +33,7 @@ export class CameraController {
   private sound: SoundManager;
 
   private pointers = new Map<number, TrackedPointer>();
-  private mode: 'idle' | 'pan' | 'paint' | 'fence_drag' | 'place_drag' | 'pinch' = 'idle';
+  private mode: 'idle' | 'pan' | 'paint' | 'fence_drag' | 'pinch' = 'idle';
   private movedBeyondTap = false;
   private lastPaintedKey: string | null = null;
   private fenceAnchorTile: TileCoord | null = null;
@@ -35,6 +42,11 @@ export class CameraController {
   private pinchLastMidX = 0;
   private pinchLastMidY = 0;
   private spacePressed = false;
+
+  // Smooth inertial glide velocity in world units/sec
+  private velX = 0;
+  private velY = 0;
+  private lastMoveTimeMs = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -47,6 +59,25 @@ export class CameraController {
     this.renderer = renderer;
     this.sound = sound;
     this.bindEvents();
+  }
+
+  /**
+   * Called each animation frame to apply smooth iOS/Android-style camera panning inertia.
+   */
+  stepInertia(dtSeconds: number): void {
+    if (this.pointers.size > 0) return;
+    if (Math.abs(this.velX) < 1 && Math.abs(this.velY) < 1) {
+      this.velX = 0;
+      this.velY = 0;
+      return;
+    }
+    this.store.camera.x += this.velX * dtSeconds;
+    this.store.camera.y += this.velY * dtSeconds;
+    this.store.clampCamera();
+
+    const damping = Math.pow(0.06, dtSeconds);
+    this.velX *= damping;
+    this.velY *= damping;
   }
 
   private bindEvents(): void {
@@ -101,6 +132,19 @@ export class CameraController {
     );
   }
 
+  private usesTapToStageWithPanDrag(): boolean {
+    const st = this.store.getState();
+    const tool = st.activeTool;
+    if (isTapPlacementTool(tool.kind)) return true;
+    if (tool.kind === 'fence') {
+      if (tool.fenceId === 'exhibit_gate' || tool.fenceId === 'tank_portal') return true;
+      // Pre-sized enclosures (6x6, 8x8, 10x10, 12x12, 14x14) let 1-finger drag PAN smoothly
+      // and a single tap drop the pre-sized enclosure preview right where you tap!
+      return st.enclosurePreset !== 'drag';
+    }
+    return false;
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
     const pt = this.getCanvasPoint(e);
     try {
@@ -108,6 +152,11 @@ export class CameraController {
     } catch {
       // Ignore synthetic events
     }
+
+    // Stop any ongoing momentum glide as soon as a finger touches down
+    this.velX = 0;
+    this.velY = 0;
+    this.lastMoveTimeMs = performance.now();
 
     this.pointers.set(e.pointerId, {
       id: e.pointerId,
@@ -130,7 +179,8 @@ export class CameraController {
     const tool = this.store.getState().activeTool;
     const forcePan = e.button === 1 || e.button === 2 || this.spacePressed;
 
-    if (tool.kind === 'pan' || forcePan) {
+    if (tool.kind === 'pan' || forcePan || this.usesTapToStageWithPanDrag()) {
+      // 1-finger drag pans effortlessly; clean tap inspects (Pan mode) or stages placement!
       this.mode = 'pan';
       return;
     }
@@ -139,24 +189,11 @@ export class CameraController {
     this.store.setHoveredTile(tile);
 
     if (tool.kind === 'fence') {
-      if (tool.fenceId === 'exhibit_gate' || tool.fenceId === 'tank_portal') {
-        this.mode = 'place_drag';
-        if (tile) this.store.stagePlacement(tile);
-      } else {
-        this.mode = 'fence_drag';
-        if (tile) {
-          this.fenceAnchorTile = tile;
-          this.store.stagePlacement(tile);
-        }
-      }
-      return;
-    }
-
-    if (isTapPlacementTool(tool.kind)) {
-      this.mode = 'place_drag';
+      // Custom 'drag' enclosure box mode
+      this.mode = 'fence_drag';
       if (tile) {
+        this.fenceAnchorTile = tile;
         this.store.stagePlacement(tile);
-        this.sound.playClick();
       }
       return;
     }
@@ -201,9 +238,20 @@ export class CameraController {
     if (this.mode === 'pan') {
       const dx = pt.x - prevX;
       const dy = pt.y - prevY;
-      this.store.camera.x -= dx / this.store.camera.zoom;
-      this.store.camera.y -= dy / this.store.camera.zoom;
+      const worldDx = -dx / this.store.camera.zoom;
+      const worldDy = -dy / this.store.camera.zoom;
+      this.store.camera.x += worldDx;
+      this.store.camera.y += worldDy;
       this.store.clampCamera();
+
+      const now = performance.now();
+      const dt = Math.max(0.008, (now - this.lastMoveTimeMs) / 1000);
+      this.lastMoveTimeMs = now;
+      // Exponentially smoothed velocity for buttery release glide
+      const instVx = worldDx / dt;
+      const instVy = worldDy / dt;
+      this.velX = this.velX * 0.45 + instVx * 0.55;
+      this.velY = this.velY * 0.45 + instVy * 0.55;
       return;
     }
 
@@ -211,14 +259,6 @@ export class CameraController {
       const tile = this.pickTile(pt.x, pt.y);
       if (tile && this.movedBeyondTap) {
         this.store.stagePlacement(this.fenceAnchorTile, tile);
-      }
-      return;
-    }
-
-    if (this.mode === 'place_drag') {
-      const tile = this.pickTile(pt.x, pt.y);
-      if (tile) {
-        this.store.stagePlacement(tile);
       }
       return;
     }
@@ -234,24 +274,42 @@ export class CameraController {
 
   private onPointerUp = (e: PointerEvent): void => {
     const tracked = this.pointers.get(e.pointerId);
-    const wasPanTap =
+    const wasCleanTap =
       this.mode === 'pan' && !this.movedBeyondTap && this.pointers.size === 1 && tracked;
 
     this.pointers.delete(e.pointerId);
 
-    if (wasPanTap) {
+    if (wasCleanTap) {
+      // Cancel residual inertia on taps
+      this.velX = 0;
+      this.velY = 0;
       const tile = this.pickTile(tracked.x, tracked.y);
-      if (tile) {
-        this.store.inspectAtTile(tile);
-        this.sound.playClick();
-      } else {
-        this.store.setInspector(null);
+      const tool = this.store.getState().activeTool;
+
+      if (this.usesTapToStageWithPanDrag()) {
+        if (tile) {
+          this.store.stagePlacement(tile);
+          this.sound.playClick();
+        }
+      } else if (tool.kind === 'pan') {
+        if (tile) {
+          this.store.inspectAtTile(tile);
+          this.sound.playClick();
+        } else {
+          this.store.setInspector(null);
+        }
       }
+    } else if (performance.now() - this.lastMoveTimeMs > 70) {
+      // Finger paused before lifting — don't glide unexpectedly
+      this.velX = 0;
+      this.velY = 0;
     }
 
     if (this.pointers.size === 1 && this.mode === 'pinch') {
       this.mode = 'pan';
       this.movedBeyondTap = true;
+      this.velX = 0;
+      this.velY = 0;
     } else if (this.pointers.size === 0) {
       this.mode = 'idle';
       this.lastPaintedKey = null;
@@ -270,6 +328,8 @@ export class CameraController {
 
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
+    this.velX = 0;
+    this.velY = 0;
     const pt = this.getCanvasPoint(e);
     const { width, height } = this.renderer.getViewportSize();
     const cam = this.store.camera;
@@ -292,6 +352,8 @@ export class CameraController {
     this.movedBeyondTap = true;
     this.lastPaintedKey = null;
     this.fenceAnchorTile = null;
+    this.velX = 0;
+    this.velY = 0;
     this.pinchStartDist = Math.max(12, Math.hypot(p2.x - p1.x, p2.y - p1.y));
     this.pinchStartZoom = this.store.camera.zoom;
     this.pinchLastMidX = (p1.x + p2.x) * 0.5;

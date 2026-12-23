@@ -250,6 +250,13 @@ body,
   max-width: calc(100vw - 116px);
 }
 
+@media (max-width: 560px) {
+  .zt-toast-stack {
+    top: calc(max(6px, env(safe-area-inset-top)) + 158px);
+    max-width: calc(100vw - 120px);
+  }
+}
+
 .zt-toast {
   padding: 7px 14px;
   border-radius: 8px;
@@ -1251,4 +1258,122 @@ body,
   .zt-dock-bar {
     padding-top: 3px;
   }
+
+  .zt-minimap-shell {
+    top: calc(max(4px, env(safe-area-inset-top)) + 54px);
+    transform: scale(0.86);
+    transform-origin: top left;
+  }
 }
+
+/* ==================== CLASSIC 2003 INTERACTIVE MINI-MAP & ENCLOSURE PRESETS ==================== */
+.zt-minimap-shell {
+  position: fixed;
+  top: calc(max(6px, env(safe-area-inset-top)) + 64px);
+  left: max(8px, env(safe-area-inset-left));
+  z-index: 12;
+  background: var(--zt-panel-grad);
+  border: 2px solid var(--zt-brass-500);
+  border-radius: 10px;
+  padding: 3px;
+  box-shadow: var(--zt-bevel-out);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.zt-minimap-canvas {
+  display: block;
+  border-radius: 6px;
+  border: 1px solid var(--zt-well-border-dark);
+  touch-action: none;
+  cursor: pointer;
+}
+
+.zt-minimap-label {
+  position: absolute;
+  bottom: 5px;
+  right: 7px;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--zt-text-gold);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+
+.zt-drawer-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.zt-drawer-presets::-webkit-scrollbar {
+  display: none;
+}
+
+.zt-preset-caption {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--zt-text-gold);
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.zt-preset-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  max-width: 100%;
+}
+
+.zt-preset-group::-webkit-scrollbar {
+  display: none;
+}
+
+.zt-preset-btn {
+  flex: 0 0 auto;
+  min-width: 46px;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--zt-well-bg);
+  border: 1.5px solid var(--zt-well-border-light);
+  color: var(--zt-text-light);
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.zt-preset-btn.active {
+  background: linear-gradient(180deg, var(--zt-brass-400), var(--zt-brass-600));
+  border-color: var(--zt-brass-300);
+  color: var(--zt-text-dark);
+}
+
+.zt-confirm-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 7px 10px;
+}
+
+.zt-confirm-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.zt-confirm-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+

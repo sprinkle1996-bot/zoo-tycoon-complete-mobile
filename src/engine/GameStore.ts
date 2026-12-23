@@ -29,6 +29,7 @@ import type {
   CameraState,
   ConstructionSubTab,
   DockCategory,
+  EnclosurePreset,
   ExhibitSubTab,
   GameSpeed,
   GameState,
@@ -275,9 +276,11 @@ export class GameStore {
       constructionTab: 'terrain',
       exhibitTab: sc.pack === 'marineMania' ? 'tanks' : 'fences',
       animalPackTab: defaultPackTab,
+      enclosurePreset: 8,
       activeTool: { kind: 'pan' },
       pendingPlacement: null,
       showGrid: false,
+      showMiniMap: true,
       isMuted: false,
       hoveredTile: null,
       inspector: null,
@@ -779,9 +782,46 @@ export class GameStore {
     }
   }
 
+  setEnclosurePreset(preset: EnclosurePreset): void {
+    this.state.enclosurePreset = preset;
+
+    // Gently zoom out slightly on narrow mobile screens when choosing large enclosures so the full outline fits
+    if (preset !== 'drag' && preset >= 10) {
+      const targetMaxZoom = preset >= 12 ? 0.56 : 0.66;
+      if (this.camera.zoom > targetMaxZoom) {
+        this.camera.zoom = targetMaxZoom;
+      }
+    }
+
+    // If an enclosure preview is already staged, resize it live around its current center!
+    const p = this.state.pendingPlacement;
+    if (p && p.kind === 'fence_rect' && p.endCoord && preset !== 'drag') {
+      const cx = Math.round((p.coord.x + p.endCoord.x) * 0.5);
+      const cy = Math.round((p.coord.y + p.endCoord.y) * 0.5);
+      this.stagePlacement({ x: cx, y: cy });
+      return;
+    }
+
+    this.emit();
+  }
+
   toggleGrid(): void {
     this.state.showGrid = !this.state.showGrid;
     this.emit();
+  }
+
+  toggleMiniMap(): void {
+    this.state.showMiniMap = !this.state.showMiniMap;
+    this.emit();
+  }
+
+  jumpCameraToTile(tx: number, ty: number): void {
+    const cx = Math.max(0, Math.min(this.map.width - 1, tx));
+    const cy = Math.max(0, Math.min(this.map.height - 1, ty));
+    const world = tileToWorld(cx, cy, 0);
+    this.camera.x = world.x;
+    this.camera.y = world.y;
+    this.clampCamera();
   }
 
   setMuted(muted: boolean): void {
@@ -856,19 +896,29 @@ export class GameStore {
           invalidReason: hasFenceEdge ? undefined : 'Tap a tile along an existing fence or tank wall.',
         };
       } else {
-        const end = endCoord ?? {
-          x: Math.min(this.map.width - 2, coord.x + 4),
-          y: Math.min(this.map.height - 2, coord.y + 4),
-        };
-        const est = estimateFenceRectCost(this.map, coord.x, coord.y, end.x, end.y, tool.fenceId);
-        const w = Math.abs(end.x - coord.x) + 1;
-        const h = Math.abs(end.y - coord.y) + 1;
+        let start = coord;
+        let end = endCoord;
+
+        if (!end) {
+          const preset = this.state.enclosurePreset;
+          const size = preset === 'drag' ? 6 : preset;
+          const maxStart = Math.max(1, this.map.width - 1 - size);
+          const maxStartY = Math.max(1, this.map.height - 1 - size);
+          const sx = Math.max(1, Math.min(maxStart, coord.x - Math.floor(size / 2)));
+          const sy = Math.max(1, Math.min(maxStartY, coord.y - Math.floor(size / 2)));
+          start = { x: sx, y: sy };
+          end = { x: sx + size - 1, y: sy + size - 1 };
+        }
+
+        const est = estimateFenceRectCost(this.map, start.x, start.y, end.x, end.y, tool.fenceId);
+        const w = Math.abs(end.x - start.x) + 1;
+        const h = Math.abs(end.y - start.y) + 1;
         pending = {
           kind: 'fence_rect',
           itemId: tool.fenceId,
-          label: `${fCfg.shortName} (${w}×${h} + ${fCfg.isTankWall ? 'Portal' : 'Gate'})`,
+          label: `${fCfg.shortName} ${w}×${h} (${w * h} tiles + ${fCfg.isTankWall ? 'Portal' : 'Gate'})`,
           cost: est.cost,
-          coord,
+          coord: start,
           endCoord: end,
           valid: est.valid,
           invalidReason: est.reason,

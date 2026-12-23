@@ -35,6 +35,7 @@ import type {
   BrushSize,
   DockCategory,
   ElevationAction,
+  EnclosurePreset,
   ExhibitSubTab,
   GameState,
 } from '../types/game';
@@ -224,34 +225,65 @@ export class HudController {
       <aside class="zt-map-controls" aria-label="Map Controls">
         <button type="button" id="btn-zoom-in" class="zt-map-btn" data-action="zoom-in" aria-label="Zoom In">${ICONS.plus}</button>
         <button type="button" id="btn-zoom-out" class="zt-map-btn" data-action="zoom-out" aria-label="Zoom Out">${ICONS.minus}</button>
+        <button type="button" id="btn-minimap-toggle" class="zt-map-btn ${state.showMiniMap ? 'active' : ''}" data-action="toggle-minimap" aria-label="Toggle Mini-Map" title="Toggle Mini-Map">${ICONS.map}</button>
         <button type="button" id="btn-grid-toggle" class="zt-map-btn ${state.showGrid ? 'active' : ''}" data-action="toggle-grid" aria-label="Toggle Grid">${ICONS.grid}</button>
         <button type="button" id="btn-center-home" class="zt-map-btn" data-action="center-home" aria-label="Center on Zoo Entrance">${ICONS.home}</button>
       </aside>
     `;
   }
 
+  private renderEnclosurePresetButtons(
+    current: EnclosurePreset,
+    includeDrag = true,
+    idPrefix = 'preset',
+  ): string {
+    const presets: readonly EnclosurePreset[] = includeDrag
+      ? [6, 8, 10, 12, 14, 'drag']
+      : [6, 8, 10, 12, 14];
+    return `
+      <div class="zt-preset-group" role="group" aria-label="Enclosure Size">
+        ${presets
+          .map((sz) => {
+            const label = sz === 'drag' ? 'Drag' : `${sz}×${sz}`;
+            const active = current === sz;
+            return `<button type="button" id="${idPrefix}-${sz}" class="zt-preset-btn ${active ? 'active' : ''}" data-action="set-enclosure-preset" data-preset="${sz}">${label}</button>`;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
   private renderActiveToolOrConfirmPill(state: GameState): string {
     if (state.pendingPlacement) {
       const p = state.pendingPlacement;
+      const liveResizeRow =
+        p.kind === 'fence_rect'
+          ? this.renderEnclosurePresetButtons(state.enclosurePreset, false, 'live-preset')
+          : '';
       return `
         <div class="zt-active-pill-wrap">
-          <div class="zt-active-pill" id="placement-confirm-bar">
-            <span class="zt-active-pill-label">
-              ${p.label}
-              ${
-                p.valid
-                  ? `<span class="zt-active-pill-cost">$${p.cost.toLocaleString()}</span>`
-                  : `<span class="zt-invalid-note">${p.invalidReason ?? 'Invalid spot'}</span>`
-              }
-            </span>
-            <button
-              type="button"
-              id="btn-confirm-place"
-              class="zt-confirm-btn"
-              data-action="confirm-placement"
-              ${p.valid ? '' : 'disabled'}
-            >Confirm $${p.cost.toLocaleString()}</button>
-            <button type="button" id="btn-cancel-place" class="zt-cancel-btn" data-action="cancel-placement">Cancel</button>
+          <div class="zt-active-pill zt-confirm-stack" id="placement-confirm-bar">
+            <div class="zt-confirm-top">
+              <span class="zt-active-pill-label">
+                ${p.label}
+                ${
+                  p.valid
+                    ? `<span class="zt-active-pill-cost">$${p.cost.toLocaleString()}</span>`
+                    : `<span class="zt-invalid-note">${p.invalidReason ?? 'Invalid spot'}</span>`
+                }
+              </span>
+              <div class="zt-confirm-btns">
+                <button
+                  type="button"
+                  id="btn-confirm-place"
+                  class="zt-confirm-btn"
+                  data-action="confirm-placement"
+                  ${p.valid ? '' : 'disabled'}
+                >Confirm $${p.cost.toLocaleString()}</button>
+                <button type="button" id="btn-cancel-place" class="zt-cancel-btn" data-action="cancel-placement">Cancel</button>
+              </div>
+            </div>
+            ${liveResizeRow}
           </div>
         </div>
       `;
@@ -263,6 +295,7 @@ export class HudController {
     let label = '';
     let hint = '';
     let hasBrush = false;
+    let showEnclosurePresets = false;
     let currentBrush: BrushSize = 1;
 
     if (tool.kind === 'terrain') {
@@ -293,27 +326,32 @@ export class HudController {
     } else if (tool.kind === 'fence') {
       const cfg = FENCE_CATALOG[tool.fenceId];
       label = cfg.shortName;
-      hint = cfg.isGate
-        ? 'Tap fence/tank edge'
-        : cfg.isTankWall
-          ? 'Tap or drag box for Salt Water Tank'
-          : 'Tap or drag box to enclose';
+      if (cfg.isGate) {
+        hint = 'Drag to pan · Tap fence edge';
+      } else {
+        showEnclosurePresets = true;
+        const p = state.enclosurePreset;
+        hint =
+          p === 'drag'
+            ? 'Drag corner-to-corner'
+            : `Drag to pan · Tap for ${p}×${p}`;
+      }
     } else if (tool.kind === 'animal') {
       const cfg = ANIMAL_CATALOG[tool.speciesId];
       label = cfg.hatchedFromEgg ? `Place ${cfg.shortName} Egg` : `Adopt ${cfg.shortName}`;
-      hint = cfg.requiresTank ? 'Tap inside Salt Water Tank' : 'Tap inside Exhibit';
+      hint = cfg.requiresTank ? 'Drag pan · Tap inside Tank' : 'Drag pan · Tap in Exhibit';
     } else if (tool.kind === 'scenery') {
       const cfg = SCENERY_CATALOG[tool.sceneryId];
       label = cfg.shortName;
-      hint = cfg.kind === 'marine_item' ? 'Tap inside Water Tank' : 'Tap tile to preview';
+      hint = cfg.kind === 'marine_item' ? 'Drag pan · Tap in Tank' : 'Drag pan · Tap tile';
     } else if (tool.kind === 'building') {
       const cfg = BUILDING_CATALOG[tool.buildingId];
       label = cfg.shortName;
-      hint = cfg.id === 'show_grandstand' ? 'Tap beside a Marine Tank' : 'Tap beside a path';
+      hint = cfg.id === 'show_grandstand' ? 'Drag pan · Tap near Tank' : 'Drag pan · Tap by path';
     } else if (tool.kind === 'staff') {
       const cfg = STAFF_CATALOG[tool.role];
       label = `Hire ${cfg.shortName}`;
-      hint = 'Tap map to place';
+      hint = 'Drag pan · Tap to place';
     }
 
     const brushHtml = hasBrush
@@ -330,6 +368,10 @@ export class HudController {
       `
       : '';
 
+    const presetRowHtml = showEnclosurePresets
+      ? this.renderEnclosurePresetButtons(state.enclosurePreset, true, 'pill-preset')
+      : '';
+
     return `
       <div class="zt-active-pill-wrap">
         <div class="zt-active-pill" id="active-tool-pill">
@@ -342,6 +384,7 @@ export class HudController {
             ${ICONS.pan}
             <span>Pan</span>
           </button>
+          ${presetRowHtml}
         </div>
       </div>
     `;
@@ -714,10 +757,20 @@ export class HudController {
 
     if (dock === 'exhibits') {
       const sub = state.exhibitTab;
+      const presetBar =
+        sub === 'fences' || sub === 'tanks'
+          ? `
+            <div class="zt-drawer-presets">
+              <span class="zt-preset-caption">Size:</span>
+              ${this.renderEnclosurePresetButtons(state.enclosurePreset, true, 'drawer-preset')}
+            </div>
+          `
+          : '';
       let content = '';
       if (sub === 'fences') {
         const landFences = ALL_FENCES.filter((f) => !f.isTankWall);
         content = `
+          ${presetBar}
           <div class="zt-palette-strip" role="listbox" aria-label="Land & Electrified Fences">
             ${landFences
               .map((f) => {
@@ -737,6 +790,7 @@ export class HudController {
         const tankWalls = ALL_FENCES.filter((f) => f.isTankWall);
         const marineItems = ALL_SCENERY.filter((s) => s.kind === 'marine_item');
         content = `
+          ${presetBar}
           <div class="zt-palette-strip" role="listbox" aria-label="Marine Mania Tanks & Props">
             ${tankWalls
               .map((f) => {
@@ -1195,6 +1249,15 @@ export class HudController {
       case 'toggle-grid':
         this.store.toggleGrid();
         break;
+      case 'toggle-minimap':
+        this.store.toggleMiniMap();
+        break;
+      case 'set-enclosure-preset': {
+        const raw = target.dataset.preset;
+        const preset: EnclosurePreset = raw === 'drag' ? 'drag' : (Number(raw) as 6 | 8 | 10 | 12 | 14);
+        this.store.setEnclosurePreset(preset);
+        break;
+      }
       case 'center-home':
         this.store.centerOnEntrance();
         break;

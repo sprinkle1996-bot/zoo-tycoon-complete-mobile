@@ -26,6 +26,7 @@ export type ExhibitSubTab = 'fences' | 'tanks' | 'foliage' | 'rocks' | 'shelters
 
 export type BrushSize = 1 | 2 | 3;
 export type ElevationAction = 'raise' | 'lower' | 'flatten';
+export type EnclosurePreset = 'drag' | 6 | 8 | 10 | 12 | 14;
 
 export type ActiveTool =
   | { kind: 'pan' }
@@ -132,9 +133,11 @@ export interface GameState {
   constructionTab: ConstructionSubTab;
   exhibitTab: ExhibitSubTab;
   animalPackTab: ExpansionPack;
+  enclosurePreset: EnclosurePreset;
   activeTool: ActiveTool;
   pendingPlacement: PendingPlacement | null;
   showGrid: boolean;
+  showMiniMap: boolean;
   isMuted: boolean;
   hoveredTile: TileCoord | null;
   inspector: InspectorTarget;
