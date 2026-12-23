@@ -158,6 +158,32 @@ export interface ToastMessage {
   createdAt: number;
 }
 
+export type ResearchFundingLevel = 'none' | 'low' | 'medium' | 'high';
+
+export interface ZooAward {
+  id: string;
+  title: string;
+  description: string;
+  cashGrant: number;
+  unlocked: boolean;
+  unlockedDate?: string;
+}
+
+export interface ResearchProject {
+  id: string;
+  title: string;
+  description: string;
+  pointsRequired: number;
+  bonusTag: string;
+}
+
+export interface ResearchState {
+  fundingLevel: ResearchFundingLevel;
+  monthlyCost: number;
+  points: number;
+  unlockedIds: string[];
+}
+
 export type MapRotation = 0 | 1 | 2 | 3;
 
 export interface GameState {
@@ -174,6 +200,10 @@ export interface GameState {
   economy: EconomyStats;
   metrics: ZooMetrics;
   scenario: ScenarioProgress;
+  awards: ZooAward[];
+  research: ResearchState;
+  triggeredEasterEggs: string[];
+  animalFilterExhibitId: string | null;
   activeDock: DockCategory | null;
   constructionTab: ConstructionSubTab;
   exhibitTab: ExhibitSubTab;

@@ -41,7 +41,11 @@ import type {
   InspectorTarget,
   MapRotation,
   OverlapCandidate,
+  ResearchFundingLevel,
+  ResearchProject,
+  ResearchState,
   ToastMessage,
+  ZooAward,
 } from '../types/game';
 import type { TileCoord } from '../types/grid';
 import {
@@ -52,6 +56,7 @@ import {
   placeFenceRect,
   placeFenceSegments,
   placeGateOnTile,
+  repairAllExhibitFences,
   restoreExhibitPower,
 } from './ExhibitManager';
 import {
@@ -108,6 +113,107 @@ function emptyLedger(): MonthlyLedger {
     loanInterest: 0,
     constructionCosts: 0,
     researchCosts: 0,
+  };
+}
+
+export const RESEARCH_FUNDING_COST: Record<ResearchFundingLevel, number> = {
+  none: 0,
+  low: 250,
+  medium: 600,
+  high: 1200,
+};
+
+export const RESEARCH_PROJECTS: readonly ResearchProject[] = [
+  {
+    id: 'animal_care_1',
+    title: 'Advanced Animal Nutrition',
+    description: 'Improves enclosure care routines and boosts overall animal wellness.',
+    pointsRequired: 45,
+    bonusTag: '+Animal Care',
+  },
+  {
+    id: 'fence_reinforce',
+    title: 'Reinforced Enclosures & Grids',
+    description: 'Strengthens exhibit fencing and stabilizes Dinosaur Digs power relays.',
+    pointsRequired: 110,
+    bonusTag: '+Fence Durability',
+  },
+  {
+    id: 'conservation_breeding',
+    title: 'Endangered Breeding Program',
+    description: 'Earns a $500 conservation grant every time an animal is born or hatches.',
+    pointsRequired: 190,
+    bonusTag: '+$500/Birth',
+  },
+  {
+    id: 'guest_hospitality',
+    title: 'Park Hospitality & Signage',
+    description: 'Boosts species appeal and guest enthusiasm across the park.',
+    pointsRequired: 290,
+    bonusTag: '+Appeal Bonus',
+  },
+  {
+    id: 'complete_mastery',
+    title: 'Complete Collection Endowment',
+    description: 'Prestigious zoological science fellowship granting a $3,000 endowment.',
+    pointsRequired: 420,
+    bonusTag: '+$3,000 Grant',
+  },
+];
+
+export function createDefaultAwards(): ZooAward[] {
+  return [
+    {
+      id: 'best_new_zoo',
+      title: 'Best New Zoo',
+      description: 'Reach Zoo Rating 45+ with at least 3 exhibits.',
+      cashGrant: 2500,
+      unlocked: false,
+    },
+    {
+      id: 'highest_animal_happiness',
+      title: 'Highest Animal Happiness',
+      description: 'Achieve 85+ Animal Happiness with 4+ active animals.',
+      cashGrant: 3000,
+      unlocked: false,
+    },
+    {
+      id: 'cleanest_zoo',
+      title: 'Cleanest Zoo Award',
+      description: 'Maintain 95+ Cleanliness with at least 10 guests in the park.',
+      cashGrant: 1500,
+      unlocked: false,
+    },
+    {
+      id: 'guest_favorite',
+      title: 'Guest Favorite Park',
+      description: 'Achieve 85+ Guest Happiness with 15+ guests.',
+      cashGrant: 2500,
+      unlocked: false,
+    },
+    {
+      id: 'master_conservator',
+      title: 'Master Conservator',
+      description: 'Exhibit at least 6 different animal species simultaneously.',
+      cashGrant: 4000,
+      unlocked: false,
+    },
+    {
+      id: 'showstopper_marine',
+      title: 'Marine Showstopper',
+      description: 'Run a Marine Mania Show Tank with a 70+ show rating.',
+      cashGrant: 3500,
+      unlocked: false,
+    },
+  ];
+}
+
+function createDefaultResearchState(): ResearchState {
+  return {
+    fundingLevel: 'none',
+    monthlyCost: 0,
+    points: 0,
+    unlockedIds: [],
   };
 }
 
@@ -216,6 +322,8 @@ export class GameStore {
         y: plazaY + 2,
         totalVisits: 0,
         totalRevenue: 0,
+        itemPrice: BUILDING_CATALOG.burger_stand.pricePerUse,
+        monthlyRevenue: 0,
       });
     }
     const drinkTile = this.map.getTile(ex - 3, plazaY + 3);
@@ -227,6 +335,8 @@ export class GameStore {
         y: plazaY + 3,
         totalVisits: 0,
         totalRevenue: 0,
+        itemPrice: BUILDING_CATALOG.lemonade_kiosk.pricePerUse,
+        monthlyRevenue: 0,
       });
     }
     const benchTile = this.map.getTile(ex + 2, plazaY + 2);
@@ -238,6 +348,8 @@ export class GameStore {
         y: plazaY + 2,
         totalVisits: 0,
         totalRevenue: 0,
+        itemPrice: 0,
+        monthlyRevenue: 0,
       });
     }
   }
@@ -328,6 +440,10 @@ export class GameStore {
           completed: false,
         })),
       },
+      awards: createDefaultAwards(),
+      research: createDefaultResearchState(),
+      triggeredEasterEggs: [],
+      animalFilterExhibitId: null,
       activeDock: 'exhibits',
       constructionTab: 'terrain',
       exhibitTab: sc.pack === 'marineMania' && enabledPacks.marineMania ? 'tanks' : 'fences',
@@ -531,6 +647,26 @@ export class GameStore {
       ...save.scenario,
       objectives: save.scenario.objectives.map((o) => ({ ...o })),
     };
+    const defaultAwards = createDefaultAwards();
+    this.state.awards = defaultAwards.map((def) => {
+      const saved = save.awards?.find((a) => a.id === def.id);
+      return saved ? { ...def, unlocked: Boolean(saved.unlocked), unlockedDate: saved.unlockedDate } : def;
+    });
+    if (save.research) {
+      const level = save.research.fundingLevel ?? 'none';
+      this.state.research = {
+        fundingLevel: level,
+        monthlyCost: RESEARCH_FUNDING_COST[level] ?? 0,
+        points: typeof save.research.points === 'number' ? save.research.points : 0,
+        unlockedIds: Array.isArray(save.research.unlockedIds) ? [...save.research.unlockedIds] : [],
+      };
+    } else {
+      this.state.research = createDefaultResearchState();
+    }
+    this.state.triggeredEasterEggs = Array.isArray(save.triggeredEasterEggs)
+      ? [...save.triggeredEasterEggs]
+      : [];
+    this.state.animalFilterExhibitId = null;
     this.state.showGrid = Boolean(save.showGrid);
     this.state.activeTool = { kind: 'pan' };
     this.state.pendingPlacement = null;
@@ -552,6 +688,15 @@ export class GameStore {
     this.camera.zoom = Math.max(this.camera.minZoom, Math.min(this.camera.maxZoom, save.camera.zoom));
 
     this.recomputeExhibits();
+    if (Array.isArray(save.customExhibitNames) && save.customExhibitNames.length > 0) {
+      for (const entry of save.customExhibitNames) {
+        const match = this.exhibits.find((ex) => ex.tileKeys.has(entry.tileKey));
+        if (match && entry.name.trim()) {
+          match.customName = entry.name.trim();
+          match.name = entry.name.trim();
+        }
+      }
+    }
     this.notify(`Loaded zoo: ${save.zooName}`, 'success');
     this.emit();
   }
@@ -660,12 +805,14 @@ export class GameStore {
           const cfg = ANIMAL_CATALOG[speciesId];
           const isEgg = Boolean(cfg?.hatchedFromEgg);
           this.spawnAnimal(speciesId, x, y, exhibitId, !isEgg, isEgg);
-          this.notify(
-            isEgg
-              ? `A new ${cfg.name} egg was laid!`
-              : `A baby ${cfg.name} was born!`,
-            'success',
-          );
+          let birthMsg = isEgg
+            ? `A new ${cfg.name} egg was laid!`
+            : `A baby ${cfg.name} was born!`;
+          if (this.state.research.unlockedIds.includes('conservation_breeding')) {
+            this.state.economy.cash += 500;
+            birthMsg += ' (+$500 Conservation Grant!)';
+          }
+          this.notify(birthMsg, 'success');
           this.exhibitsDirty = true;
         },
         onExhibitsDirty: () => {
@@ -673,6 +820,33 @@ export class GameStore {
         },
       },
     );
+
+    // Advance Conservation & Research points when funding is active
+    const research = this.state.research;
+    if (research.fundingLevel !== 'none') {
+      const rate =
+        research.fundingLevel === 'high' ? 5.2 : research.fundingLevel === 'medium' ? 2.6 : 1.1;
+      research.points += simDt * rate;
+      for (const proj of RESEARCH_PROJECTS) {
+        if (research.points >= proj.pointsRequired && !research.unlockedIds.includes(proj.id)) {
+          research.unlockedIds.push(proj.id);
+          if (proj.id === 'complete_mastery') {
+            this.state.economy.cash += 3000;
+          } else if (proj.id === 'animal_care_1') {
+            for (const a of this.animals) {
+              a.health = Math.min(100, a.health + 15);
+            }
+          } else if (proj.id === 'fence_reinforce') {
+            for (const ex of this.exhibits) {
+              repairAllExhibitFences(this.map, ex);
+            }
+            this.exhibitsDirty = true;
+          }
+          this.emitSfx('victory');
+          this.notify(`Research Unlocked: ${proj.title} (${proj.bonusTag})!`, 'success');
+        }
+      }
+    }
 
     date.dayProgress += simDt * DAYS_PER_SECOND_1X;
     let shouldEmit = false;
@@ -730,12 +904,14 @@ export class GameStore {
       staffSalaries += STAFF_CATALOG[s.role].monthlySalary;
     }
     const loanInterest = Math.round(econ.loanBalance * 0.02);
+    const researchCosts = this.state.research.monthlyCost;
 
-    const totalUpkeep = animalUpkeep + buildingUpkeep + staffSalaries + loanInterest;
+    const totalUpkeep = animalUpkeep + buildingUpkeep + staffSalaries + loanInterest + researchCosts;
     econ.currentMonthLedger.animalUpkeep = animalUpkeep;
     econ.currentMonthLedger.buildingUpkeep = buildingUpkeep;
     econ.currentMonthLedger.staffSalaries = staffSalaries;
     econ.currentMonthLedger.loanInterest = loanInterest;
+    econ.currentMonthLedger.researchCosts = researchCosts;
 
     if (!econ.unlimitedCash) {
       econ.cash -= totalUpkeep;
@@ -820,9 +996,13 @@ export class GameStore {
     }
     const avgAppeal = allSpecies.size > 0 ? appealSum / allSpecies.size : 0;
     const showLift = bestShowRating * 0.04;
+    const researchLift = this.state.research.unlockedIds.includes('guest_hospitality') ? 2 : 0;
     const varietyScore = Math.min(
       15,
-      allSpecies.size * 2.6 + (avgAppeal / 100) * Math.min(4.5, allSpecies.size * 1.1) + showLift,
+      allSpecies.size * 2.6 +
+        (avgAppeal / 100) * Math.min(4.5, allSpecies.size * 1.1) +
+        showLift +
+        researchLift,
     );
 
     const litterPenalty = Math.min(60, this.litter.length * 4);
@@ -841,6 +1021,37 @@ export class GameStore {
       0,
       Math.min(100, Math.round(animalScore + guestScore + varietyScore + cleanlinessScore)),
     );
+
+    // Evaluate Zoo Tycoon Awards & Cash Grants
+    const d = this.state.date;
+    const dateStamp = `Yr ${d.year}, Mo ${d.month}`;
+    for (const award of this.state.awards) {
+      if (award.unlocked) continue;
+      let achieved = false;
+      if (award.id === 'best_new_zoo') {
+        achieved = m.zooRating >= 45 && m.exhibitCount >= 3;
+      } else if (award.id === 'highest_animal_happiness') {
+        achieved = activeAnimals.length >= 4 && m.animalHappiness >= 85;
+      } else if (award.id === 'cleanest_zoo') {
+        achieved = m.guestCount >= 10 && m.cleanlinessRating >= 95;
+      } else if (award.id === 'guest_favorite') {
+        achieved = m.guestCount >= 15 && m.guestHappiness >= 85;
+      } else if (award.id === 'master_conservator') {
+        achieved = m.speciesCount >= 6;
+      } else if (award.id === 'showstopper_marine') {
+        achieved = m.bestShowRating >= 70;
+      }
+      if (achieved) {
+        award.unlocked = true;
+        award.unlockedDate = dateStamp;
+        this.state.economy.cash += award.cashGrant;
+        this.emitSfx('victory');
+        this.notify(
+          `Award Earned: ${award.title}! (+$${award.cashGrant.toLocaleString()} grant)`,
+          'success',
+        );
+      }
+    }
 
     const sc = this.state.scenario;
     for (const obj of sc.objectives) {
@@ -901,6 +1112,9 @@ export class GameStore {
       this.state.activeDock = null;
     } else {
       this.state.activeDock = dock;
+    }
+    if (this.state.activeDock !== 'animals') {
+      this.state.animalFilterExhibitId = null;
     }
     if (dock === 'bulldoze') {
       this.state.activeTool = { kind: 'bulldoze', brushSize: 1 };
@@ -2184,6 +2398,217 @@ export class GameStore {
       this.notify(`Power restored in ${ex.name}!`, 'success');
       this.emit();
     }
+  }
+
+  renameExhibit(exhibitId: string, rawName: string): void {
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    const trimmed = rawName.trim().slice(0, 32);
+    if (!ex || !trimmed) return;
+    ex.customName = trimmed;
+    ex.name = trimmed;
+    for (const c of this.state.overlapCandidates) {
+      if (c.target.kind === 'exhibit' && c.target.exhibitId === exhibitId) {
+        c.label = trimmed;
+      }
+    }
+    this.state.hasUnsavedChanges = true;
+
+    // Classic 2003 Zoo Tycoon: Complete Collection Exhibit Name Easter Eggs!
+    const normalized = trimmed.toLowerCase();
+    const eggs = this.state.triggeredEasterEggs;
+    if (normalized === 'xanadu' && !eggs.includes('xanadu')) {
+      eggs.push('xanadu');
+      this.state.economy.cash += 5000;
+      for (const a of this.animals) {
+        if (a.exhibitId === exhibitId) {
+          a.happiness = 100;
+          a.health = 100;
+        }
+      }
+      this.emitSfx('victory');
+      this.notify('Secret Unlocked ("Xanadu"): Mythical Unicorn Conservation Grant (+$5,000 & peak animal joy)!', 'success');
+    } else if (normalized === 'cretaceous corral' && !eggs.includes('cretaceous_corral')) {
+      eggs.push('cretaceous_corral');
+      this.state.economy.cash += 3000;
+      repairAllExhibitFences(this.map, ex);
+      this.recomputeExhibits();
+      this.emitSfx('victory');
+      this.notify('Secret Unlocked ("Cretaceous Corral"): Dino Expedition Grant (+$3,000 & reinforced fences)!', 'success');
+    } else if (normalized === 'atlantis' && !eggs.includes('atlantis')) {
+      eggs.push('atlantis');
+      this.state.economy.cash += 3000;
+      if (ex.isTank) ex.waterCleanliness = 100;
+      this.emitSfx('splash');
+      this.notify('Secret Unlocked ("Atlantis"): Sunken City Marine Grant (+$3,000 & crystal-clear water)!', 'success');
+    } else if (normalized === 'microsoft' && !eggs.includes('microsoft')) {
+      eggs.push('microsoft');
+      this.state.economy.cash += 2000;
+      this.emitSfx('coin');
+      this.notify('Secret Unlocked ("Microsoft"): Classic 2003 Developer Endowment (+$2,000)!', 'success');
+    } else {
+      this.notify(`Renamed exhibit to "${trimmed}".`, 'info');
+    }
+    this.emit();
+  }
+
+  callStaffToExhibit(exhibitId: string): void {
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    if (!ex || ex.tiles.length === 0) return;
+
+    const residents = this.animals.filter((a) => a.exhibitId === exhibitId);
+    const hasDino =
+      ex.isElectrified || residents.some((a) => ANIMAL_CATALOG[a.speciesId]?.pack === 'dinoDigs');
+    const desiredRole: StaffRole = ex.isTank
+      ? 'marine_specialist'
+      : hasDino
+        ? 'scientist'
+        : 'zookeeper';
+
+    const gate = ex.gateCoord ?? ex.tiles[0];
+    const gx = gate.x + 0.5;
+    const gy = gate.y + 0.5;
+
+    let candidates = this.staff.filter((s) => s.role === desiredRole);
+    if (candidates.length === 0 && desiredRole !== 'zookeeper') {
+      candidates = this.staff.filter((s) => s.role === 'zookeeper');
+    }
+
+    if (candidates.length === 0) {
+      const neededName = STAFF_CATALOG[desiredRole].name;
+      this.notify(`No ${neededName} hired yet! Hire one from the Staff dock.`, 'warning');
+      return;
+    }
+
+    candidates.sort((a, b) => Math.hypot(a.x - gx, a.y - gy) - Math.hypot(b.x - gx, b.y - gy));
+    const chosen = candidates[0];
+    chosen.targetX = gx;
+    chosen.targetY = gy;
+    chosen.actionTimer = 0.25;
+    chosen.status = `Responding to ${ex.name}`;
+    this.notify(`Dispatched ${chosen.name} to ${ex.name}!`, 'success');
+    this.emit();
+  }
+
+  repairExhibitFences(exhibitId: string): void {
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    if (!ex) return;
+    const powerOut = ex.isElectrified && !ex.isPowered;
+    if (ex.damagedFenceCount === 0 && !powerOut) {
+      this.notify(`${ex.name} fences are already at 100% integrity.`, 'info');
+      return;
+    }
+    const estCost = ex.damagedFenceCount * 25 + (powerOut ? 100 : 0);
+    if (!this.state.economy.unlimitedCash && this.state.economy.cash < estCost) {
+      this.notify(`Need $${estCost.toLocaleString()} to repair all fences.`, 'error');
+      return;
+    }
+    const { repairedCount, restoredPower } = repairAllExhibitFences(this.map, ex);
+    if (repairedCount === 0 && !restoredPower) {
+      this.notify(`${ex.name} fences are already in good shape.`, 'info');
+      return;
+    }
+    const actualCost = repairedCount * 25 + (restoredPower ? 100 : 0);
+    if (!this.state.economy.unlimitedCash) {
+      this.state.economy.cash -= actualCost;
+    }
+    this.state.economy.currentMonthLedger.constructionCosts += actualCost;
+    this.state.hasUnsavedChanges = true;
+    this.recomputeExhibits();
+    this.emitSfx('coin');
+    this.notify(
+      `Repaired ${repairedCount} fence section${repairedCount === 1 ? '' : 's'}${restoredPower ? ' & restored power' : ''} in ${ex.name} ($${actualCost.toLocaleString()}).`,
+      'success',
+    );
+    this.emit();
+  }
+
+  openCompatibleAdoptionForExhibit(exhibitId: string): void {
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    if (!ex) return;
+    this.state.animalFilterExhibitId = exhibitId;
+    this.state.activeDock = 'animals';
+    this.state.inspector = null;
+    this.state.overlapCandidates = [];
+    this.state.followTarget = null;
+    if (ex.isTank && this.state.enabledPacks.marineMania) {
+      this.state.animalPackTab = 'marineMania';
+    } else if (ex.isElectrified && this.state.enabledPacks.dinoDigs) {
+      this.state.animalPackTab = 'dinoDigs';
+    } else {
+      this.state.animalPackTab = 'base';
+    }
+    this.notify(`Showing species compatible with ${ex.name}.`, 'info');
+    this.emit();
+  }
+
+  clearAnimalFilter(): void {
+    if (!this.state.animalFilterExhibitId) return;
+    this.state.animalFilterExhibitId = null;
+    this.emit();
+  }
+
+  setBuildingItemPrice(buildingId: string, price: number): void {
+    const b = this.buildings.find((item) => item.id === buildingId);
+    if (!b) return;
+    const clamped = Math.max(1, Math.min(50, Math.round(price)));
+    if (b.itemPrice === clamped) return;
+    b.itemPrice = clamped;
+    this.state.hasUnsavedChanges = true;
+    this.emit();
+  }
+
+  setAdmissionPriceAbsolute(price: number): void {
+    const clamped = Math.max(5, Math.min(50, Math.round(price)));
+    if (this.state.economy.admissionPrice === clamped) return;
+    this.state.economy.admissionPrice = clamped;
+    this.state.hasUnsavedChanges = true;
+    this.emit();
+  }
+
+  setResearchFunding(level: ResearchFundingLevel): void {
+    if (this.state.research.fundingLevel === level) return;
+    this.state.research.fundingLevel = level;
+    this.state.research.monthlyCost = RESEARCH_FUNDING_COST[level];
+    this.state.hasUnsavedChanges = true;
+    this.notify(
+      level === 'none'
+        ? 'Research & Conservation funding paused.'
+        : `Research funding set to ${level.toUpperCase()} ($${RESEARCH_FUNDING_COST[level].toLocaleString()}/mo).`,
+      'info',
+    );
+    this.emit();
+  }
+
+  jumpToAndInspect(target: NonNullable<InspectorTarget>): void {
+    if (target.kind === 'animal') {
+      const a = this.animals.find((x) => x.id === target.animalId);
+      if (!a) return;
+      this.jumpCameraToTile(Math.floor(a.x), Math.floor(a.y));
+    } else if (target.kind === 'staff') {
+      const s = this.staff.find((x) => x.id === target.staffId);
+      if (!s) return;
+      this.jumpCameraToTile(Math.floor(s.x), Math.floor(s.y));
+    } else if (target.kind === 'exhibit') {
+      const ex = this.exhibits.find((x) => x.id === target.exhibitId);
+      if (!ex || ex.tiles.length === 0) return;
+      const mid = ex.tiles[Math.floor(ex.tiles.length / 2)];
+      this.jumpCameraToTile(mid.x, mid.y);
+    } else if (target.kind === 'building') {
+      const b = this.buildings.find((x) => x.id === target.buildingId);
+      if (!b) return;
+      this.jumpCameraToTile(b.x, b.y);
+    } else if (target.kind === 'guest') {
+      const g = this.guests.find((x) => x.id === target.guestId);
+      if (!g) return;
+      this.jumpCameraToTile(Math.floor(g.x), Math.floor(g.y));
+    } else if (target.kind === 'tile') {
+      this.jumpCameraToTile(target.coord.x, target.coord.y);
+    }
+    this.state.activeTool = { kind: 'pan' };
+    this.state.pendingPlacement = null;
+    this.state.overlapCandidates = [];
+    this.state.inspector = target;
+    this.emit();
   }
 
   recaptureAnimal(animalId: string): void {

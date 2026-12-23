@@ -47,6 +47,10 @@ export interface ZooSaveFile {
   scenario: ScenarioProgress;
   enabledPacks?: EnabledPacks;
   zooRating?: number;
+  awards?: import('../types/game').ZooAward[];
+  research?: import('../types/game').ResearchState;
+  triggeredEasterEggs?: string[];
+  customExhibitNames?: { tileKey: string; name: string }[];
   camera: Pick<CameraState, 'x' | 'y' | 'zoom'>;
   showGrid: boolean;
   tiles: CompactTileRecord[];
@@ -104,6 +108,16 @@ export function serializeZoo(store: GameStore): ZooSaveFile {
     return rec;
   });
 
+  const customExhibitNames: { tileKey: string; name: string }[] = [];
+  for (const ex of store.exhibits) {
+    if (ex.customName && ex.tiles.length > 0) {
+      customExhibitNames.push({
+        tileKey: `${ex.tiles[0].x},${ex.tiles[0].y}`,
+        name: ex.customName,
+      });
+    }
+  }
+
   return {
     version: 1,
     savedAt: new Date().toISOString(),
@@ -123,6 +137,13 @@ export function serializeZoo(store: GameStore): ZooSaveFile {
     },
     enabledPacks: { ...state.enabledPacks },
     zooRating: state.metrics.zooRating,
+    awards: state.awards.map((a) => ({ ...a })),
+    research: {
+      ...state.research,
+      unlockedIds: [...state.research.unlockedIds],
+    },
+    triggeredEasterEggs: [...state.triggeredEasterEggs],
+    customExhibitNames,
     camera: {
       x: store.camera.x,
       y: store.camera.y,

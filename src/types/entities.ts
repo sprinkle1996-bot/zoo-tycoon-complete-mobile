@@ -229,11 +229,13 @@ export interface SuitabilityBreakdown {
 export interface ExhibitInfo {
   id: string;
   name: string;
+  customName?: string;
   tileKeys: Set<string>;
   tiles: TileCoord[];
   hasGate: boolean;
   gateCoord: TileCoord | null;
   minFenceStrength: number;
+  avgFenceHealth: number; // 0..100
   damagedFenceCount: number;
   isElectrified: boolean;
   isPowered: boolean;

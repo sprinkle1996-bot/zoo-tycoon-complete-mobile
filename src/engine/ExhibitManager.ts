@@ -404,6 +404,35 @@ export function restoreExhibitPower(map: TileMap, exhibit: ExhibitInfo): boolean
   return restored;
 }
 
+export function repairAllExhibitFences(
+  map: TileMap,
+  exhibit: ExhibitInfo,
+): { repairedCount: number; restoredPower: boolean } {
+  let repairedCount = 0;
+  let restoredPower = false;
+  for (const tc of exhibit.tiles) {
+    const t = map.getTile(tc.x, tc.y);
+    if (!t) continue;
+    for (const dir of EDGE_DIRS) {
+      const seg = t.edges[dir.edge];
+      if (!seg) continue;
+      const isElec = Boolean(FENCE_CATALOG[seg.fenceId as FenceId]?.isElectrified);
+      const needsHealth = seg.health < 100;
+      const needsPower = isElec && seg.isPowered === false;
+      if (needsHealth || needsPower) {
+        setSymmetricFence(map, tc.x, tc.y, dir.edge, {
+          ...seg,
+          health: 100,
+          isPowered: isElec ? true : seg.isPowered,
+        });
+        if (needsHealth) repairedCount++;
+        if (needsPower) restoredPower = true;
+      }
+    }
+  }
+  return { repairedCount, restoredPower };
+}
+
 export function isEdgeBlockedByFence(tile: TileData, edge: CardinalEdge): boolean {
   const seg = tile.edges[edge];
   return seg !== null && seg.health > 0;
@@ -498,6 +527,8 @@ export function detectAndEvaluateExhibits(
       let hasGate = false;
       let gateCoord: TileCoord | null = null;
       let minFenceStrength = 5;
+      let fenceHealthSum = 0;
+      let fenceSegmentCount = 0;
       let damagedFenceCount = 0;
       let electricSegments = 0;
       let unpoweredSegments = 0;
@@ -559,6 +590,8 @@ export function detectAndEvaluateExhibits(
           const seg = tile.edges[dir.edge];
           if (seg && seg.health > 0) {
             const fCfg = FENCE_CATALOG[seg.fenceId as FenceId];
+            fenceHealthSum += seg.health;
+            fenceSegmentCount++;
             if (seg.isGate) {
               hasGate = true;
               if (!gateCoord) gateCoord = { x: cx, y: cy };
@@ -593,7 +626,7 @@ export function detectAndEvaluateExhibits(
         if (t) t.exhibitId = id;
       }
 
-      // Carry forward waterCleanliness & show timer if an overlapping previous exhibit existed
+      // Carry forward customName, waterCleanliness & show timer if an overlapping previous exhibit existed
       const prevMatch = prevExhibits.find((pe) =>
         tiles.some((tc) => pe.tileKeys.has(`${tc.x},${tc.y}`)),
       );
@@ -601,6 +634,8 @@ export function detectAndEvaluateExhibits(
       const isTank = tankWallSegments > 0 && waterTileCount > 0;
       const isHybridTank = isTank && landTileCount >= 2;
       const avgWaterDepth = waterTileCount > 0 ? waterDepthSum / waterTileCount : 0;
+      const avgFenceHealth =
+        fenceSegmentCount > 0 ? Math.round(fenceHealthSum / fenceSegmentCount) : 100;
 
       // Check if a Show Grandstand sits within 4.5 tiles (including across a boardwalk) of this tank
       const hasGrandstand =
@@ -609,14 +644,19 @@ export function detectAndEvaluateExhibits(
           tiles.some((tc) => Math.hypot(gs.x - tc.x, gs.y - tc.y) <= 4.5),
         );
 
+      const defaultName = isTank ? `Marine Tank #${exhibitNum}` : `Exhibit #${exhibitNum}`;
+      const customName = prevMatch?.customName;
+
       exhibits.push({
         id,
-        name: isTank ? `Marine Tank #${exhibitNum}` : `Exhibit #${exhibitNum}`,
+        name: customName ?? defaultName,
+        customName,
         tileKeys,
         tiles,
         hasGate,
         gateCoord,
         minFenceStrength,
+        avgFenceHealth,
         damagedFenceCount,
         isElectrified: electricSegments > 0,
         isPowered: electricSegments > 0 && unpoweredSegments === 0,
