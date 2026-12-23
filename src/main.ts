@@ -1,12 +1,14 @@
 import './styles/tokens.css';
 import './styles/hud.css';
+import './styles/menus.css';
 
 import { SoundManager } from './audio/SoundManager';
 import { CameraController } from './engine/CameraController';
 import { GameStore } from './engine/GameStore';
-import { saveToLocalStorage } from './engine/SaveManager';
+import { saveZooSlot } from './engine/SaveManager';
 import { IsoRenderer } from './renderer/IsoRenderer';
 import { HudController } from './ui/HudController';
+import { MenuController } from './ui/MenuController';
 import { MiniMap } from './ui/MiniMap';
 
 function registerServiceWorker(): void {
@@ -22,16 +24,17 @@ function registerServiceWorker(): void {
 function bootstrap(): void {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   const hudRoot = document.getElementById('hud-root');
+  const menuRoot = document.getElementById('menu-root');
 
-  if (!canvas || !hudRoot) {
-    throw new Error('Missing #game-canvas or #hud-root mount elements');
+  if (!canvas || !hudRoot || !menuRoot) {
+    throw new Error('Missing #game-canvas, #hud-root, or #menu-root mount elements');
   }
 
   const store = new GameStore('small_zoo');
   const renderer = new IsoRenderer(canvas);
   const sound = new SoundManager();
 
-  // Sync persisted mute preference into HUD state
+  // Sync persisted mute preference into HUD & menu state
   store.setMuted(sound.isMuted());
 
   // Wire game events to procedural Web Audio SFX
@@ -46,31 +49,36 @@ function bootstrap(): void {
   const cameraController = new CameraController(canvas, store, renderer, sound);
   const miniMap = new MiniMap(store, renderer);
   new HudController(hudRoot, canvas, store, sound);
+  new MenuController(menuRoot, store, sound);
 
-  // Periodic background autosave every 45s once the player has started building
+  // Periodic background autosave every 45s while actively playing
   window.setInterval(() => {
+    const state = store.getState();
+    if (state.appView !== 'PLAYING') return;
     if (store.animals.length > 0 || store.buildings.length > 0 || store.exhibits.length > 0) {
       try {
-        saveToLocalStorage(store);
+        saveZooSlot(store, { isAutosave: true });
       } catch {
         // Ignore storage quota errors
       }
     }
   }, 45000);
 
-  const handleResize = () => {
-    renderer.resize();
-  };
-  window.addEventListener('resize', handleResize);
-  window.addEventListener('orientationchange', () => {
-    window.setTimeout(handleResize, 120);
-  });
-
+  let rafId: number | null = null;
   let lastFrameMs = performance.now();
   let fpsFrameCount = 0;
   let fpsWindowStart = lastFrameMs;
 
+  const renderStaticBackdrop = () => {
+    renderer.render(store, performance.now());
+  };
+
   const frame = (nowMs: number) => {
+    if (store.getState().appView !== 'PLAYING') {
+      rafId = null;
+      return;
+    }
+
     const dtSeconds = Math.max(0, (nowMs - lastFrameMs) / 1000);
     lastFrameMs = nowMs;
 
@@ -87,10 +95,46 @@ function bootstrap(): void {
       fpsWindowStart = nowMs;
     }
 
-    requestAnimationFrame(frame);
+    rafId = requestAnimationFrame(frame);
   };
 
-  requestAnimationFrame(frame);
+  const syncLoopState = () => {
+    const isPlaying = store.getState().appView === 'PLAYING';
+    if (isPlaying) {
+      if (rafId === null) {
+        lastFrameMs = performance.now();
+        fpsFrameCount = 0;
+        fpsWindowStart = lastFrameMs;
+        rafId = requestAnimationFrame(frame);
+      }
+    } else {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      cameraController.stopInertia();
+      // Draw a single static isometric backdrop frame for the menu screen (zero idle battery drain)
+      renderStaticBackdrop();
+    }
+  };
+
+  store.subscribe(() => {
+    syncLoopState();
+  });
+
+  const handleResize = () => {
+    renderer.resize();
+    if (store.getState().appView !== 'PLAYING') {
+      renderStaticBackdrop();
+    }
+  };
+  window.addEventListener('resize', handleResize);
+  window.addEventListener('orientationchange', () => {
+    window.setTimeout(handleResize, 120);
+  });
+
+  // Render initial static isometric zoo backdrop behind the Home Screen
+  renderStaticBackdrop();
   registerServiceWorker();
 }
 

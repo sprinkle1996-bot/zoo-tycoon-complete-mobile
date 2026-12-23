@@ -14,15 +14,14 @@ import {
 import { PATH_LIST, PATH_MAP } from '../data/paths';
 import { SCENARIOS } from '../data/scenarios';
 import { TERRAIN_LIST, TERRAIN_MAP } from '../data/terrain';
-import type { GameStore, SandboxOptions } from '../engine/GameStore';
+import type { GameStore } from '../engine/GameStore';
 import {
   downloadZooJson,
   getSavedZooSummary,
   loadFromLocalStorage,
   parseSaveJson,
-  saveToLocalStorage,
+  saveZooSlot,
 } from '../engine/SaveManager';
-import type { MapLayoutType } from '../engine/TileMap';
 import type {
   AnimalId,
   BuildingId,
@@ -37,6 +36,7 @@ import type {
   ElevationAction,
   EnclosurePreset,
   ExhibitSubTab,
+  GameSpeed,
   GameState,
 } from '../types/game';
 import { ICONS } from './Icons';
@@ -68,17 +68,13 @@ export class HudController {
   private store: GameStore;
   private sound: SoundManager;
   private showObjectivesModal = false;
-  private modalTab: 'goals' | 'sandbox' | 'save' = 'goals';
+  private showPauseModal = false;
+  private confirmExitUnsaved = false;
+  private speedBeforePause: GameSpeed | null = null;
+  private modalTab: 'goals' | 'save' = 'goals';
   private dismissedResultModal = false;
   private toastContainer: HTMLElement;
   private fileInput: HTMLInputElement;
-  private sandboxDraft: SandboxOptions = {
-    zooName: 'Complete Collection Park',
-    mapSize: 60,
-    theme: 'freeform',
-    startingCash: 50000,
-    unlimitedCash: false,
-  };
 
   constructor(
     root: HTMLElement,
@@ -116,15 +112,18 @@ export class HudController {
     this.root.addEventListener('click', this.onClick);
     this.root.addEventListener('input', this.onInput);
     this.store.subscribe((state) => {
-      if (document.activeElement?.id === 'sandbox-name-input') return;
+      if (document.activeElement?.id === 'pause-zoom-slider') return;
       this.render(state);
     });
   }
 
   private onInput = (e: Event): void => {
     const el = e.target as HTMLInputElement;
-    if (el && el.id === 'sandbox-name-input') {
-      this.sandboxDraft.zooName = el.value;
+    if (el && el.id === 'pause-zoom-slider') {
+      const zoom = Number(el.value) / 100;
+      this.store.setZoomAbsolute(zoom);
+      const readout = document.getElementById('pause-zoom-readout');
+      if (readout) readout.textContent = `${Math.round(this.store.camera.zoom * 100)}%`;
     }
   };
 
@@ -137,6 +136,8 @@ export class HudController {
       .then((text) => {
         const parsed = parseSaveJson(text);
         this.showObjectivesModal = false;
+        this.showPauseModal = false;
+        this.confirmExitUnsaved = false;
         this.dismissedResultModal = false;
         this.store.restoreFromSave(parsed);
         this.sound.playPlace();
@@ -146,7 +147,30 @@ export class HudController {
       });
   };
 
+  private closePauseModal(restoreSpeed = true): void {
+    this.showPauseModal = false;
+    this.confirmExitUnsaved = false;
+    if (restoreSpeed && this.speedBeforePause !== null) {
+      const prev = this.speedBeforePause;
+      this.speedBeforePause = null;
+      this.store.setSpeed(prev);
+      return;
+    }
+    this.speedBeforePause = null;
+    this.render(this.store.getState());
+  }
+
   private render(state: GameState): void {
+    if (state.appView !== 'PLAYING') {
+      this.canvas.classList.remove('tool-active');
+      this.showPauseModal = false;
+      this.confirmExitUnsaved = false;
+      this.showObjectivesModal = false;
+      this.speedBeforePause = null;
+      this.root.innerHTML = '';
+      return;
+    }
+
     this.canvas.classList.toggle('tool-active', state.activeTool.kind !== 'pan');
     const autoShowModal = state.scenario.status !== 'active' && !this.dismissedResultModal;
 
@@ -158,14 +182,18 @@ export class HudController {
         ${this.renderActiveToolOrConfirmPill(state)}
         ${this.renderBottomDock(state)}
       </div>
-      ${this.showObjectivesModal || autoShowModal ? this.renderObjectivesModal(state) : ''}
+      ${this.showPauseModal ? this.renderPauseModal(state) : this.showObjectivesModal || autoShowModal ? this.renderObjectivesModal(state) : ''}
     `;
   }
 
   private renderTopBar(state: GameState): string {
+    const compactMobile = typeof window !== 'undefined' && window.innerWidth <= 440;
+    const cash = state.economy.cash;
     const cashText = state.economy.unlimitedCash
       ? '∞'
-      : `$${state.economy.cash.toLocaleString()}`;
+      : compactMobile && Math.abs(cash) >= 100000
+        ? `$${Math.round(cash / 1000)}k`
+        : `$${cash.toLocaleString()}`;
     const limitSuffix = state.scenario.monthLimit ? `/${state.scenario.monthLimit}` : '';
     const dateText = `Y${state.date.year}·M${state.date.month}${limitSuffix}`;
 
@@ -215,6 +243,17 @@ export class HudController {
             <button type="button" id="btn-speed-1" class="zt-speed-btn ${state.speed === 1 ? 'active' : ''}" data-action="set-speed" data-speed="1" aria-label="Normal Speed 1x">1x</button>
             <button type="button" id="btn-speed-2" class="zt-speed-btn ${state.speed === 2 ? 'active' : ''}" data-action="set-speed" data-speed="2" aria-label="Fast Speed 2x">2x</button>
           </div>
+
+          <button
+            type="button"
+            id="btn-pause-menu"
+            class="zt-top-btn ${this.showPauseModal ? 'active' : ''}"
+            data-action="toggle-pause-menu"
+            aria-label="Menu and Settings"
+            title="Menu & Settings"
+          >
+            ${ICONS.settings}
+          </button>
         </div>
       </header>
     `;
@@ -716,15 +755,29 @@ export class HudController {
     }
 
     if (dock === 'animals') {
-      const pack = state.animalPackTab;
-      const list = ALL_ANIMALS.filter((a) => a.pack === pack);
+      const packs = state.enabledPacks;
+      const pack: ExpansionPack =
+        state.animalPackTab === 'dinoDigs' && !packs.dinoDigs
+          ? 'base'
+          : state.animalPackTab === 'marineMania' && !packs.marineMania
+            ? 'base'
+            : state.animalPackTab;
+      const list = ALL_ANIMALS.filter((a) => a.pack === pack && packs[a.pack]);
       return `
         <div class="zt-drawer" id="dock-drawer">
           <div class="zt-drawer-header">
             <div class="zt-subtabs" role="tablist">
               <button type="button" id="anipack-base" class="zt-subtab ${pack === 'base' ? 'active' : ''}" data-action="set-animal-pack" data-pack="base">Base (6)</button>
-              <button type="button" id="anipack-dinoDigs" class="zt-subtab ${pack === 'dinoDigs' ? 'active' : ''}" data-action="set-animal-pack" data-pack="dinoDigs">Dino Digs (4)</button>
-              <button type="button" id="anipack-marineMania" class="zt-subtab ${pack === 'marineMania' ? 'active' : ''}" data-action="set-animal-pack" data-pack="marineMania">Marine (4)</button>
+              ${
+                packs.dinoDigs
+                  ? `<button type="button" id="anipack-dinoDigs" class="zt-subtab ${pack === 'dinoDigs' ? 'active' : ''}" data-action="set-animal-pack" data-pack="dinoDigs">Dino Digs (4)</button>`
+                  : ''
+              }
+              ${
+                packs.marineMania
+                  ? `<button type="button" id="anipack-marineMania" class="zt-subtab ${pack === 'marineMania' ? 'active' : ''}" data-action="set-animal-pack" data-pack="marineMania">Marine (4)</button>`
+                  : ''
+              }
             </div>
             <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
           </div>
@@ -756,7 +809,9 @@ export class HudController {
     }
 
     if (dock === 'exhibits') {
-      const sub = state.exhibitTab;
+      const packs = state.enabledPacks;
+      const sub: ExhibitSubTab =
+        state.exhibitTab === 'tanks' && !packs.marineMania ? 'fences' : state.exhibitTab;
       const presetBar =
         sub === 'fences' || sub === 'tanks'
           ? `
@@ -768,7 +823,7 @@ export class HudController {
           : '';
       let content = '';
       if (sub === 'fences') {
-        const landFences = ALL_FENCES.filter((f) => !f.isTankWall);
+        const landFences = ALL_FENCES.filter((f) => !f.isTankWall && packs[f.pack]);
         content = `
           ${presetBar}
           <div class="zt-palette-strip" role="listbox" aria-label="Land & Electrified Fences">
@@ -787,8 +842,8 @@ export class HudController {
           </div>
         `;
       } else if (sub === 'tanks') {
-        const tankWalls = ALL_FENCES.filter((f) => f.isTankWall);
-        const marineItems = ALL_SCENERY.filter((s) => s.kind === 'marine_item');
+        const tankWalls = ALL_FENCES.filter((f) => f.isTankWall && packs[f.pack]);
+        const marineItems = ALL_SCENERY.filter((s) => s.kind === 'marine_item' && packs[s.pack]);
         content = `
           ${presetBar}
           <div class="zt-palette-strip" role="listbox" aria-label="Marine Mania Tanks & Props">
@@ -821,7 +876,7 @@ export class HudController {
         `;
       } else {
         const kind = sub === 'foliage' ? 'foliage' : sub === 'rocks' ? 'rock' : 'shelter';
-        const items = ALL_SCENERY.filter((s) => s.kind === kind);
+        const items = ALL_SCENERY.filter((s) => s.kind === kind && packs[s.pack]);
         content = `
           <div class="zt-palette-strip" role="listbox" aria-label="Exhibit Scenery">
             ${items
@@ -846,7 +901,11 @@ export class HudController {
           <div class="zt-drawer-header">
             <div class="zt-subtabs" role="tablist">
               <button type="button" id="exsub-fences" class="zt-subtab ${sub === 'fences' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="fences">Fences</button>
-              <button type="button" id="exsub-tanks" class="zt-subtab ${sub === 'tanks' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="tanks">Marine Tanks</button>
+              ${
+                packs.marineMania
+                  ? `<button type="button" id="exsub-tanks" class="zt-subtab ${sub === 'tanks' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="tanks">Marine Tanks</button>`
+                  : ''
+              }
               <button type="button" id="exsub-foliage" class="zt-subtab ${sub === 'foliage' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="foliage">Foliage</button>
               <button type="button" id="exsub-rocks" class="zt-subtab ${sub === 'rocks' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="rocks">Rocks</button>
               <button type="button" id="exsub-shelters" class="zt-subtab ${sub === 'shelters' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="shelters">Shelters</button>
@@ -859,52 +918,58 @@ export class HudController {
     }
 
     if (dock === 'staff') {
+      const staffList = ALL_STAFF.filter((s) => state.enabledPacks[s.pack]);
       return `
         <div class="zt-drawer" id="dock-drawer">
           <div class="zt-drawer-header">
-            <strong style="font-family:var(--zt-font-display);font-size:15px;color:var(--zt-forest-900);">
-              Complete Collection Staff (${state.metrics.staffCount} active)
+            <strong style="font-family:var(--zt-font-display);font-size:15px;color:var(--zt-text-gold);">
+              Zoo Staff (${state.metrics.staffCount} active)
             </strong>
             <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
           </div>
           <div class="zt-palette-strip" role="listbox" aria-label="Zoo Staff">
-            ${ALL_STAFF.map((s) => {
-              const active = state.activeTool.kind === 'staff' && state.activeTool.role === s.role;
-              const hired = this.store.staff.filter((m) => m.role === s.role).length;
-              return `
-                <button type="button" id="staff-${s.role}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-staff" data-role="${s.role}">
-                  <span class="zt-swatch-badge" style="background:${s.shirtColor};border-color:${s.hatColor};color:${s.role === 'scientist' ? '#243442' : '#fff'};text-shadow:none;">${hired}</span>
-                  <span class="zt-swatch-name">${s.shortName}</span>
-                  <span class="zt-swatch-cost">$${s.hireCost} ($${s.monthlySalary}/m)</span>
-                </button>
-              `;
-            }).join('')}
+            ${staffList
+              .map((s) => {
+                const active = state.activeTool.kind === 'staff' && state.activeTool.role === s.role;
+                const hired = this.store.staff.filter((m) => m.role === s.role).length;
+                return `
+                  <button type="button" id="staff-${s.role}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-staff" data-role="${s.role}">
+                    <span class="zt-swatch-badge" style="background:${s.shirtColor};border-color:${s.hatColor};color:${s.role === 'scientist' ? '#243442' : '#fff'};text-shadow:none;">${hired}</span>
+                    <span class="zt-swatch-name">${s.shortName}</span>
+                    <span class="zt-swatch-cost">$${s.hireCost} ($${s.monthlySalary}/m)</span>
+                  </button>
+                `;
+              })
+              .join('')}
           </div>
         </div>
       `;
     }
 
     if (dock === 'buildings') {
+      const buildingList = ALL_BUILDINGS.filter((b) => state.enabledPacks[b.pack]);
       return `
         <div class="zt-drawer" id="dock-drawer">
           <div class="zt-drawer-header">
-            <strong style="font-family:var(--zt-font-display);font-size:15px;color:var(--zt-forest-900);">
-              Guest Amenities & Show Grandstands
+            <strong style="font-family:var(--zt-font-display);font-size:15px;color:var(--zt-text-gold);">
+              Guest Amenities${state.enabledPacks.marineMania ? ' &amp; Show Grandstands' : ''}
             </strong>
             <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
           </div>
           <div class="zt-palette-strip" role="listbox" aria-label="Guest Buildings">
-            ${ALL_BUILDINGS.map((b) => {
-              const active =
-                state.activeTool.kind === 'building' && state.activeTool.buildingId === b.id;
-              return `
-                <button type="button" id="bldg-${b.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-building" data-building="${b.id}">
-                  <span class="zt-swatch-badge" style="background:${b.roofColor};">${b.shortName.slice(0, 3).toUpperCase()}</span>
-                  <span class="zt-swatch-name">${b.shortName}</span>
-                  <span class="zt-swatch-cost">$${b.cost}</span>
-                </button>
-              `;
-            }).join('')}
+            ${buildingList
+              .map((b) => {
+                const active =
+                  state.activeTool.kind === 'building' && state.activeTool.buildingId === b.id;
+                return `
+                  <button type="button" id="bldg-${b.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-building" data-building="${b.id}">
+                    <span class="zt-swatch-badge" style="background:${b.roofColor};">${b.shortName.slice(0, 3).toUpperCase()}</span>
+                    <span class="zt-swatch-name">${b.shortName}</span>
+                    <span class="zt-swatch-cost">$${b.cost}</span>
+                  </button>
+                `;
+              })
+              .join('')}
           </div>
         </div>
       `;
@@ -965,13 +1030,114 @@ export class HudController {
     `;
   }
 
+  private renderPauseModal(state: GameState): string {
+    const zoomPct = Math.round(this.store.camera.zoom * 100);
+    const minPct = Math.round(this.store.camera.minZoom * 100);
+    const maxPct = Math.round(this.store.camera.maxZoom * 100);
+
+    const exitBlock = this.confirmExitUnsaved
+      ? `
+        <div class="zt-unsaved-box" id="pause-unsaved-confirm">
+          <p><strong>Unsaved Changes</strong> — Save "${state.zooName}" before returning to the Main Menu?</p>
+          <div class="zt-btn-row">
+            <button type="button" id="btn-exit-save" class="zt-action-btn" data-action="pause-save-and-exit">Save &amp; Exit</button>
+            <button type="button" id="btn-exit-discard" class="zt-action-btn danger" data-action="pause-discard-exit">Exit Without Saving</button>
+          </div>
+          <button type="button" id="btn-exit-cancel" class="zt-action-btn secondary" data-action="pause-cancel-exit">Cancel</button>
+        </div>
+      `
+      : `
+        <div class="zt-btn-row">
+          <button type="button" id="btn-pause-exit" class="zt-action-btn danger" data-action="pause-request-exit">
+            ${ICONS.exit}
+            <span>Exit to Main Menu</span>
+          </button>
+        </div>
+      `;
+
+    return `
+      <div class="zt-modal-backdrop" data-action="close-pause-backdrop">
+        <div class="zt-modal" id="pause-modal" role="dialog" aria-modal="true" aria-label="Game Menu">
+          <div class="zt-modal-head">
+            <h2>${state.zooName}</h2>
+            <button type="button" class="zt-inspector-close" data-action="close-pause" aria-label="Resume Game">${ICONS.close}</button>
+          </div>
+
+          <div class="zt-pause-section">
+            <div class="zt-pause-row">
+              <h3>Save Zoo</h3>
+              <span style="font-size:11px;color:${state.hasUnsavedChanges ? '#ffd459' : '#a7f24b'};">
+                ${state.hasUnsavedChanges ? 'Unsaved changes' : 'All changes saved'}
+              </span>
+            </div>
+            <div class="zt-btn-row">
+              <button type="button" id="btn-pause-save" class="zt-action-btn" data-action="pause-save-zoo">
+                ${ICONS.save}
+                <span>Save Zoo</span>
+              </button>
+              <button type="button" id="btn-pause-export" class="zt-action-btn secondary" data-action="export-json">
+                <span>Export .json</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="zt-pause-section">
+            <h3>Settings (Audio &amp; Zoom)</h3>
+            <div class="zt-pause-row">
+              <span>Retro Sound Effects</span>
+              <button
+                type="button"
+                id="btn-pause-audio"
+                class="zt-mini-btn ${state.isMuted ? 'secondary' : ''}"
+                data-action="toggle-mute"
+              >
+                ${state.isMuted ? 'Muted' : 'Audio ON'}
+              </button>
+            </div>
+            <div class="zt-pause-row">
+              <span>Camera Zoom (<strong id="pause-zoom-readout">${zoomPct}%</strong>)</span>
+              <div class="zt-zoom-controls-inline">
+                <button type="button" id="btn-pause-zoom-out" class="zt-mini-btn secondary" data-action="pause-zoom-out">-</button>
+                <button type="button" id="btn-pause-zoom-in" class="zt-mini-btn secondary" data-action="pause-zoom-in">+</button>
+                <button type="button" id="btn-pause-zoom-reset" class="zt-mini-btn secondary" data-action="pause-zoom-reset">Reset</button>
+              </div>
+            </div>
+            <input
+              type="range"
+              id="pause-zoom-slider"
+              class="zt-range-slider"
+              min="${minPct}"
+              max="${maxPct}"
+              step="5"
+              value="${zoomPct}"
+              aria-label="Camera Zoom Slider"
+            />
+            <div class="zt-pause-row">
+              <span>Map Overlays</span>
+              <div class="zt-zoom-controls-inline">
+                <button type="button" class="zt-mini-btn ${state.showMiniMap ? '' : 'secondary'}" data-action="toggle-minimap">Mini-Map</button>
+                <button type="button" class="zt-mini-btn ${state.showGrid ? '' : 'secondary'}" data-action="toggle-grid">Tile Grid</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="zt-btn-row" style="margin-bottom:10px;">
+            <button type="button" id="btn-pause-resume" class="zt-action-btn" data-action="close-pause">Resume Zoo</button>
+          </div>
+
+          ${exitBlock}
+        </div>
+      </div>
+    `;
+  }
+
   private renderObjectivesModal(state: GameState): string {
     const sc = state.scenario;
     const statusBanner =
       sc.status === 'won'
         ? `<div class="zt-status-banner won">Victory! You completed ${sc.title} and earned the Zoo Director Award!</div>`
         : sc.status === 'failed'
-          ? `<div class="zt-status-banner failed">Time's up on ${sc.title}! Retry or try another park scenario below.</div>`
+          ? `<div class="zt-status-banner failed">Time's up on ${sc.title}! Retry or return to the Main Menu below.</div>`
           : '';
 
     let bodyHtml = '';
@@ -1012,81 +1178,34 @@ export class HudController {
         </div>
 
         <div class="zt-scenario-switcher">
-          ${SCENARIOS.map((item) => {
-            const isCurrent = item.id === sc.id;
-            return `
-              <button
-                type="button"
-                id="scenario-${item.id}"
-                class="zt-scenario-card ${isCurrent ? 'active' : ''}"
-                data-action="load-scenario"
-                data-scenario="${item.id}"
-              >
-                <strong>${item.title}</strong>
-                <span>${item.difficulty} · ${item.mapWidth}×${item.mapHeight} · $${(item.startingCash / 1000).toFixed(0)}k</span>
-              </button>
-            `;
-          }).join('')}
-        </div>
-      `;
-    } else if (this.modalTab === 'sandbox') {
-      const d = this.sandboxDraft;
-      const escapedName = d.zooName.replace(/"/g, '&quot;');
-      bodyHtml = `
-        <p class="zt-modal-desc">
-          Configure a custom Freeform Sandbox with all Base Game, Dinosaur Digs, and Marine Mania content unlocked.
-        </p>
-
-        <div class="zt-form-group">
-          <label class="zt-form-label" for="sandbox-name-input">Park Name</label>
-          <input
-            type="text"
-            id="sandbox-name-input"
-            class="zt-text-input"
-            maxlength="36"
-            value="${escapedName}"
-          />
+          ${SCENARIOS.filter((item) => item.id !== 'freeform')
+            .map((item) => {
+              const isCurrent = item.id === sc.id;
+              return `
+                <button
+                  type="button"
+                  id="scenario-${item.id}"
+                  class="zt-scenario-card ${isCurrent ? 'active' : ''}"
+                  data-action="load-scenario"
+                  data-scenario="${item.id}"
+                >
+                  <strong>${item.title}</strong>
+                  <span>${item.difficulty} · ${item.mapWidth}×${item.mapHeight} · $${(item.startingCash / 1000).toFixed(0)}k</span>
+                </button>
+              `;
+            })
+            .join('')}
         </div>
 
-        <div class="zt-form-group">
-          <span class="zt-form-label">Map Size</span>
-          <div class="zt-pill-row">
-            ${([40, 50, 60] as const)
-              .map(
-                (sz) => `
-              <button type="button" id="sb-size-${sz}" class="zt-choice-pill ${d.mapSize === sz ? 'active' : ''}" data-action="sb-size" data-val="${sz}">${sz}×${sz}</button>
-            `,
-              )
-              .join('')}
-          </div>
-        </div>
-
-        <div class="zt-form-group">
-          <span class="zt-form-label">Map Biome</span>
-          <div class="zt-pill-row">
-            <button type="button" id="sb-theme-freeform" class="zt-choice-pill ${d.theme === 'freeform' ? 'active' : ''}" data-action="sb-theme" data-val="freeform">Meadow</button>
-            <button type="button" id="sb-theme-dino" class="zt-choice-pill ${d.theme === 'small_dino_zoo' ? 'active' : ''}" data-action="sb-theme" data-val="small_dino_zoo">Prehistoric</button>
-            <button type="button" id="sb-theme-beach" class="zt-choice-pill ${d.theme === 'beach_resort_zoo' ? 'active' : ''}" data-action="sb-theme" data-val="beach_resort_zoo">Coastal</button>
-          </div>
-        </div>
-
-        <div class="zt-form-group">
-          <span class="zt-form-label">Starting Funds</span>
-          <div class="zt-pill-row">
-            ${([25000, 50000, 100000] as const)
-              .map(
-                (amt) => `
-              <button type="button" id="sb-cash-${amt}" class="zt-choice-pill ${!d.unlimitedCash && d.startingCash === amt ? 'active' : ''}" data-action="sb-cash" data-val="${amt}">$${amt / 1000}k</button>
-            `,
-              )
-              .join('')}
-            <button type="button" id="sb-cash-unlimited" class="zt-choice-pill ${d.unlimitedCash ? 'active' : ''}" data-action="sb-unlimited">Unlimited ∞</button>
-          </div>
-        </div>
-
-        <div class="zt-btn-row" style="margin-top:12px;">
-          <button type="button" id="btn-launch-sandbox" class="zt-action-btn" data-action="launch-sandbox">Launch Custom Sandbox</button>
-        </div>
+        ${
+          sc.status !== 'active'
+            ? `
+              <div class="zt-btn-row" style="margin-top:12px;">
+                <button type="button" class="zt-action-btn secondary" data-action="open-main-menu-direct">Main Menu</button>
+              </div>
+            `
+            : ''
+        }
       `;
     } else {
       const saved = getSavedZooSummary();
@@ -1100,7 +1219,7 @@ export class HudController {
           <p class="zt-save-meta" id="saved-zoo-summary">${savedDesc}</p>
           <div class="zt-btn-row">
             <button type="button" id="btn-save-local" class="zt-action-btn" data-action="save-local">Save Zoo Now</button>
-            <button type="button" id="btn-load-local" class="zt-action-btn secondary" data-action="load-local" ${saved ? '' : 'disabled'}>Load Saved Zoo</button>
+            <button type="button" id="btn-load-local" class="zt-action-btn secondary" data-action="load-local" ${saved ? '' : 'disabled'}>Load Latest</button>
           </div>
         </div>
 
@@ -1121,13 +1240,12 @@ export class HudController {
       <div class="zt-modal-backdrop" data-action="close-objectives-backdrop">
         <div class="zt-modal" role="dialog" aria-modal="true" aria-label="Park Hub">
           <div class="zt-modal-head">
-            <h2>${this.modalTab === 'goals' ? sc.title : this.modalTab === 'sandbox' ? 'Freeform Sandbox' : 'Save & Load Zoo'}</h2>
+            <h2>${this.modalTab === 'goals' ? sc.title : 'Save & Load Zoo'}</h2>
             <button type="button" class="zt-inspector-close" data-action="close-objectives" aria-label="Close Menu">${ICONS.close}</button>
           </div>
 
           <div class="zt-modal-tabs" role="tablist">
             <button type="button" id="modal-tab-goals" class="zt-modal-tab ${this.modalTab === 'goals' ? 'active' : ''}" data-action="set-modal-tab" data-tab="goals">Goals</button>
-            <button type="button" id="modal-tab-sandbox" class="zt-modal-tab ${this.modalTab === 'sandbox' ? 'active' : ''}" data-action="set-modal-tab" data-tab="sandbox">Sandbox</button>
             <button type="button" id="modal-tab-save" class="zt-modal-tab ${this.modalTab === 'save' ? 'active' : ''}" data-action="set-modal-tab" data-tab="save">Save / Load</button>
           </div>
 
@@ -1153,10 +1271,95 @@ export class HudController {
       return;
     }
 
+    if (action === 'close-pause-backdrop') {
+      if (e.target === target) {
+        this.closePauseModal(true);
+      }
+      return;
+    }
+
     this.sound.playClick();
 
     switch (action) {
+      case 'toggle-pause-menu': {
+        if (this.showPauseModal) {
+          this.closePauseModal(true);
+        } else {
+          this.showObjectivesModal = false;
+          this.confirmExitUnsaved = false;
+          this.showPauseModal = true;
+          const currSpeed = this.store.getState().speed;
+          if (currSpeed > 0) {
+            this.speedBeforePause = currSpeed;
+            this.store.setSpeed(0);
+          } else {
+            this.speedBeforePause = null;
+            this.render(this.store.getState());
+          }
+        }
+        break;
+      }
+      case 'close-pause':
+        this.closePauseModal(true);
+        break;
+      case 'pause-save-zoo':
+        try {
+          const entry = saveZooSlot(this.store, { isAutosave: false });
+          this.confirmExitUnsaved = false;
+          this.store.notify(`Saved "${entry.zooName}"!`, 'success');
+          this.sound.playPlace();
+          this.render(this.store.getState());
+        } catch {
+          this.store.notify('Browser storage full — try Export .json instead.', 'error');
+        }
+        break;
+      case 'pause-zoom-in':
+        this.store.setZoomAbsolute(this.store.camera.zoom * 1.2);
+        break;
+      case 'pause-zoom-out':
+        this.store.setZoomAbsolute(this.store.camera.zoom / 1.2);
+        break;
+      case 'pause-zoom-reset':
+        this.store.centerOnEntrance();
+        this.render(this.store.getState());
+        break;
+      case 'pause-request-exit':
+        if (this.store.getState().hasUnsavedChanges) {
+          this.confirmExitUnsaved = true;
+          this.render(this.store.getState());
+        } else {
+          this.showPauseModal = false;
+          this.confirmExitUnsaved = false;
+          this.speedBeforePause = null;
+          this.store.setAppView('HOME');
+        }
+        break;
+      case 'pause-cancel-exit':
+        this.confirmExitUnsaved = false;
+        this.render(this.store.getState());
+        break;
+      case 'pause-save-and-exit':
+        try {
+          const entry = saveZooSlot(this.store, { isAutosave: false });
+          this.store.notify(`Saved "${entry.zooName}"!`, 'success');
+        } catch {
+          this.store.notify('Could not save to browser storage.', 'error');
+        }
+        this.showPauseModal = false;
+        this.confirmExitUnsaved = false;
+        this.speedBeforePause = null;
+        this.store.setAppView('HOME');
+        break;
+      case 'pause-discard-exit':
+      case 'open-main-menu-direct':
+        this.showPauseModal = false;
+        this.showObjectivesModal = false;
+        this.confirmExitUnsaved = false;
+        this.speedBeforePause = null;
+        this.store.setAppView('HOME');
+        break;
       case 'toggle-objectives':
+        this.showPauseModal = false;
         this.showObjectivesModal = !this.showObjectivesModal;
         this.render(this.store.getState());
         break;
@@ -1166,37 +1369,13 @@ export class HudController {
         this.render(this.store.getState());
         break;
       case 'set-modal-tab':
-        this.modalTab = target.dataset.tab as 'goals' | 'sandbox' | 'save';
+        this.modalTab = target.dataset.tab as 'goals' | 'save';
         this.render(this.store.getState());
-        break;
-      case 'sb-size':
-        this.sandboxDraft.mapSize = Number(target.dataset.val) as 40 | 50 | 60;
-        this.render(this.store.getState());
-        break;
-      case 'sb-theme':
-        this.sandboxDraft.theme = target.dataset.val as MapLayoutType;
-        this.render(this.store.getState());
-        break;
-      case 'sb-cash':
-        this.sandboxDraft.unlimitedCash = false;
-        this.sandboxDraft.startingCash = Number(target.dataset.val);
-        this.render(this.store.getState());
-        break;
-      case 'sb-unlimited':
-        this.sandboxDraft.unlimitedCash = true;
-        this.render(this.store.getState());
-        break;
-      case 'launch-sandbox':
-        this.showObjectivesModal = false;
-        this.dismissedResultModal = false;
-        this.modalTab = 'goals';
-        this.store.startCustomSandbox({ ...this.sandboxDraft });
-        this.sound.playPlace();
         break;
       case 'save-local':
         try {
-          const summary = saveToLocalStorage(this.store);
-          this.store.notify(`Saved "${summary.zooName}" to browser storage!`, 'success');
+          const entry = saveZooSlot(this.store, { isAutosave: false });
+          this.store.notify(`Saved "${entry.zooName}" to browser storage!`, 'success');
           this.sound.playPlace();
           this.render(this.store.getState());
         } catch {

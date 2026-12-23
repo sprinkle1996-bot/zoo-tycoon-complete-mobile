@@ -80,6 +80,13 @@ export class CameraController {
     this.velY *= damping;
   }
 
+  stopInertia(): void {
+    this.velX = 0;
+    this.velY = 0;
+    this.pointers.clear();
+    this.mode = 'idle';
+  }
+
   private bindEvents(): void {
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
@@ -90,6 +97,7 @@ export class CameraController {
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     window.addEventListener('keydown', (e) => {
+      if (this.store.getState().appView !== 'PLAYING') return;
       if (e.code === 'Space') this.spacePressed = true;
       if (e.code === 'Escape') {
         if (this.store.getState().pendingPlacement) {
@@ -146,6 +154,7 @@ export class CameraController {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
+    if (this.store.getState().appView !== 'PLAYING') return;
     const pt = this.getCanvasPoint(e);
     try {
       this.canvas.setPointerCapture(e.pointerId);
@@ -327,6 +336,7 @@ export class CameraController {
   };
 
   private onWheel = (e: WheelEvent): void => {
+    if (this.store.getState().appView !== 'PLAYING') return;
     e.preventDefault();
     this.velX = 0;
     this.velY = 0;

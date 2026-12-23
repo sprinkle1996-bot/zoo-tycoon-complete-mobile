@@ -12,6 +12,26 @@ import type { PathType, TerrainType, TileCoord } from './grid';
 
 export type GameSpeed = 0 | 1 | 2;
 
+export type AppView =
+  | 'HOME'
+  | 'FREEFORM_SETUP'
+  | 'SCENARIO_SELECT'
+  | 'LOAD_ZOO'
+  | 'PLAYING';
+
+export type BiomeTemplate =
+  | 'grassy_plains'
+  | 'savannah_flats'
+  | 'coastal_beach'
+  | 'prehistoric_valley'
+  | 'arctic_tundra';
+
+export interface EnabledPacks {
+  base: true;
+  dinoDigs: boolean;
+  marineMania: boolean;
+}
+
 export type DockCategory =
   | 'construction'
   | 'animals'
@@ -121,9 +141,13 @@ export interface ToastMessage {
 }
 
 export interface GameState {
+  appView: AppView;
   zooName: string;
   mapWidth: number;
   mapHeight: number;
+  enabledPacks: EnabledPacks;
+  hasUnsavedChanges: boolean;
+  currentSaveId: string | null;
   speed: GameSpeed;
   date: GameDate;
   economy: EconomyStats;

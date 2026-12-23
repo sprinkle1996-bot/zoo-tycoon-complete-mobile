@@ -26,9 +26,12 @@ import type {
 } from '../types/entities';
 import type {
   ActiveTool,
+  AppView,
+  BiomeTemplate,
   CameraState,
   ConstructionSubTab,
   DockCategory,
+  EnabledPacks,
   EnclosurePreset,
   ExhibitSubTab,
   GameSpeed,
@@ -46,7 +49,7 @@ import {
   restoreExhibitPower,
 } from './ExhibitManager';
 import { tileToWorld } from './IsoMath';
-import type { ZooSaveFile } from './SaveManager';
+import { markScenarioCompleted, type ZooSaveFile } from './SaveManager';
 import { SimulationEngine } from './Simulation';
 import { TileMap, type MapLayoutType } from './TileMap';
 
@@ -57,10 +60,11 @@ type SfxListener = (event: SfxEvent) => void;
 
 export interface SandboxOptions {
   zooName: string;
-  mapSize: 40 | 50 | 60;
-  theme: MapLayoutType;
+  mapSize: 40 | 60 | 80;
+  biome: BiomeTemplate;
   startingCash: number;
   unlimitedCash: boolean;
+  enabledPacks: EnabledPacks;
 }
 
 const SIM_TICK_SECONDS = 1 / 20;
@@ -137,11 +141,11 @@ export class GameStore {
       x: focus.x,
       y: focus.y,
       zoom: isNarrowMobile ? 0.78 : 1.0,
-      minZoom: 0.42,
+      minZoom: 0.34,
       maxZoom: 2.6,
     };
 
-    this.state = this.createInitialState(sc);
+    this.state = this.createInitialState(sc, 'HOME');
     this.seedStarterParkDecorations(sc.id);
     this.recomputeExhibits();
   }
@@ -159,19 +163,23 @@ export class GameStore {
     };
 
     const primaryTree: SceneryId =
-      layout === 'small_dino_zoo'
+      layout === 'small_dino_zoo' || layout === 'prehistoric_valley'
         ? 'monkey_puzzle'
-        : layout === 'beach_resort_zoo'
+        : layout === 'beach_resort_zoo' || layout === 'coastal_beach'
           ? 'rainforest_palm'
-          : 'deciduous_oak';
+          : layout === 'savannah_flats'
+            ? 'acacia_tree'
+            : layout === 'arctic_tundra'
+              ? 'snow_pine'
+              : 'deciduous_oak';
     const secondaryTree: SceneryId =
-      layout === 'small_dino_zoo'
+      layout === 'small_dino_zoo' || layout === 'prehistoric_valley'
         ? 'prehistoric_fern'
-        : layout === 'beach_resort_zoo'
-          ? 'acacia_tree'
+        : layout === 'arctic_tundra'
+          ? 'glacier_rock'
           : 'acacia_tree';
 
-    // Frame the welcoming sandstone avenue & fountain plaza with lush park trees
+    // Frame the welcoming sandstone avenue & fountain plaza with biome-appropriate park trees
     addTree(ex - 3, ey - 3, primaryTree);
     addTree(ex + 3, ey - 3, primaryTree);
     addTree(ex - 3, ey - 6, secondaryTree);
@@ -206,11 +214,20 @@ export class GameStore {
     }
   }
 
-  private createInitialState(sc: ScenarioDefinition): GameState {
+  private createInitialState(
+    sc: ScenarioDefinition,
+    appView: AppView = 'PLAYING',
+    enabledPacks: EnabledPacks = { base: true, dinoDigs: true, marineMania: true },
+  ): GameState {
     const defaultPackTab: ExpansionPack =
-      sc.pack === 'dinoDigs' ? 'dinoDigs' : sc.pack === 'marineMania' ? 'marineMania' : 'base';
+      sc.pack === 'dinoDigs' && enabledPacks.dinoDigs
+        ? 'dinoDigs'
+        : sc.pack === 'marineMania' && enabledPacks.marineMania
+          ? 'marineMania'
+          : 'base';
 
     return {
+      appView,
       zooName:
         sc.id === 'small_zoo'
           ? 'Small Meadow Zoo'
@@ -218,9 +235,12 @@ export class GameStore {
             ? 'Cretaceous Valley Park'
             : sc.id === 'beach_resort_zoo'
               ? 'Coral Bay Resort Zoo'
-              : 'Complete Collection Sandbox',
+              : 'My Zoo',
       mapWidth: sc.mapWidth,
       mapHeight: sc.mapHeight,
+      enabledPacks: { ...enabledPacks },
+      hasUnsavedChanges: false,
+      currentSaveId: null,
       speed: 1,
       date: {
         year: 1,
@@ -274,7 +294,7 @@ export class GameStore {
       },
       activeDock: 'exhibits',
       constructionTab: 'terrain',
-      exhibitTab: sc.pack === 'marineMania' ? 'tanks' : 'fences',
+      exhibitTab: sc.pack === 'marineMania' && enabledPacks.marineMania ? 'tanks' : 'fences',
       animalPackTab: defaultPackTab,
       enclosurePreset: 8,
       activeTool: { kind: 'pan' },
@@ -288,6 +308,23 @@ export class GameStore {
       visibleTileCount: 0,
       totalTileCount: sc.mapWidth * sc.mapHeight,
     };
+  }
+
+  setAppView(view: AppView): void {
+    if (this.state.appView === view) return;
+    this.state.appView = view;
+    if (view !== 'PLAYING') {
+      this.state.pendingPlacement = null;
+      this.state.inspector = null;
+      this.state.activeTool = { kind: 'pan' };
+    }
+    this.emit();
+  }
+
+  markSaved(saveId: string): void {
+    this.state.currentSaveId = saveId;
+    this.state.hasUnsavedChanges = false;
+    this.emit();
   }
 
   loadScenario(scenarioId: ScenarioDefinition['id']): void {
@@ -304,12 +341,19 @@ export class GameStore {
     this.litter = [];
     this.sim = new SimulationEngine();
     this.simAccumulator = 0;
+    this.uiRefreshAccumulator = 0;
 
     const preservedMute = this.state.isMuted;
     const preservedGrid = this.state.showGrid;
-    this.state = this.createInitialState(sc);
+    const preservedMiniMap = this.state.showMiniMap;
+    this.state = this.createInitialState(sc, 'PLAYING', {
+      base: true,
+      dinoDigs: true,
+      marineMania: true,
+    });
     this.state.isMuted = preservedMute;
     this.state.showGrid = preservedGrid;
+    this.state.showMiniMap = preservedMiniMap;
 
     this.seedStarterParkDecorations(sc.id);
     this.centerOnEntrance();
@@ -320,7 +364,7 @@ export class GameStore {
 
   startCustomSandbox(opts: SandboxOptions): void {
     const baseSc = SCENARIO_MAP.freeform;
-    this.map.resetLayout(opts.mapSize, opts.mapSize, opts.theme);
+    this.map.resetLayout(opts.mapSize, opts.mapSize, opts.biome);
     this.exhibits = [];
     this.animals = [];
     this.guests = [];
@@ -330,9 +374,16 @@ export class GameStore {
     this.litter = [];
     this.sim = new SimulationEngine();
     this.simAccumulator = 0;
+    this.uiRefreshAccumulator = 0;
 
     const preservedMute = this.state.isMuted;
     const preservedGrid = this.state.showGrid;
+    const preservedMiniMap = this.state.showMiniMap;
+    const packs: EnabledPacks = {
+      base: true,
+      dinoDigs: Boolean(opts.enabledPacks.dinoDigs),
+      marineMania: Boolean(opts.enabledPacks.marineMania),
+    };
     const customDef: ScenarioDefinition = {
       ...baseSc,
       mapWidth: opts.mapSize,
@@ -341,25 +392,27 @@ export class GameStore {
       unlimitedCash: opts.unlimitedCash,
     };
 
-    this.state = this.createInitialState(customDef);
-    this.state.zooName = opts.zooName.trim() || 'Custom Safari Sandbox';
+    this.state = this.createInitialState(customDef, 'PLAYING', packs);
+    this.state.zooName = opts.zooName.trim() || 'My Zoo';
     this.state.isMuted = preservedMute;
     this.state.showGrid = preservedGrid;
-    if (opts.theme === 'small_dino_zoo') {
+    this.state.showMiniMap = preservedMiniMap;
+
+    if (opts.biome === 'prehistoric_valley' && packs.dinoDigs) {
       this.state.animalPackTab = 'dinoDigs';
-    } else if (opts.theme === 'beach_resort_zoo') {
+    } else if (opts.biome === 'coastal_beach' && packs.marineMania) {
       this.state.animalPackTab = 'marineMania';
       this.state.exhibitTab = 'tanks';
     }
 
-    this.seedStarterParkDecorations(opts.theme);
+    this.seedStarterParkDecorations(opts.biome);
     this.centerOnEntrance();
     this.recomputeExhibits();
-    this.notify(`Started Sandbox: ${this.state.zooName}!`, 'success');
+    this.notify(`Opened ${this.state.zooName}!`, 'success');
     this.emit();
   }
 
-  restoreFromSave(save: ZooSaveFile): void {
+  restoreFromSave(save: ZooSaveFile, saveSlotId?: string | null): void {
     this.map.restoreFromCompactTiles(
       save.mapWidth,
       save.mapHeight,
@@ -375,18 +428,31 @@ export class GameStore {
     this.exhibits = [];
     this.sim = new SimulationEngine();
     this.simAccumulator = 0;
+    this.uiRefreshAccumulator = 0;
 
     // Ensure new IDs never collide with loaded IDs
-    this.entitySeq =
-      Math.max(
-        this.entitySeq,
-        this.animals.length + this.scenery.length + this.buildings.length + this.staff.length + 100,
-      );
+    this.entitySeq = Math.max(
+      this.entitySeq,
+      this.animals.length + this.scenery.length + this.buildings.length + this.staff.length + 100,
+    );
 
+    const packs: EnabledPacks = save.enabledPacks
+      ? {
+          base: true,
+          dinoDigs: Boolean(save.enabledPacks.dinoDigs),
+          marineMania: Boolean(save.enabledPacks.marineMania),
+        }
+      : { base: true, dinoDigs: true, marineMania: true };
+
+    this.state.appView = 'PLAYING';
     this.state.zooName = save.zooName;
     this.state.mapWidth = save.mapWidth;
     this.state.mapHeight = save.mapHeight;
     this.state.totalTileCount = save.mapWidth * save.mapHeight;
+    this.state.enabledPacks = packs;
+    this.state.hasUnsavedChanges = false;
+    this.state.currentSaveId = saveSlotId ?? null;
+    this.state.speed = 1;
     this.state.date = { ...save.date };
     this.state.economy = {
       ...save.economy,
@@ -401,6 +467,15 @@ export class GameStore {
     this.state.activeTool = { kind: 'pan' };
     this.state.pendingPlacement = null;
     this.state.inspector = null;
+    if (!packs.dinoDigs && this.state.animalPackTab === 'dinoDigs') {
+      this.state.animalPackTab = 'base';
+    }
+    if (!packs.marineMania && this.state.animalPackTab === 'marineMania') {
+      this.state.animalPackTab = 'base';
+    }
+    if (!packs.marineMania && this.state.exhibitTab === 'tanks') {
+      this.state.exhibitTab = 'fences';
+    }
 
     this.camera.x = save.camera.x;
     this.camera.y = save.camera.y;
@@ -473,6 +548,7 @@ export class GameStore {
   }
 
   stepSimulation(frameDtSeconds: number): void {
+    if (this.state.appView !== 'PLAYING') return;
     const clampedDt = Math.min(frameDtSeconds, 0.1);
     this.simAccumulator += clampedDt;
 
@@ -718,6 +794,7 @@ export class GameStore {
 
     if (sc.status === 'active' && sc.objectives.length > 0 && sc.objectives.every((o) => o.completed)) {
       sc.status = 'won';
+      markScenarioCompleted(sc.id);
       this.notify(`Scenario Complete: ${sc.title}!`, 'success');
     }
   }
@@ -1140,6 +1217,7 @@ export class GameStore {
       this.notify(`Hired ${name}!`, 'success');
     }
 
+    this.state.hasUnsavedChanges = true;
     this.state.pendingPlacement = null;
     this.emit();
     return true;
@@ -1332,6 +1410,7 @@ export class GameStore {
       if (res.changed) {
         if (!econ.unlimitedCash) econ.cash -= res.cost;
         econ.totalSpentConstruction += res.cost;
+        this.state.hasUnsavedChanges = true;
         this.recomputeExhibits();
         this.emit();
       }
@@ -1361,6 +1440,7 @@ export class GameStore {
       if (!res.changed) return false;
       if (!econ.unlimitedCash) econ.cash = Math.max(0, econ.cash - res.cost);
       econ.totalSpentConstruction += res.cost;
+      this.state.hasUnsavedChanges = true;
       this.emit();
       return true;
     }
@@ -1381,6 +1461,7 @@ export class GameStore {
       if (res.changed) {
         if (!econ.unlimitedCash) econ.cash = Math.max(0, econ.cash - res.cost);
         econ.totalSpentConstruction += res.cost;
+        this.state.hasUnsavedChanges = true;
         this.emit();
       }
       return res.changed;
@@ -1404,6 +1485,7 @@ export class GameStore {
       const res = this.map.bulldoze(coord.x, coord.y, tool.brushSize);
       if (res.changed || didRemoveEntity) {
         if (!econ.unlimitedCash) econ.cash = Math.max(0, econ.cash - res.cost);
+        this.state.hasUnsavedChanges = true;
         this.recomputeExhibits();
         this.emit();
         return true;
@@ -1417,6 +1499,11 @@ export class GameStore {
   adjustZoom(factor: number): void {
     const next = this.camera.zoom * factor;
     this.camera.zoom = Math.max(this.camera.minZoom, Math.min(this.camera.maxZoom, next));
+  }
+
+  setZoomAbsolute(zoom: number): void {
+    this.camera.zoom = Math.max(this.camera.minZoom, Math.min(this.camera.maxZoom, zoom));
+    this.emit();
   }
 
   centerOnEntrance(): void {

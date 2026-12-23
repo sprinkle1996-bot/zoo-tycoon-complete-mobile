@@ -53,7 +53,8 @@ export class MiniMap {
     this.canvas.addEventListener('pointercancel', this.onPointerUp);
 
     this.store.subscribe((state) => {
-      this.container.style.display = state.showMiniMap ? 'block' : 'none';
+      this.container.style.display =
+        state.appView === 'PLAYING' && state.showMiniMap ? 'block' : 'none';
     });
   }
 
