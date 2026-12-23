@@ -1,0 +1,1315 @@
+import type { SoundManager } from '../audio/SoundManager';
+import {
+  ALL_ANIMALS,
+  ALL_BUILDINGS,
+  ALL_FENCES,
+  ALL_SCENERY,
+  ALL_STAFF,
+  ANIMAL_CATALOG,
+  BUILDING_CATALOG,
+  FENCE_CATALOG,
+  SCENERY_CATALOG,
+  STAFF_CATALOG,
+} from '../data/catalog';
+import { PATH_LIST, PATH_MAP } from '../data/paths';
+import { SCENARIOS } from '../data/scenarios';
+import { TERRAIN_LIST, TERRAIN_MAP } from '../data/terrain';
+import type { GameStore, SandboxOptions } from '../engine/GameStore';
+import {
+  downloadZooJson,
+  getSavedZooSummary,
+  loadFromLocalStorage,
+  parseSaveJson,
+  saveToLocalStorage,
+} from '../engine/SaveManager';
+import type { MapLayoutType } from '../engine/TileMap';
+import type {
+  AnimalId,
+  BuildingId,
+  ExpansionPack,
+  FenceId,
+  SceneryId,
+  StaffRole,
+} from '../types/entities';
+import type {
+  BrushSize,
+  DockCategory,
+  ElevationAction,
+  ExhibitSubTab,
+  GameState,
+} from '../types/game';
+import { ICONS } from './Icons';
+
+const DOCK_ITEMS: readonly { id: DockCategory; label: string; icon: string }[] = [
+  { id: 'construction', label: 'Build', icon: ICONS.construction },
+  { id: 'animals', label: 'Animals', icon: ICONS.animals },
+  { id: 'exhibits', label: 'Exhibits', icon: ICONS.exhibits },
+  { id: 'staff', label: 'Staff', icon: ICONS.staff },
+  { id: 'buildings', label: 'Guest', icon: ICONS.buildings },
+  { id: 'finances', label: 'Finances', icon: ICONS.finances },
+  { id: 'bulldoze', label: 'Clear', icon: ICONS.bulldoze },
+];
+
+function meterBar(label: string, value: number): string {
+  const pct = Math.max(0, Math.min(100, Math.round(value)));
+  const cls = pct < 35 ? 'danger' : pct < 65 ? 'warn' : '';
+  return `
+    <div class="zt-meter-row">
+      <div class="zt-meter-head"><span>${label}</span><span>${pct}%</span></div>
+      <div class="zt-meter-bar"><div class="zt-meter-fill ${cls}" style="width:${pct}%"></div></div>
+    </div>
+  `;
+}
+
+export class HudController {
+  private root: HTMLElement;
+  private canvas: HTMLCanvasElement;
+  private store: GameStore;
+  private sound: SoundManager;
+  private showObjectivesModal = false;
+  private modalTab: 'goals' | 'sandbox' | 'save' = 'goals';
+  private dismissedResultModal = false;
+  private toastContainer: HTMLElement;
+  private fileInput: HTMLInputElement;
+  private sandboxDraft: SandboxOptions = {
+    zooName: 'Complete Collection Park',
+    mapSize: 60,
+    theme: 'freeform',
+    startingCash: 50000,
+    unlimitedCash: false,
+  };
+
+  constructor(
+    root: HTMLElement,
+    canvas: HTMLCanvasElement,
+    store: GameStore,
+    sound: SoundManager,
+  ) {
+    this.root = root;
+    this.canvas = canvas;
+    this.store = store;
+    this.sound = sound;
+
+    this.toastContainer = document.createElement('div');
+    this.toastContainer.className = 'zt-toast-stack';
+    document.body.appendChild(this.toastContainer);
+
+    this.fileInput = document.createElement('input');
+    this.fileInput.type = 'file';
+    this.fileInput.accept = '.json,application/json';
+    this.fileInput.className = 'sr-only';
+    this.fileInput.id = 'zoo-import-input';
+    document.body.appendChild(this.fileInput);
+    this.fileInput.addEventListener('change', this.onImportFile);
+
+    this.store.onToast((toast) => {
+      const el = document.createElement('div');
+      el.className = `zt-toast ${toast.tone}`;
+      el.textContent = toast.text;
+      this.toastContainer.appendChild(el);
+      window.setTimeout(() => {
+        el.remove();
+      }, 2800);
+    });
+
+    this.root.addEventListener('click', this.onClick);
+    this.root.addEventListener('input', this.onInput);
+    this.store.subscribe((state) => {
+      if (document.activeElement?.id === 'sandbox-name-input') return;
+      this.render(state);
+    });
+  }
+
+  private onInput = (e: Event): void => {
+    const el = e.target as HTMLInputElement;
+    if (el && el.id === 'sandbox-name-input') {
+      this.sandboxDraft.zooName = el.value;
+    }
+  };
+
+  private onImportFile = (): void => {
+    const file = this.fileInput.files?.[0];
+    this.fileInput.value = '';
+    if (!file) return;
+    file
+      .text()
+      .then((text) => {
+        const parsed = parseSaveJson(text);
+        this.showObjectivesModal = false;
+        this.dismissedResultModal = false;
+        this.store.restoreFromSave(parsed);
+        this.sound.playPlace();
+      })
+      .catch(() => {
+        this.store.notify('Could not import file — please choose a valid Zoo JSON save.', 'error');
+      });
+  };
+
+  private render(state: GameState): void {
+    this.canvas.classList.toggle('tool-active', state.activeTool.kind !== 'pan');
+    const autoShowModal = state.scenario.status !== 'active' && !this.dismissedResultModal;
+
+    this.root.innerHTML = `
+      ${this.renderTopBar(state)}
+      ${this.renderMapControls(state)}
+      <div class="zt-bottom-zone">
+        ${this.renderInspector(state)}
+        ${this.renderActiveToolOrConfirmPill(state)}
+        ${this.renderBottomDock(state)}
+      </div>
+      ${this.showObjectivesModal || autoShowModal ? this.renderObjectivesModal(state) : ''}
+    `;
+  }
+
+  private renderTopBar(state: GameState): string {
+    const cashText = state.economy.unlimitedCash
+      ? '∞'
+      : `$${state.economy.cash.toLocaleString()}`;
+    const limitSuffix = state.scenario.monthLimit ? `/${state.scenario.monthLimit}` : '';
+    const dateText = `Y${state.date.year}·M${state.date.month}${limitSuffix}`;
+
+    return `
+      <header class="zt-topbar" aria-label="Zoo Status Bar">
+        <div class="zt-stats-group">
+          <div class="zt-stat-pill cash" id="hud-cash" title="Zoo Cash">
+            <span class="icon-gold">${ICONS.cash}</span>
+            <span>${cashText}</span>
+          </div>
+          <div class="zt-stat-pill" id="hud-rating" title="Zoo Rating">
+            <span class="icon-gold">${ICONS.star}</span>
+            <span>${state.metrics.zooRating}%</span>
+          </div>
+          <div class="zt-stat-pill" id="hud-guests" title="Guests in Zoo">
+            <span class="icon-mint">${ICONS.guests}</span>
+            <span>${state.metrics.guestCount}</span>
+          </div>
+        </div>
+
+        <div class="zt-top-actions">
+          <button
+            type="button"
+            id="btn-objectives"
+            class="zt-top-btn ${this.showObjectivesModal ? 'active' : ''}"
+            data-action="toggle-objectives"
+            aria-label="Scenario Objectives"
+            title="Scenario Objectives"
+          >
+            ${ICONS.trophy}
+            <span class="btn-text">Goals</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-mute"
+            class="zt-top-btn ${state.isMuted ? 'muted' : ''}"
+            data-action="toggle-mute"
+            aria-label="${state.isMuted ? 'Unmute Audio' : 'Mute Audio'}"
+          >
+            ${state.isMuted ? ICONS.soundOff : ICONS.soundOn}
+          </button>
+
+          <div class="zt-speed-cluster" role="group" aria-label="Simulation Speed">
+            <span class="zt-date-label" id="hud-date">${dateText}</span>
+            <button type="button" id="btn-speed-0" class="zt-speed-btn ${state.speed === 0 ? 'active' : ''}" data-action="set-speed" data-speed="0" aria-label="Pause">${ICONS.pause}</button>
+            <button type="button" id="btn-speed-1" class="zt-speed-btn ${state.speed === 1 ? 'active' : ''}" data-action="set-speed" data-speed="1" aria-label="Normal Speed 1x">1x</button>
+            <button type="button" id="btn-speed-2" class="zt-speed-btn ${state.speed === 2 ? 'active' : ''}" data-action="set-speed" data-speed="2" aria-label="Fast Speed 2x">2x</button>
+          </div>
+        </div>
+      </header>
+    `;
+  }
+
+  private renderMapControls(state: GameState): string {
+    return `
+      <aside class="zt-map-controls" aria-label="Map Controls">
+        <button type="button" id="btn-zoom-in" class="zt-map-btn" data-action="zoom-in" aria-label="Zoom In">${ICONS.plus}</button>
+        <button type="button" id="btn-zoom-out" class="zt-map-btn" data-action="zoom-out" aria-label="Zoom Out">${ICONS.minus}</button>
+        <button type="button" id="btn-grid-toggle" class="zt-map-btn ${state.showGrid ? 'active' : ''}" data-action="toggle-grid" aria-label="Toggle Grid">${ICONS.grid}</button>
+        <button type="button" id="btn-center-home" class="zt-map-btn" data-action="center-home" aria-label="Center on Zoo Entrance">${ICONS.home}</button>
+      </aside>
+    `;
+  }
+
+  private renderActiveToolOrConfirmPill(state: GameState): string {
+    if (state.pendingPlacement) {
+      const p = state.pendingPlacement;
+      return `
+        <div class="zt-active-pill-wrap">
+          <div class="zt-active-pill" id="placement-confirm-bar">
+            <span class="zt-active-pill-label">
+              ${p.label}
+              ${
+                p.valid
+                  ? `<span class="zt-active-pill-cost">$${p.cost.toLocaleString()}</span>`
+                  : `<span class="zt-invalid-note">${p.invalidReason ?? 'Invalid spot'}</span>`
+              }
+            </span>
+            <button
+              type="button"
+              id="btn-confirm-place"
+              class="zt-confirm-btn"
+              data-action="confirm-placement"
+              ${p.valid ? '' : 'disabled'}
+            >Confirm $${p.cost.toLocaleString()}</button>
+            <button type="button" id="btn-cancel-place" class="zt-cancel-btn" data-action="cancel-placement">Cancel</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const tool = state.activeTool;
+    if (tool.kind === 'pan') return '';
+
+    let label = '';
+    let hint = '';
+    let hasBrush = false;
+    let currentBrush: BrushSize = 1;
+
+    if (tool.kind === 'terrain') {
+      const cfg = TERRAIN_MAP[tool.terrain];
+      label = `Paint ${cfg.shortName}`;
+      hint = `$${cfg.cost}/tile`;
+      hasBrush = true;
+      currentBrush = tool.brushSize;
+    } else if (tool.kind === 'path') {
+      const cfg = PATH_MAP[tool.path];
+      label = `Place ${cfg.name}`;
+      hint = `$${cfg.cost}/tile`;
+    } else if (tool.kind === 'elevation') {
+      label =
+        tool.action === 'raise'
+          ? 'Raise Terrain'
+          : tool.action === 'lower'
+            ? 'Lower Terrain'
+            : 'Flatten';
+      hint = '$15/tile';
+      hasBrush = true;
+      currentBrush = tool.brushSize;
+    } else if (tool.kind === 'bulldoze') {
+      label = 'Bulldoze / Clear';
+      hint = '$5/tile';
+      hasBrush = true;
+      currentBrush = tool.brushSize;
+    } else if (tool.kind === 'fence') {
+      const cfg = FENCE_CATALOG[tool.fenceId];
+      label = cfg.shortName;
+      hint = cfg.isGate
+        ? 'Tap fence/tank edge'
+        : cfg.isTankWall
+          ? 'Tap or drag box for Salt Water Tank'
+          : 'Tap or drag box to enclose';
+    } else if (tool.kind === 'animal') {
+      const cfg = ANIMAL_CATALOG[tool.speciesId];
+      label = cfg.hatchedFromEgg ? `Place ${cfg.shortName} Egg` : `Adopt ${cfg.shortName}`;
+      hint = cfg.requiresTank ? 'Tap inside Salt Water Tank' : 'Tap inside Exhibit';
+    } else if (tool.kind === 'scenery') {
+      const cfg = SCENERY_CATALOG[tool.sceneryId];
+      label = cfg.shortName;
+      hint = cfg.kind === 'marine_item' ? 'Tap inside Water Tank' : 'Tap tile to preview';
+    } else if (tool.kind === 'building') {
+      const cfg = BUILDING_CATALOG[tool.buildingId];
+      label = cfg.shortName;
+      hint = cfg.id === 'show_grandstand' ? 'Tap beside a Marine Tank' : 'Tap beside a path';
+    } else if (tool.kind === 'staff') {
+      const cfg = STAFF_CATALOG[tool.role];
+      label = `Hire ${cfg.shortName}`;
+      hint = 'Tap map to place';
+    }
+
+    const brushHtml = hasBrush
+      ? `
+        <div class="zt-brush-group" role="group" aria-label="Brush Size">
+          ${([1, 2, 3] as const)
+            .map(
+              (sz) => `
+            <button type="button" class="zt-brush-btn ${currentBrush === sz ? 'active' : ''}" data-action="set-brush" data-size="${sz}">${sz}×${sz}</button>
+          `,
+            )
+            .join('')}
+        </div>
+      `
+      : '';
+
+    return `
+      <div class="zt-active-pill-wrap">
+        <div class="zt-active-pill" id="active-tool-pill">
+          <span class="zt-active-pill-label">
+            ${label}
+            <span class="zt-active-pill-cost">${hint}</span>
+          </span>
+          ${brushHtml}
+          <button type="button" id="btn-tool-done" class="zt-done-btn" data-action="set-pan">
+            ${ICONS.pan}
+            <span>Pan</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderInspector(state: GameState): string {
+    const ins = state.inspector;
+    if (!ins) return '';
+
+    if (ins.kind === 'animal') {
+      const a = this.store.animals.find((item) => item.id === ins.animalId);
+      if (!a) return '';
+      const cfg = ANIMAL_CATALOG[a.speciesId];
+      const exhibit = a.exhibitId
+        ? this.store.exhibits.find((e) => e.id === a.exhibitId)
+        : null;
+      const breakdown = exhibit?.suitabilityBySpecies[a.speciesId];
+      const tip = a.isEgg
+        ? 'Dinosaur Egg incubating! Hire a Dino Scientist or place an Egg Incubator nearby to hatch it rapidly.'
+        : a.isEscaped
+          ? 'This creature escaped! Repair/upgrade the fence and tap Recapture.'
+          : breakdown?.tips[0] ?? 'Check habitat suitability in Exhibit Inspector.';
+
+      return `
+        <section class="zt-inspector" id="entity-inspector" aria-label="Animal Inspector">
+          <div class="zt-inspector-head">
+            <div class="zt-inspector-title">
+              <span class="zt-swatch-badge" style="background:${cfg.primaryColor}">${cfg.shortName.slice(0, 2)}</span>
+              <span>${a.name} · ${cfg.name}</span>
+            </div>
+            <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
+          </div>
+          <div class="zt-inspector-meta">
+            <span class="zt-badge">${a.isEgg ? 'Dinosaur Egg' : a.isBaby ? 'Baby' : 'Adult'} ${a.isEgg ? '' : `(${a.ageMonths}m)`}</span>
+            <span class="zt-badge">${cfg.biome}</span>
+            ${a.isEscaped ? `<span class="zt-badge" style="background:#fde8e5;color:#a82a20;">ESCAPED!</span>` : ''}
+            ${a.isSick ? `<span class="zt-badge" style="background:#fff2d6;color:#995c00;">Sick</span>` : ''}
+          </div>
+          ${
+            a.isEgg
+              ? `<div class="zt-meter-grid">${meterBar('Egg Incubation', a.eggProgress)}${meterBar('Exhibit Suitability', a.suitability)}</div>`
+              : `<div class="zt-meter-grid">
+                  ${meterBar('Suitability', a.suitability)}
+                  ${meterBar('Happiness', a.happiness)}
+                  ${meterBar('Hunger', a.hunger)}
+                  ${cfg.trainableForShows ? meterBar('Show Training', a.trainingLevel) : meterBar('Health', a.health)}
+                </div>`
+          }
+          <div class="zt-inspector-tip"><strong>Advisor:</strong> ${tip}</div>
+          <div class="zt-inspector-actions">
+            ${a.isEscaped ? `<button type="button" class="zt-action-btn" data-action="recapture-animal" data-id="${a.id}">Recapture</button>` : ''}
+            ${exhibit ? `<button type="button" class="zt-action-btn secondary" data-action="inspect-exhibit" data-id="${exhibit.id}">View ${exhibit.name}</button>` : ''}
+            <button type="button" class="zt-action-btn danger" data-action="sell-animal" data-id="${a.id}">Release (+$${Math.round(cfg.cost * 0.5)})</button>
+          </div>
+        </section>
+      `;
+    }
+
+    if (ins.kind === 'exhibit') {
+      const ex = this.store.exhibits.find((e) => e.id === ins.exhibitId);
+      if (!ex) return '';
+      const entries = Object.entries(ex.suitabilityBySpecies);
+      const primary = entries[0]?.[1];
+      const tips = primary
+        ? primary.tips.join(' ')
+        : ex.isTank
+          ? 'Salt Water Tank ready! Install a Water Filter, adjust depth (3+ Dolphin, 4+ Great White, 5+ Orca), and add a Show Grandstand beside it.'
+          : 'Empty enclosed exhibit! Paint matching biome terrain, add foliage & shelter, then adopt animals or place dinosaur eggs inside.';
+
+      return `
+        <section class="zt-inspector" id="entity-inspector" aria-label="Exhibit Inspector">
+          <div class="zt-inspector-head">
+            <div class="zt-inspector-title">
+              <span>${ex.name}</span>
+              ${
+                entries.length > 0
+                  ? `<span class="zt-badge">Suitability ${ex.overallSuitability}%</span>`
+                  : `<span class="zt-badge">Empty</span>`
+              }
+            </div>
+            <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
+          </div>
+          <div class="zt-inspector-meta">
+            <span class="zt-badge">${ex.tiles.length} tiles</span>
+            <span class="zt-badge">${ex.animalIds.length} residents</span>
+            ${ex.isElectrified ? `<span class="zt-badge" style="background:${ex.isPowered ? '#e5f5e8' : '#fde8e5'};color:${ex.isPowered ? '#1d6630' : '#a82a20'};">${ex.isPowered ? '⚡ Power ON' : '⚡ POWER OUT!'}</span>` : ''}
+            ${ex.isTank ? `<span class="zt-badge">Depth ${Math.round(ex.avgWaterDepth)}</span><span class="zt-badge">Clean ${Math.round(ex.waterCleanliness)}%</span>` : ''}
+            ${ex.hasGrandstand ? `<span class="zt-badge" style="background:#dff0fa;color:#14567a;">Show Rating ${ex.showRating}%</span>` : ''}
+          </div>
+          ${
+            primary
+              ? `
+            <div class="zt-meter-grid">
+              ${meterBar(ex.isTank ? 'Water & Depth' : 'Terrain Mix', (primary.terrainScore / 38) * 100)}
+              ${meterBar('Space', (primary.spaceScore / 16) * 100)}
+              ${meterBar(ex.isTank ? 'Toys & Coral' : 'Foliage', (primary.foliageScore / 14) * 100)}
+              ${meterBar(ex.isTank ? 'Filter & Clean' : 'Shelter & Rocks', ((primary.shelterScore + primary.rockScore) / 20) * 100)}
+            </div>
+          `
+              : ''
+          }
+          <div class="zt-inspector-tip"><strong>Advisor:</strong> ${tips}</div>
+          <div class="zt-inspector-actions">
+            ${
+              ex.isTank
+                ? `<button type="button" id="btn-tank-deeper" class="zt-action-btn" data-action="tank-depth-up" data-id="${ex.id}">Deepen +1 ($120)</button>
+                   <button type="button" id="btn-tank-shallower" class="zt-action-btn secondary" data-action="tank-depth-down" data-id="${ex.id}">Shallower -1</button>`
+                : ''
+            }
+            ${
+              ex.isElectrified && !ex.isPowered
+                ? `<button type="button" id="btn-restore-power" class="zt-action-btn danger" data-action="restore-power" data-id="${ex.id}">⚡ Restore Power ($150)</button>`
+                : ''
+            }
+          </div>
+        </section>
+      `;
+    }
+
+    if (ins.kind === 'guest') {
+      const g = this.store.guests.find((item) => item.id === ins.guestId);
+      if (!g) return '';
+      return `
+        <section class="zt-inspector" id="entity-inspector" aria-label="Guest Inspector">
+          <div class="zt-inspector-head">
+            <div class="zt-inspector-title"><span>${g.name}</span></div>
+            <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
+          </div>
+          <div class="zt-inspector-meta">
+            <span class="zt-badge">Cash $${g.cash}</span>
+            <span class="zt-badge">Saw ${g.seenSpecies.length} species</span>
+            <span class="zt-badge">${g.leaving ? 'Heading to Exit' : 'Exploring Park'}</span>
+          </div>
+          <div class="zt-meter-grid">
+            ${meterBar('Happiness', g.happiness)}
+            ${meterBar('Hunger', g.hunger)}
+            ${meterBar('Thirst', g.thirst)}
+            ${meterBar('Restroom', g.restroom)}
+          </div>
+          <div class="zt-inspector-tip"><strong>Thought:</strong> “${g.thought}”</div>
+        </section>
+      `;
+    }
+
+    if (ins.kind === 'staff') {
+      const st = this.store.staff.find((item) => item.id === ins.staffId);
+      if (!st) return '';
+      const cfg = STAFF_CATALOG[st.role];
+      return `
+        <section class="zt-inspector" id="entity-inspector" aria-label="Staff Inspector">
+          <div class="zt-inspector-head">
+            <div class="zt-inspector-title"><span>${st.name} · ${cfg.name}</span></div>
+            <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
+          </div>
+          <div class="zt-inspector-meta">
+            <span class="zt-badge">Salary $${cfg.monthlySalary}/mo</span>
+            <span class="zt-badge">${st.status}</span>
+          </div>
+          <div class="zt-inspector-tip">${cfg.description}</div>
+          <div class="zt-inspector-actions">
+            <button type="button" class="zt-action-btn danger" data-action="fire-staff" data-id="${st.id}">Dismiss Staff</button>
+          </div>
+        </section>
+      `;
+    }
+
+    if (ins.kind === 'building') {
+      const b = this.store.buildings.find((item) => item.id === ins.buildingId);
+      if (!b) return '';
+      const cfg = BUILDING_CATALOG[b.buildingId];
+      return `
+        <section class="zt-inspector" id="entity-inspector" aria-label="Building Inspector">
+          <div class="zt-inspector-head">
+            <div class="zt-inspector-title"><span>${cfg.name}</span></div>
+            <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
+          </div>
+          <div class="zt-inspector-meta">
+            <span class="zt-badge">Visits: ${b.totalVisits}</span>
+            <span class="zt-badge">Revenue: $${b.totalRevenue}</span>
+            <span class="zt-badge">Upkeep: $${cfg.monthlyUpkeep}/mo</span>
+          </div>
+          <div class="zt-inspector-tip">${cfg.description}</div>
+          <div class="zt-inspector-actions">
+            <button type="button" class="zt-action-btn danger" data-action="demolish-building" data-id="${b.id}">Demolish (+$${Math.round(cfg.cost * 0.4)})</button>
+          </div>
+        </section>
+      `;
+    }
+
+    const tile = this.store.map.getTile(ins.coord.x, ins.coord.y);
+    if (!tile) return '';
+    const tCfg = TERRAIN_MAP[tile.terrain];
+    const pCfg = tile.path ? PATH_MAP[tile.path] : null;
+    const zoneLabel = tile.isEntrance
+      ? 'Zoo Entrance Gate'
+      : tile.isLocked
+        ? 'Entrance Plaza (Locked)'
+        : tCfg.isWater
+          ? `${tCfg.salinity === 'salt' ? 'Salt Water' : 'Fresh Water'} (Depth ${tile.waterDepth || 2})`
+          : 'Buildable Parkland';
+
+    return `
+      <section class="zt-inspector" id="tile-inspector" aria-label="Tile Inspector">
+        <div class="zt-inspector-head">
+          <div class="zt-inspector-title">
+            <span class="zt-swatch-diamond" style="background:${tCfg.baseColor}"></span>
+            <span>${tCfg.name}</span>
+          </div>
+          <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
+        </div>
+        <div class="zt-inspector-meta">
+          <span class="zt-badge">Tile (${tile.x}, ${tile.y})</span>
+          <span class="zt-badge">Elev ${tile.elevation}</span>
+          <span class="zt-badge">${zoneLabel}</span>
+          ${pCfg ? `<span class="zt-badge">${pCfg.name}</span>` : ''}
+        </div>
+        <div class="zt-inspector-tip">
+          <strong>Advisor:</strong> ${tCfg.description} Favored by: ${tCfg.favoredBy}.
+        </div>
+      </section>
+    `;
+  }
+
+  private renderBottomDock(state: GameState): string {
+    const drawerHtml = state.activeDock ? this.renderDockDrawer(state) : '';
+    return `
+      <footer class="zt-dock-shell" aria-label="Zoo Construction Dock">
+        ${drawerHtml}
+        <nav class="zt-dock-bar" aria-label="Tool Categories">
+          ${DOCK_ITEMS.map((item) => {
+            const isActive =
+              state.activeDock === item.id ||
+              (item.id === 'bulldoze' && state.activeTool.kind === 'bulldoze');
+            return `
+              <button
+                type="button"
+                id="dock-${item.id}"
+                class="zt-dock-btn ${item.id === 'bulldoze' ? 'bulldoze' : ''} ${isActive ? 'active' : ''}"
+                data-action="select-dock"
+                data-dock="${item.id}"
+                aria-label="${item.label}"
+              >
+                ${item.icon}
+                <span class="zt-dock-label">${item.label}</span>
+              </button>
+            `;
+          }).join('')}
+        </nav>
+      </footer>
+    `;
+  }
+
+  private renderDockDrawer(state: GameState): string {
+    const dock = state.activeDock;
+    if (!dock) return '';
+
+    if (dock === 'construction') {
+      const sub = state.constructionTab;
+      let content = '';
+      if (sub === 'terrain') {
+        content = `
+          <div class="zt-palette-strip" role="listbox" aria-label="Terrain Brushes">
+            ${TERRAIN_LIST.map((t) => {
+              const active =
+                state.activeTool.kind === 'terrain' && state.activeTool.terrain === t.id;
+              return `
+                <button type="button" id="terrain-${t.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-terrain" data-terrain="${t.id}">
+                  <span class="zt-swatch-diamond" style="background:linear-gradient(135deg,${t.lightColor},${t.baseColor} 60%,${t.darkColor});"></span>
+                  <span class="zt-swatch-name">${t.shortName}</span>
+                  <span class="zt-swatch-cost">$${t.cost}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        `;
+      } else if (sub === 'paths') {
+        content = `
+          <div class="zt-palette-strip" role="listbox" aria-label="Path Styles">
+            ${PATH_LIST.map((p) => {
+              const active = state.activeTool.kind === 'path' && state.activeTool.path === p.id;
+              return `
+                <button type="button" id="path-${p.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-path" data-path="${p.id}">
+                  <span class="zt-swatch-diamond" style="background:${p.baseColor};box-shadow:inset 0 0 0 2px ${p.edgeColor};"></span>
+                  <span class="zt-swatch-name">${p.shortName}</span>
+                  <span class="zt-swatch-cost">$${p.cost}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        `;
+      } else {
+        const elevActions: { id: ElevationAction; name: string; icon: string }[] = [
+          { id: 'raise', name: 'Raise Hill', icon: ICONS.raise },
+          { id: 'lower', name: 'Lower Land', icon: ICONS.lower },
+          { id: 'flatten', name: 'Flatten', icon: ICONS.flatten },
+        ];
+        content = `
+          <div class="zt-palette-strip" role="listbox" aria-label="Elevation Tools">
+            ${elevActions
+              .map((a) => {
+                const active =
+                  state.activeTool.kind === 'elevation' && state.activeTool.action === a.id;
+                return `
+                  <button type="button" id="elev-${a.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-elevation" data-elev="${a.id}">
+                    <span class="zt-swatch-icon">${a.icon}</span>
+                    <span class="zt-swatch-name">${a.name}</span>
+                    <span class="zt-swatch-cost">$15</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="zt-drawer" id="dock-drawer">
+          <div class="zt-drawer-header">
+            <div class="zt-subtabs" role="tablist">
+              <button type="button" id="subtab-terrain" class="zt-subtab ${sub === 'terrain' ? 'active' : ''}" data-action="set-construction-tab" data-tab="terrain">Terrain (12)</button>
+              <button type="button" id="subtab-paths" class="zt-subtab ${sub === 'paths' ? 'active' : ''}" data-action="set-construction-tab" data-tab="paths">Paths (4)</button>
+              <button type="button" id="subtab-elevation" class="zt-subtab ${sub === 'elevation' ? 'active' : ''}" data-action="set-construction-tab" data-tab="elevation">Elevation</button>
+            </div>
+            <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
+          </div>
+          ${content}
+        </div>
+      `;
+    }
+
+    if (dock === 'animals') {
+      const pack = state.animalPackTab;
+      const list = ALL_ANIMALS.filter((a) => a.pack === pack);
+      return `
+        <div class="zt-drawer" id="dock-drawer">
+          <div class="zt-drawer-header">
+            <div class="zt-subtabs" role="tablist">
+              <button type="button" id="anipack-base" class="zt-subtab ${pack === 'base' ? 'active' : ''}" data-action="set-animal-pack" data-pack="base">Base (6)</button>
+              <button type="button" id="anipack-dinoDigs" class="zt-subtab ${pack === 'dinoDigs' ? 'active' : ''}" data-action="set-animal-pack" data-pack="dinoDigs">Dino Digs (4)</button>
+              <button type="button" id="anipack-marineMania" class="zt-subtab ${pack === 'marineMania' ? 'active' : ''}" data-action="set-animal-pack" data-pack="marineMania">Marine (4)</button>
+            </div>
+            <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
+          </div>
+          <div class="zt-palette-strip" role="listbox" aria-label="Adoptable Species">
+            ${list
+              .map((a) => {
+                const active =
+                  state.activeTool.kind === 'animal' && state.activeTool.speciesId === a.id;
+                const tag = a.hatchedFromEgg
+                  ? 'Egg · Elec.'
+                  : a.requiresTank
+                    ? `Depth ${a.minWaterDepth}+${a.trainableForShows ? ' · Show' : ''}`
+                    : a.biome.split('/')[0].trim();
+                const badgeCode =
+                  a.id === 'tyrannosaurus_rex' ? 'REX' : a.shortName.slice(0, 3).toUpperCase();
+                return `
+                  <button type="button" id="animal-${a.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-animal" data-animal="${a.id}">
+                    <span class="zt-swatch-badge" style="background:linear-gradient(135deg,${a.primaryColor},${a.secondaryColor});">${badgeCode}</span>
+                    <span class="zt-swatch-name">${a.shortName}</span>
+                    <span class="zt-swatch-sub">${tag}</span>
+                    <span class="zt-swatch-cost">$${a.cost.toLocaleString()}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    if (dock === 'exhibits') {
+      const sub = state.exhibitTab;
+      let content = '';
+      if (sub === 'fences') {
+        const landFences = ALL_FENCES.filter((f) => !f.isTankWall);
+        content = `
+          <div class="zt-palette-strip" role="listbox" aria-label="Land & Electrified Fences">
+            ${landFences
+              .map((f) => {
+                const active = state.activeTool.kind === 'fence' && state.activeTool.fenceId === f.id;
+                return `
+                  <button type="button" id="fence-${f.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-fence" data-fence="${f.id}">
+                    <span class="zt-swatch-badge" style="background:${f.color};border-color:${f.postColor};">${f.isElectrified ? '⚡' : `S${f.strength}`}</span>
+                    <span class="zt-swatch-name">${f.shortName}</span>
+                    <span class="zt-swatch-cost">$${f.cost}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+      } else if (sub === 'tanks') {
+        const tankWalls = ALL_FENCES.filter((f) => f.isTankWall);
+        const marineItems = ALL_SCENERY.filter((s) => s.kind === 'marine_item');
+        content = `
+          <div class="zt-palette-strip" role="listbox" aria-label="Marine Mania Tanks & Props">
+            ${tankWalls
+              .map((f) => {
+                const active = state.activeTool.kind === 'fence' && state.activeTool.fenceId === f.id;
+                return `
+                  <button type="button" id="fence-${f.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-fence" data-fence="${f.id}">
+                    <span class="zt-swatch-badge" style="background:${f.color};border-color:${f.postColor};">H2O</span>
+                    <span class="zt-swatch-name">${f.shortName}</span>
+                    <span class="zt-swatch-cost">$${f.cost}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+            ${marineItems
+              .map((s) => {
+                const active =
+                  state.activeTool.kind === 'scenery' && state.activeTool.sceneryId === s.id;
+                return `
+                  <button type="button" id="scenery-${s.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-scenery" data-scenery="${s.id}">
+                    <span class="zt-swatch-badge" style="background:linear-gradient(135deg,${s.primaryColor},${s.accentColor});">${s.shortName.slice(0, 3).toUpperCase()}</span>
+                    <span class="zt-swatch-name">${s.shortName}</span>
+                    <span class="zt-swatch-cost">$${s.cost}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+      } else {
+        const kind = sub === 'foliage' ? 'foliage' : sub === 'rocks' ? 'rock' : 'shelter';
+        const items = ALL_SCENERY.filter((s) => s.kind === kind);
+        content = `
+          <div class="zt-palette-strip" role="listbox" aria-label="Exhibit Scenery">
+            ${items
+              .map((s) => {
+                const active =
+                  state.activeTool.kind === 'scenery' && state.activeTool.sceneryId === s.id;
+                return `
+                  <button type="button" id="scenery-${s.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-scenery" data-scenery="${s.id}">
+                    <span class="zt-swatch-badge" style="background:linear-gradient(135deg,${s.primaryColor},${s.accentColor});">${s.shortName.slice(0, 2).toUpperCase()}</span>
+                    <span class="zt-swatch-name">${s.shortName}</span>
+                    <span class="zt-swatch-cost">$${s.cost}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="zt-drawer" id="dock-drawer">
+          <div class="zt-drawer-header">
+            <div class="zt-subtabs" role="tablist">
+              <button type="button" id="exsub-fences" class="zt-subtab ${sub === 'fences' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="fences">Fences</button>
+              <button type="button" id="exsub-tanks" class="zt-subtab ${sub === 'tanks' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="tanks">Marine Tanks</button>
+              <button type="button" id="exsub-foliage" class="zt-subtab ${sub === 'foliage' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="foliage">Foliage</button>
+              <button type="button" id="exsub-rocks" class="zt-subtab ${sub === 'rocks' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="rocks">Rocks</button>
+              <button type="button" id="exsub-shelters" class="zt-subtab ${sub === 'shelters' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="shelters">Shelters</button>
+            </div>
+            <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
+          </div>
+          ${content}
+        </div>
+      `;
+    }
+
+    if (dock === 'staff') {
+      return `
+        <div class="zt-drawer" id="dock-drawer">
+          <div class="zt-drawer-header">
+            <strong style="font-family:var(--zt-font-display);font-size:15px;color:var(--zt-forest-900);">
+              Complete Collection Staff (${state.metrics.staffCount} active)
+            </strong>
+            <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
+          </div>
+          <div class="zt-palette-strip" role="listbox" aria-label="Zoo Staff">
+            ${ALL_STAFF.map((s) => {
+              const active = state.activeTool.kind === 'staff' && state.activeTool.role === s.role;
+              const hired = this.store.staff.filter((m) => m.role === s.role).length;
+              return `
+                <button type="button" id="staff-${s.role}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-staff" data-role="${s.role}">
+                  <span class="zt-swatch-badge" style="background:${s.shirtColor};border-color:${s.hatColor};color:${s.role === 'scientist' ? '#243442' : '#fff'};text-shadow:none;">${hired}</span>
+                  <span class="zt-swatch-name">${s.shortName}</span>
+                  <span class="zt-swatch-cost">$${s.hireCost} ($${s.monthlySalary}/m)</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    if (dock === 'buildings') {
+      return `
+        <div class="zt-drawer" id="dock-drawer">
+          <div class="zt-drawer-header">
+            <strong style="font-family:var(--zt-font-display);font-size:15px;color:var(--zt-forest-900);">
+              Guest Amenities & Show Grandstands
+            </strong>
+            <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
+          </div>
+          <div class="zt-palette-strip" role="listbox" aria-label="Guest Buildings">
+            ${ALL_BUILDINGS.map((b) => {
+              const active =
+                state.activeTool.kind === 'building' && state.activeTool.buildingId === b.id;
+              return `
+                <button type="button" id="bldg-${b.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-building" data-building="${b.id}">
+                  <span class="zt-swatch-badge" style="background:${b.roofColor};">${b.shortName.slice(0, 3).toUpperCase()}</span>
+                  <span class="zt-swatch-name">${b.shortName}</span>
+                  <span class="zt-swatch-cost">$${b.cost}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    if (dock === 'finances') {
+      const e = state.economy;
+      const m = state.metrics;
+      return `
+        <div class="zt-drawer" id="dock-drawer">
+          <div class="zt-drawer-header">
+            <strong style="font-family:var(--zt-font-display);font-size:15px;color:var(--zt-forest-900);">
+              Zoo Finances & Park Metrics
+            </strong>
+            <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
+          </div>
+          <div class="zt-info-grid">
+            <div class="zt-info-tile">
+              <div class="zt-info-k">Admission Ticket</div>
+              <div class="zt-finance-row">
+                <button type="button" class="zt-mini-btn secondary" data-action="admission-down">-$5</button>
+                <strong style="font-size:14px;">$${e.admissionPrice}</strong>
+                <button type="button" class="zt-mini-btn secondary" data-action="admission-up">+$5</button>
+              </div>
+            </div>
+            <div class="zt-info-tile">
+              <div class="zt-info-k">Bank Loan ($${e.loanBalance.toLocaleString()})</div>
+              <div class="zt-finance-row">
+                <button type="button" class="zt-mini-btn" data-action="take-loan">+$5k</button>
+                <button type="button" class="zt-mini-btn secondary" data-action="repay-loan">Repay</button>
+              </div>
+            </div>
+            <div class="zt-info-tile">
+              <div class="zt-info-k">Happiness / Best Show</div>
+              <div class="zt-info-v">${m.animalHappiness}% · ${m.guestHappiness}% · Show ${m.bestShowRating}%</div>
+            </div>
+            <div class="zt-info-tile">
+              <div class="zt-info-k">Map Grid / Culled</div>
+              <div class="zt-info-v">${state.mapWidth}×${state.mapHeight} (${state.visibleTileCount} drawn)</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="zt-drawer" id="dock-drawer">
+        <div class="zt-drawer-header">
+          <strong style="font-family:var(--zt-font-display);font-size:15px;color:var(--zt-danger);">
+            Bulldoze & Clear Tool Active
+          </strong>
+          <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
+        </div>
+        <div class="zt-phase-banner">
+          Drag over fences, tank walls, scenery, shops, paths, or hills to clear them ($5/tile). Entrance plaza tiles are protected.
+        </div>
+      </div>
+    `;
+  }
+
+  private renderObjectivesModal(state: GameState): string {
+    const sc = state.scenario;
+    const statusBanner =
+      sc.status === 'won'
+        ? `<div class="zt-status-banner won">Victory! You completed ${sc.title} and earned the Zoo Director Award!</div>`
+        : sc.status === 'failed'
+          ? `<div class="zt-status-banner failed">Time's up on ${sc.title}! Retry or try another park scenario below.</div>`
+          : '';
+
+    let bodyHtml = '';
+
+    if (this.modalTab === 'goals') {
+      bodyHtml = `
+        ${statusBanner}
+        <p class="zt-modal-desc">
+          ${sc.description}
+          ${sc.monthLimit ? ` <strong>Month ${sc.elapsedMonths + 1} of ${sc.monthLimit}.</strong>` : ''}
+        </p>
+        <div class="zt-obj-list">
+          ${sc.objectives
+            .map((o) => {
+              const isZeroRule = o.id === 'zero_escapes';
+              const pct = isZeroRule
+                ? o.completed
+                  ? 100
+                  : 0
+                : Math.min(100, Math.round((o.current / Math.max(1, o.target)) * 100));
+              const unit = o.unit ?? '';
+              const rightText = isZeroRule
+                ? `${o.current} active`
+                : `${o.current}${unit} / ${o.target}${unit}`;
+              return `
+                <div class="zt-obj-row ${o.completed ? 'done' : ''}">
+                  <div class="zt-obj-top">
+                    <span>${o.completed ? '✓ ' : ''}${o.label}</span>
+                    <span>${rightText}</span>
+                  </div>
+                  <div class="zt-progress-track">
+                    <div class="zt-progress-fill" style="width:${pct}%"></div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+
+        <div class="zt-scenario-switcher">
+          ${SCENARIOS.map((item) => {
+            const isCurrent = item.id === sc.id;
+            return `
+              <button
+                type="button"
+                id="scenario-${item.id}"
+                class="zt-scenario-card ${isCurrent ? 'active' : ''}"
+                data-action="load-scenario"
+                data-scenario="${item.id}"
+              >
+                <strong>${item.title}</strong>
+                <span>${item.difficulty} · ${item.mapWidth}×${item.mapHeight} · $${(item.startingCash / 1000).toFixed(0)}k</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      `;
+    } else if (this.modalTab === 'sandbox') {
+      const d = this.sandboxDraft;
+      const escapedName = d.zooName.replace(/"/g, '&quot;');
+      bodyHtml = `
+        <p class="zt-modal-desc">
+          Configure a custom Freeform Sandbox with all Base Game, Dinosaur Digs, and Marine Mania content unlocked.
+        </p>
+
+        <div class="zt-form-group">
+          <label class="zt-form-label" for="sandbox-name-input">Park Name</label>
+          <input
+            type="text"
+            id="sandbox-name-input"
+            class="zt-text-input"
+            maxlength="36"
+            value="${escapedName}"
+          />
+        </div>
+
+        <div class="zt-form-group">
+          <span class="zt-form-label">Map Size</span>
+          <div class="zt-pill-row">
+            ${([40, 50, 60] as const)
+              .map(
+                (sz) => `
+              <button type="button" id="sb-size-${sz}" class="zt-choice-pill ${d.mapSize === sz ? 'active' : ''}" data-action="sb-size" data-val="${sz}">${sz}×${sz}</button>
+            `,
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="zt-form-group">
+          <span class="zt-form-label">Map Biome</span>
+          <div class="zt-pill-row">
+            <button type="button" id="sb-theme-freeform" class="zt-choice-pill ${d.theme === 'freeform' ? 'active' : ''}" data-action="sb-theme" data-val="freeform">Meadow</button>
+            <button type="button" id="sb-theme-dino" class="zt-choice-pill ${d.theme === 'small_dino_zoo' ? 'active' : ''}" data-action="sb-theme" data-val="small_dino_zoo">Prehistoric</button>
+            <button type="button" id="sb-theme-beach" class="zt-choice-pill ${d.theme === 'beach_resort_zoo' ? 'active' : ''}" data-action="sb-theme" data-val="beach_resort_zoo">Coastal</button>
+          </div>
+        </div>
+
+        <div class="zt-form-group">
+          <span class="zt-form-label">Starting Funds</span>
+          <div class="zt-pill-row">
+            ${([25000, 50000, 100000] as const)
+              .map(
+                (amt) => `
+              <button type="button" id="sb-cash-${amt}" class="zt-choice-pill ${!d.unlimitedCash && d.startingCash === amt ? 'active' : ''}" data-action="sb-cash" data-val="${amt}">$${amt / 1000}k</button>
+            `,
+              )
+              .join('')}
+            <button type="button" id="sb-cash-unlimited" class="zt-choice-pill ${d.unlimitedCash ? 'active' : ''}" data-action="sb-unlimited">Unlimited ∞</button>
+          </div>
+        </div>
+
+        <div class="zt-btn-row" style="margin-top:12px;">
+          <button type="button" id="btn-launch-sandbox" class="zt-action-btn" data-action="launch-sandbox">Launch Custom Sandbox</button>
+        </div>
+      `;
+    } else {
+      const saved = getSavedZooSummary();
+      const savedDesc = saved
+        ? `<strong>${saved.zooName}</strong> (${saved.scenarioTitle})<br/>${saved.mapWidth}×${saved.mapHeight} · ${saved.unlimitedCash ? '∞ Cash' : `$${saved.cash.toLocaleString()}`} · ${saved.animalCount} animals<br/>Saved ${new Date(saved.savedAt).toLocaleString()}`
+        : 'No browser save stored yet. Tap Save Zoo Now to store your current park in localStorage.';
+
+      bodyHtml = `
+        <div class="zt-save-card">
+          <h3>Browser Storage (localStorage)</h3>
+          <p class="zt-save-meta" id="saved-zoo-summary">${savedDesc}</p>
+          <div class="zt-btn-row">
+            <button type="button" id="btn-save-local" class="zt-action-btn" data-action="save-local">Save Zoo Now</button>
+            <button type="button" id="btn-load-local" class="zt-action-btn secondary" data-action="load-local" ${saved ? '' : 'disabled'}>Load Saved Zoo</button>
+          </div>
+        </div>
+
+        <div class="zt-save-card">
+          <h3>Portable JSON Backup</h3>
+          <p class="zt-save-meta">
+            Export your entire zoo as a <code>.json</code> file to transfer between mobile Safari, Android Chrome, and desktop, or import a saved file anytime.
+          </p>
+          <div class="zt-btn-row">
+            <button type="button" id="btn-export-json" class="zt-action-btn" data-action="export-json">Export .json</button>
+            <button type="button" id="btn-import-json" class="zt-action-btn secondary" data-action="import-json">Import .json</button>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="zt-modal-backdrop" data-action="close-objectives-backdrop">
+        <div class="zt-modal" role="dialog" aria-modal="true" aria-label="Park Hub">
+          <div class="zt-modal-head">
+            <h2>${this.modalTab === 'goals' ? sc.title : this.modalTab === 'sandbox' ? 'Freeform Sandbox' : 'Save & Load Zoo'}</h2>
+            <button type="button" class="zt-inspector-close" data-action="close-objectives" aria-label="Close Menu">${ICONS.close}</button>
+          </div>
+
+          <div class="zt-modal-tabs" role="tablist">
+            <button type="button" id="modal-tab-goals" class="zt-modal-tab ${this.modalTab === 'goals' ? 'active' : ''}" data-action="set-modal-tab" data-tab="goals">Goals</button>
+            <button type="button" id="modal-tab-sandbox" class="zt-modal-tab ${this.modalTab === 'sandbox' ? 'active' : ''}" data-action="set-modal-tab" data-tab="sandbox">Sandbox</button>
+            <button type="button" id="modal-tab-save" class="zt-modal-tab ${this.modalTab === 'save' ? 'active' : ''}" data-action="set-modal-tab" data-tab="save">Save / Load</button>
+          </div>
+
+          ${bodyHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  private onClick = (e: MouseEvent): void => {
+    const target = (e.target as HTMLElement).closest<HTMLElement>('[data-action]');
+    if (!target) return;
+
+    const action = target.dataset.action;
+    if (!action) return;
+
+    if (action === 'close-objectives-backdrop') {
+      if (e.target === target) {
+        this.showObjectivesModal = false;
+        this.dismissedResultModal = true;
+        this.render(this.store.getState());
+      }
+      return;
+    }
+
+    this.sound.playClick();
+
+    switch (action) {
+      case 'toggle-objectives':
+        this.showObjectivesModal = !this.showObjectivesModal;
+        this.render(this.store.getState());
+        break;
+      case 'close-objectives':
+        this.showObjectivesModal = false;
+        this.dismissedResultModal = true;
+        this.render(this.store.getState());
+        break;
+      case 'set-modal-tab':
+        this.modalTab = target.dataset.tab as 'goals' | 'sandbox' | 'save';
+        this.render(this.store.getState());
+        break;
+      case 'sb-size':
+        this.sandboxDraft.mapSize = Number(target.dataset.val) as 40 | 50 | 60;
+        this.render(this.store.getState());
+        break;
+      case 'sb-theme':
+        this.sandboxDraft.theme = target.dataset.val as MapLayoutType;
+        this.render(this.store.getState());
+        break;
+      case 'sb-cash':
+        this.sandboxDraft.unlimitedCash = false;
+        this.sandboxDraft.startingCash = Number(target.dataset.val);
+        this.render(this.store.getState());
+        break;
+      case 'sb-unlimited':
+        this.sandboxDraft.unlimitedCash = true;
+        this.render(this.store.getState());
+        break;
+      case 'launch-sandbox':
+        this.showObjectivesModal = false;
+        this.dismissedResultModal = false;
+        this.modalTab = 'goals';
+        this.store.startCustomSandbox({ ...this.sandboxDraft });
+        this.sound.playPlace();
+        break;
+      case 'save-local':
+        try {
+          const summary = saveToLocalStorage(this.store);
+          this.store.notify(`Saved "${summary.zooName}" to browser storage!`, 'success');
+          this.sound.playPlace();
+          this.render(this.store.getState());
+        } catch {
+          this.store.notify('Browser storage full — try Export .json instead.', 'error');
+        }
+        break;
+      case 'load-local': {
+        const saved = loadFromLocalStorage();
+        if (!saved) {
+          this.store.notify('No saved zoo found in browser storage.', 'warning');
+          break;
+        }
+        this.showObjectivesModal = false;
+        this.dismissedResultModal = false;
+        this.store.restoreFromSave(saved);
+        this.sound.playPlace();
+        break;
+      }
+      case 'export-json': {
+        const filename = downloadZooJson(this.store);
+        this.store.notify(`Exported ${filename}`, 'success');
+        this.sound.playCoin();
+        break;
+      }
+      case 'import-json':
+        this.fileInput.click();
+        break;
+      case 'load-scenario': {
+        const id = target.dataset.scenario as GameState['scenario']['id'];
+        this.showObjectivesModal = false;
+        this.dismissedResultModal = false;
+        this.store.loadScenario(id);
+        break;
+      }
+      case 'toggle-mute': {
+        const nextMuted = !this.store.getState().isMuted;
+        this.sound.setMuted(nextMuted);
+        this.store.setMuted(nextMuted);
+        break;
+      }
+      case 'set-speed':
+        this.store.setSpeed(Number(target.dataset.speed) as 0 | 1 | 2);
+        break;
+      case 'zoom-in':
+        this.store.adjustZoom(1.22);
+        break;
+      case 'zoom-out':
+        this.store.adjustZoom(1 / 1.22);
+        break;
+      case 'toggle-grid':
+        this.store.toggleGrid();
+        break;
+      case 'center-home':
+        this.store.centerOnEntrance();
+        break;
+      case 'select-dock':
+        this.store.setActiveDock(target.dataset.dock as DockCategory);
+        break;
+      case 'collapse-dock':
+        this.store.setActiveDock(null);
+        break;
+      case 'set-construction-tab':
+        this.store.setConstructionTab(target.dataset.tab as 'terrain' | 'paths' | 'elevation');
+        break;
+      case 'set-exhibit-tab':
+        this.store.setExhibitTab(target.dataset.tab as ExhibitSubTab);
+        break;
+      case 'set-animal-pack':
+        this.store.setAnimalPackTab(target.dataset.pack as ExpansionPack);
+        break;
+      case 'select-terrain': {
+        const terrain = target.dataset.terrain as keyof typeof TERRAIN_MAP;
+        const curr = this.store.getState().activeTool;
+        const brushSize: BrushSize =
+          curr.kind === 'terrain' || curr.kind === 'elevation' || curr.kind === 'bulldoze'
+            ? curr.brushSize
+            : 1;
+        this.store.setActiveTool({ kind: 'terrain', terrain, brushSize });
+        break;
+      }
+      case 'select-path':
+        this.store.setActiveTool({ kind: 'path', path: target.dataset.path as keyof typeof PATH_MAP });
+        break;
+      case 'select-elevation': {
+        const elev = target.dataset.elev as ElevationAction;
+        const curr = this.store.getState().activeTool;
+        const brushSize: BrushSize =
+          curr.kind === 'terrain' || curr.kind === 'elevation' || curr.kind === 'bulldoze'
+            ? curr.brushSize
+            : 1;
+        this.store.setActiveTool({ kind: 'elevation', action: elev, brushSize });
+        break;
+      }
+      case 'select-fence':
+        this.store.setActiveTool({ kind: 'fence', fenceId: target.dataset.fence as FenceId });
+        break;
+      case 'select-animal':
+        this.store.setActiveTool({ kind: 'animal', speciesId: target.dataset.animal as AnimalId });
+        break;
+      case 'select-scenery':
+        this.store.setActiveTool({
+          kind: 'scenery',
+          sceneryId: target.dataset.scenery as SceneryId,
+        });
+        break;
+      case 'select-building':
+        this.store.setActiveTool({
+          kind: 'building',
+          buildingId: target.dataset.building as BuildingId,
+        });
+        break;
+      case 'select-staff':
+        this.store.setActiveTool({ kind: 'staff', role: target.dataset.role as StaffRole });
+        break;
+      case 'confirm-placement':
+        if (this.store.confirmPendingPlacement()) {
+          this.sound.playPlace();
+        }
+        break;
+      case 'cancel-placement':
+        this.store.cancelPendingPlacement();
+        break;
+      case 'set-brush':
+        this.store.setBrushSize(Number(target.dataset.size) as BrushSize);
+        break;
+      case 'set-pan':
+        this.store.setActiveTool({ kind: 'pan' });
+        break;
+      case 'close-inspector':
+        this.store.setInspector(null);
+        break;
+      case 'inspect-exhibit':
+        this.store.setInspector({ kind: 'exhibit', exhibitId: target.dataset.id! });
+        break;
+      case 'tank-depth-up':
+        this.store.adjustExhibitTankDepth(target.dataset.id!, 1);
+        break;
+      case 'tank-depth-down':
+        this.store.adjustExhibitTankDepth(target.dataset.id!, -1);
+        break;
+      case 'restore-power':
+        this.store.manualRestorePower(target.dataset.id!);
+        break;
+      case 'recapture-animal':
+        this.store.recaptureAnimal(target.dataset.id!);
+        break;
+      case 'sell-animal':
+        this.store.sellAnimal(target.dataset.id!);
+        break;
+      case 'fire-staff':
+        this.store.fireStaff(target.dataset.id!);
+        break;
+      case 'demolish-building':
+        this.store.demolishBuilding(target.dataset.id!);
+        break;
+      case 'admission-down':
+        this.store.setAdmissionPrice(-5);
+        break;
+      case 'admission-up':
+        this.store.setAdmissionPrice(5);
+        break;
+      case 'take-loan':
+        this.store.takeLoan();
+        break;
+      case 'repay-loan':
+        this.store.repayLoan();
+        break;
+    }
+  };
+}

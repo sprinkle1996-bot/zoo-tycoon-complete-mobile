@@ -1,0 +1,31 @@
+{
+  "name": "Zoo Tycoon: Complete Collection — Mobile",
+  "short_name": "Zoo Tycoon CC",
+  "description": "Faithful browser-based clone of Zoo Tycoon: Complete Collection (2003) with Base Game, Dinosaur Digs, and Marine Mania.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#142a1b",
+  "theme_color": "#1e3d24",
+  "categories": ["games", "simulation", "strategy"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

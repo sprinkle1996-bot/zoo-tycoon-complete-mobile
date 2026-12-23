@@ -1,0 +1,234 @@
+import type { PathType, TerrainType, TileCoord } from './grid';
+
+export type ExpansionPack = 'base' | 'dinoDigs' | 'marineMania';
+
+export type FenceId =
+  | 'low_chainlink'
+  | 'high_chainlink'
+  | 'wooden_post'
+  | 'concrete_wall'
+  | 'viewing_glass'
+  | 'exhibit_gate'
+  | 'electric_medium'
+  | 'electric_reinforced'
+  | 'tank_plexiglass'
+  | 'tank_concrete'
+  | 'tank_portal';
+
+export type SceneryKind = 'foliage' | 'rock' | 'shelter' | 'marine_item';
+
+export type SceneryId =
+  | 'acacia_tree'
+  | 'bamboo_grove'
+  | 'rainforest_palm'
+  | 'deciduous_oak'
+  | 'snow_pine'
+  | 'savannah_rock'
+  | 'mossy_rock'
+  | 'glacier_rock'
+  | 'rock_cave'
+  | 'icy_shelter'
+  | 'wood_shelter'
+  // Dinosaur Digs
+  | 'prehistoric_fern'
+  | 'cycad_palm'
+  | 'monkey_puzzle'
+  | 'volcanic_rock'
+  | 'dino_shelter'
+  | 'egg_incubator'
+  // Marine Mania
+  | 'water_filter'
+  | 'marine_buoy'
+  | 'show_hoop'
+  | 'coral_reef';
+
+export type BuildingId =
+  | 'burger_stand'
+  | 'lemonade_kiosk'
+  | 'gift_shop'
+  | 'restroom'
+  | 'park_bench'
+  | 'trash_can'
+  | 'show_grandstand';
+
+export type StaffRole =
+  | 'zookeeper'
+  | 'maintenance'
+  | 'tour_guide'
+  | 'scientist'
+  | 'marine_specialist';
+
+export type BaseAnimalId =
+  | 'african_lion'
+  | 'thomsons_gazelle'
+  | 'african_elephant'
+  | 'bengal_tiger'
+  | 'polar_bear'
+  | 'giant_panda';
+
+export type DinoAnimalId =
+  | 'tyrannosaurus_rex'
+  | 'triceratops'
+  | 'velociraptor'
+  | 'woolly_mammoth';
+
+export type MarineAnimalId =
+  | 'bottlenose_dolphin'
+  | 'orca'
+  | 'great_white_shark'
+  | 'california_sea_lion';
+
+export type AnimalId = BaseAnimalId | DinoAnimalId | MarineAnimalId;
+
+export interface PlacedScenery {
+  id: string;
+  sceneryId: SceneryId;
+  x: number;
+  y: number;
+}
+
+export interface PlacedBuilding {
+  id: string;
+  buildingId: BuildingId;
+  x: number;
+  y: number;
+  totalVisits: number;
+  totalRevenue: number;
+}
+
+export interface AnimalEntity {
+  id: string;
+  speciesId: AnimalId;
+  name: string;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  facingLeft: boolean;
+  exhibitId: string | null;
+  hunger: number; // 0..100
+  thirst: number; // 0..100
+  happiness: number; // 0..100
+  health: number; // 0..100
+  suitability: number; // 0..100
+  privacy: number; // 0..100
+  ageMonths: number;
+  isBaby: boolean;
+  isEgg: boolean; // Dinosaur Digs egg awaiting Scientist hatching
+  eggProgress: number; // 0..100
+  trainingLevel: number; // 0..100 for Marine Mania show animals
+  isEscaped: boolean;
+  isSick: boolean;
+  breedCooldown: number;
+  wanderTimer: number;
+  needsCleanCount: number;
+}
+
+export interface GuestEntity {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  shirtColor: string;
+  hatColor: string;
+  hunger: number;
+  thirst: number;
+  restroom: number;
+  energy: number;
+  happiness: number;
+  cash: number;
+  thought: string;
+  timeInPark: number;
+  leaving: boolean;
+  seenSpecies: string[];
+  moveTimer: number;
+}
+
+export interface StaffEntity {
+  id: string;
+  role: StaffRole;
+  name: string;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  status: string;
+  actionTimer: number;
+  assignedExhibitId: string | null;
+}
+
+export interface LitterItem {
+  id: string;
+  x: number;
+  y: number;
+  isAnimalWaste: boolean;
+}
+
+export interface SuitabilityBreakdown {
+  score: number;
+  terrainScore: number;
+  foliageScore: number;
+  rockScore: number;
+  shelterScore: number;
+  spaceScore: number;
+  fenceScore: number;
+  socialScore: number;
+  tips: string[];
+}
+
+export interface ExhibitInfo {
+  id: string;
+  name: string;
+  tileKeys: Set<string>;
+  tiles: TileCoord[];
+  hasGate: boolean;
+  gateCoord: TileCoord | null;
+  minFenceStrength: number;
+  damagedFenceCount: number;
+  isElectrified: boolean;
+  isPowered: boolean;
+  isTank: boolean;
+  isHybridTank: boolean;
+  avgWaterDepth: number;
+  waterCleanliness: number; // 0..100
+  filterCount: number;
+  toyCount: number;
+  hoopCount: number;
+  incubatorCount: number;
+  hasGrandstand: boolean;
+  showRating: number; // 0..100
+  showActiveTimer: number;
+  terrainCounts: Partial<Record<TerrainType, number>>;
+  foliageCount: number;
+  foliageById: Partial<Record<SceneryId, number>>;
+  rockCount: number;
+  rockById: Partial<Record<SceneryId, number>>;
+  shelters: SceneryId[];
+  animalIds: string[];
+  suitabilityBySpecies: Record<string, SuitabilityBreakdown>;
+  overallSuitability: number;
+}
+
+export interface PendingPlacement {
+  kind: 'animal' | 'scenery' | 'building' | 'staff' | 'fence_rect' | 'fence_gate';
+  itemId: string;
+  label: string;
+  cost: number;
+  coord: TileCoord;
+  endCoord?: TileCoord;
+  valid: boolean;
+  invalidReason?: string;
+}
+
+export interface MonthlyLedger {
+  admissions: number;
+  concessions: number;
+  gifts: number;
+  animalUpkeep: number;
+  staffSalaries: number;
+  loanInterest: number;
+}
+
+export type PathOrTerrain = PathType | TerrainType;

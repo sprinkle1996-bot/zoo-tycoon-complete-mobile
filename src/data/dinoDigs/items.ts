@@ -1,0 +1,126 @@
+import type { FenceConfig } from '../base/fences';
+import type { SceneryConfig } from '../base/scenery';
+import type { StaffConfig } from '../base/buildings';
+
+export const DINO_FENCES: readonly (FenceConfig & {
+  pack: 'dinoDigs';
+  isElectrified?: boolean;
+})[] = [
+  {
+    id: 'electric_medium',
+    name: 'Medium Electrified Fence',
+    shortName: 'Elec. Med',
+    pack: 'dinoDigs',
+    cost: 85,
+    strength: 4,
+    visibility: 0.95,
+    heightPx: 25,
+    color: '#e5b93b',
+    postColor: '#434b54',
+    isElectrified: true,
+    description: 'High-voltage enclosure fence built for Triceratops and Woolly Mammoths.',
+  },
+  {
+    id: 'electric_reinforced',
+    name: 'Electrified Reinforced',
+    shortName: 'Elec. Tall',
+    pack: 'dinoDigs',
+    cost: 120,
+    strength: 5,
+    visibility: 0.9,
+    heightPx: 30,
+    color: '#ff9d2e',
+    postColor: '#2c333b',
+    isElectrified: true,
+    description: 'Heavy armored electrified barrier required to contain T. rex and Velociraptors.',
+  },
+] as const;
+
+export const DINO_SCENERY: readonly (SceneryConfig & { pack: 'dinoDigs' })[] = [
+  {
+    id: 'prehistoric_fern',
+    name: 'Prehistoric Fern',
+    shortName: 'Fern',
+    pack: 'dinoDigs',
+    kind: 'foliage',
+    cost: 70,
+    biome: 'Cretaceous',
+    primaryColor: '#3e8c45',
+    accentColor: '#7bc962',
+    description: 'Giant Mesozoic fern cluster loved by Triceratops, Raptors, and T. rex.',
+  },
+  {
+    id: 'cycad_palm',
+    name: 'Cycad Palm',
+    shortName: 'Cycad',
+    pack: 'dinoDigs',
+    kind: 'foliage',
+    cost: 85,
+    biome: 'Jurassic / Cretaceous',
+    primaryColor: '#4c8f3b',
+    accentColor: '#805b32',
+    description: 'Ancient palm-like cycad essential for prehistoric foliage suitability.',
+  },
+  {
+    id: 'monkey_puzzle',
+    name: 'Monkey Puzzle Tree',
+    shortName: 'Prehist. Pine',
+    pack: 'dinoDigs',
+    kind: 'foliage',
+    cost: 95,
+    biome: 'Coniferous / Prehistoric',
+    primaryColor: '#2f6b3a',
+    accentColor: '#5c4128',
+    description: 'Towering ancient araucaria conifer favored by T. rex and Mammoths.',
+  },
+  {
+    id: 'volcanic_rock',
+    name: 'Volcanic Basalt Rock',
+    shortName: 'Basalt',
+    pack: 'dinoDigs',
+    kind: 'rock',
+    cost: 75,
+    biome: 'Prehistoric',
+    primaryColor: '#4c494d',
+    accentColor: '#d96932',
+    description: 'Dark volcanic basalt formation with warm mineral seams.',
+  },
+  {
+    id: 'dino_shelter',
+    name: 'Prehistoric Dino Shelter',
+    shortName: 'Dino Den',
+    pack: 'dinoDigs',
+    kind: 'shelter',
+    cost: 550,
+    biome: 'Prehistoric',
+    primaryColor: '#76614d',
+    accentColor: '#364d2c',
+    description: 'Reinforced prehistoric cavern shelter built for large dinosaurs.',
+  },
+  {
+    id: 'egg_incubator',
+    name: 'Egg Incubator Station',
+    shortName: 'Incubator',
+    pack: 'dinoDigs',
+    kind: 'shelter',
+    cost: 480,
+    biome: 'Dinosaur Digs',
+    primaryColor: '#d7e3eb',
+    accentColor: '#f5b338',
+    description: 'Heated hatching station that speeds up Scientist dinosaur egg incubation.',
+  },
+] as const;
+
+export const DINO_STAFF: readonly (StaffConfig & { pack: 'dinoDigs' })[] = [
+  {
+    role: 'scientist',
+    name: 'Dino Scientist',
+    shortName: 'Scientist',
+    pack: 'dinoDigs',
+    hireCost: 500,
+    monthlySalary: 230,
+    shirtColor: '#f0f4f7',
+    hatColor: '#2b5d80',
+    description: 'Hatches dinosaur eggs, cares for prehistoric species, and restores fence power.',
+  },
+] as const;

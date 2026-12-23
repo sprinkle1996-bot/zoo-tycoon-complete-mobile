@@ -1,0 +1,44 @@
+:root {
+  /* Classic 2003 Zoo Tycoon Complete Collection Warm Safari Palette */
+  --zt-forest-950: #142a1b;
+  --zt-forest-900: #1d3d25;
+  --zt-forest-800: #275231;
+  --zt-forest-700: #356e40;
+  --zt-forest-500: #4c9a55;
+
+  --zt-parchment-50: #fcf7eb;
+  --zt-parchment-100: #f4ead4;
+  --zt-parchment-200: #e7d6b3;
+  --zt-parchment-300: #d4bc8e;
+
+  --zt-wood-900: #332011;
+  --zt-wood-800: #4e331c;
+  --zt-wood-700: #724b29;
+  --zt-wood-600: #916336;
+
+  --zt-brass-500: #d5a344;
+  --zt-brass-400: #ecc066;
+  --zt-brass-300: #f7da92;
+
+  --zt-danger: #c84438;
+  --zt-danger-soft: #fde8e5;
+  --zt-success: #2f8545;
+  --zt-water: #257ea8;
+
+  --zt-text-dark: #281b10;
+  --zt-text-muted: #67503a;
+  --zt-text-light: #fbf6e8;
+
+  --zt-font-display: 'Fredoka', system-ui, -apple-system, sans-serif;
+  --zt-font-ui: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+
+  --zt-radius-sm: 10px;
+  --zt-radius-md: 14px;
+  --zt-radius-lg: 18px;
+  --zt-shadow-bar: 0 4px 16px rgba(10, 22, 12, 0.36);
+  --zt-shadow-panel: 0 -4px 22px rgba(14, 24, 15, 0.42);
+  --zt-shadow-pill: 0 3px 12px rgba(12, 22, 14, 0.34);
+
+  /* Minimum accessible mobile tap target */
+  --zt-tap-min: 44px;
+}

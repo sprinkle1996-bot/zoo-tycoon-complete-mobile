@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#275231"/>
+      <stop offset="100%" stop-color="#142a1b"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f7da92"/>
+      <stop offset="100%" stop-color="#c89438"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bg)"/>
+  <rect x="26" y="26" width="460" height="460" rx="86" fill="none" stroke="url(#gold)" stroke-width="18"/>
+  <!-- Stylized Isometric Park Diamond -->
+  <polygon points="256,112 404,196 256,280 108,196" fill="#6ca847" stroke="#f4ead4" stroke-width="8"/>
+  <polygon points="256,154 342,202 256,250 170,202" fill="#2f92c4"/>
+  <!-- Zoo Archway Badge -->
+  <rect x="132" y="302" width="248" height="96" rx="28" fill="#1d3d25" stroke="url(#gold)" stroke-width="10"/>
+  <text x="256" y="368" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="800" font-size="68" fill="#fcf7eb" letter-spacing="6">ZOO</text>
+</svg>
