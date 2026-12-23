@@ -211,13 +211,22 @@ export interface ExhibitInfo {
   overallSuitability: number;
 }
 
+export interface StagedFenceEdge {
+  x: number;
+  y: number;
+  edge: 'n' | 'e' | 's' | 'w';
+  key: string;
+  remove?: boolean;
+}
+
 export interface PendingPlacement {
-  kind: 'animal' | 'scenery' | 'building' | 'staff' | 'fence_rect' | 'fence_gate';
+  kind: 'animal' | 'scenery' | 'building' | 'staff' | 'fence_rect' | 'fence_gate' | 'fence_segments';
   itemId: string;
   label: string;
   cost: number;
   coord: TileCoord;
   endCoord?: TileCoord;
+  segments?: StagedFenceEdge[];
   valid: boolean;
   invalidReason?: string;
 }

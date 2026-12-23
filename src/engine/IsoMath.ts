@@ -123,6 +123,13 @@ export function edgeNeighborDelta(edge: CardinalEdge): TileCoord {
   return { x: -1, y: 0 };
 }
 
+export function normalizeAngleRad(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
 /**
  * Converts view-space grid coordinates + elevation to isometric world coordinates (diamond top-center).
  */
@@ -134,7 +141,7 @@ export function tileToWorld(vx: number, vy: number, elevation = 0): Point2D {
 }
 
 /**
- * Converts world coordinates to CSS screen pixels.
+ * Converts world coordinates to CSS screen pixels, supporting smooth continuous ground-plane rotation `visualAngle`.
  */
 export function worldToScreen(
   wx: number,
@@ -142,15 +149,30 @@ export function worldToScreen(
   camera: CameraState,
   viewportW: number,
   viewportH: number,
+  visualAngle = 0,
 ): Point2D {
+  const zx = (wx - camera.x) * camera.zoom;
+  const zy = (wy - camera.y) * camera.zoom;
+  if (Math.abs(visualAngle) < 1e-6) {
+    return {
+      x: zx + viewportW * 0.5,
+      y: zy + viewportH * 0.5,
+    };
+  }
+  const cos = Math.cos(visualAngle);
+  const sin = Math.sin(visualAngle);
+  const gx = zx;
+  const gy = zy * 2;
+  const rx = gx * cos - gy * sin;
+  const ry = (gx * sin + gy * cos) * 0.5;
   return {
-    x: (wx - camera.x) * camera.zoom + viewportW * 0.5,
-    y: (wy - camera.y) * camera.zoom + viewportH * 0.5,
+    x: rx + viewportW * 0.5,
+    y: ry + viewportH * 0.5,
   };
 }
 
 /**
- * Converts CSS screen pixels to isometric world coordinates.
+ * Converts CSS screen pixels to isometric world coordinates, inverting continuous ground-plane rotation `visualAngle`.
  */
 export function screenToWorld(
   sx: number,
@@ -158,10 +180,25 @@ export function screenToWorld(
   camera: CameraState,
   viewportW: number,
   viewportH: number,
+  visualAngle = 0,
 ): Point2D {
+  const dx = sx - viewportW * 0.5;
+  const dy = sy - viewportH * 0.5;
+  if (Math.abs(visualAngle) < 1e-6) {
+    return {
+      x: dx / camera.zoom + camera.x,
+      y: dy / camera.zoom + camera.y,
+    };
+  }
+  const cos = Math.cos(-visualAngle);
+  const sin = Math.sin(-visualAngle);
+  const gx = dx;
+  const gy = dy * 2;
+  const ux = gx * cos - gy * sin;
+  const uy = (gx * sin + gy * cos) * 0.5;
   return {
-    x: (sx - viewportW * 0.5) / camera.zoom + camera.x,
-    y: (sy - viewportH * 0.5) / camera.zoom + camera.y,
+    x: ux / camera.zoom + camera.x,
+    y: uy / camera.zoom + camera.y,
   };
 }
 
@@ -218,8 +255,9 @@ export function pickTileAtScreen(
   mapHeight: number,
   getTile: (x: number, y: number) => TileData | null,
   rotation: MapRotation = 0,
+  visualAngle = 0,
 ): TileCoord | null {
-  const world = screenToWorld(sx, sy, camera, viewportW, viewportH);
+  const world = screenToWorld(sx, sy, camera, viewportW, viewportH, visualAngle);
   const { viewW, viewH } = getViewDimensions(mapWidth, mapHeight, rotation);
 
   const base = worldToTileFloat(world.x, world.y);
@@ -255,9 +293,126 @@ export function pickTileAtScreen(
   return null;
 }
 
+export interface CanonicalFenceEdge {
+  x: number;
+  y: number;
+  edge: CardinalEdge;
+  key: string;
+}
+
+/**
+ * Canonicalizes any tile edge so shared borders between adjacent tiles always map to the same
+ * `(x, y, edge)` and unique `key` (preferring 'n' over south neighbor's 's', and 'w' over east neighbor's 'e').
+ */
+export function canonicalizeFenceEdge(
+  x: number,
+  y: number,
+  edge: CardinalEdge,
+  mapWidth: number,
+  mapHeight: number,
+): CanonicalFenceEdge {
+  let cx = x;
+  let cy = y;
+  let cEdge = edge;
+  if (edge === 's' && y + 1 < mapHeight) {
+    cy = y + 1;
+    cEdge = 'n';
+  } else if (edge === 'e' && x + 1 < mapWidth) {
+    cx = x + 1;
+    cEdge = 'w';
+  }
+  return { x: cx, y: cy, edge: cEdge, key: `${cx},${cy},${cEdge}` };
+}
+
+function distPointToSegmentSq(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq < 1e-6) return (px - ax) * (px - ax) + (py - ay) * (py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / lenSq));
+  const projX = ax + t * vx;
+  const projY = ay + t * vy;
+  return (px - projX) * (px - projX) + (py - projY) * (py - projY);
+}
+
+/**
+ * Finger-friendly isometric edge snapper: tests all tile edges near the tap/pointer
+ * in screen pixels and snaps to the closest edge within a generous mobile hitbox.
+ */
+export function pickNearestFenceEdge(
+  sx: number,
+  sy: number,
+  camera: CameraState,
+  viewportW: number,
+  viewportH: number,
+  mapWidth: number,
+  mapHeight: number,
+  getTile: (x: number, y: number) => TileData | null,
+  rotation: MapRotation = 0,
+  visualAngle = 0,
+): CanonicalFenceEdge | null {
+  const world = screenToWorld(sx, sy, camera, viewportW, viewportH, visualAngle);
+  const { viewW, viewH } = getViewDimensions(mapWidth, mapHeight, rotation);
+  const base = worldToTileFloat(world.x, world.y);
+  const approxVX = Math.floor(base.x);
+  const approxVY = Math.floor(base.y);
+
+  const minVX = Math.max(0, approxVX - 2);
+  const maxVX = Math.min(viewW - 1, approxVX + 2);
+  const minVY = Math.max(0, approxVY - 2);
+  const maxVY = Math.min(viewH - 1, approxVY + 2);
+
+  // Generous mobile touch snap radius (scales smoothly with zoom, minimum 42px)
+  const maxSnapDistPx = Math.max(42, TILE_W * camera.zoom * 0.95);
+  let bestDistSq = maxSnapDistPx * maxSnapDistPx;
+  let best: CanonicalFenceEdge | null = null;
+
+  const viewEdges: readonly CardinalEdge[] = ['n', 'e', 's', 'w'];
+
+  for (let vy = minVY; vy <= maxVY; vy++) {
+    for (let vx = minVX; vx <= maxVX; vx++) {
+      const mapped = viewToMapTile(vx, vy, mapWidth, mapHeight, rotation);
+      const tile = getTile(mapped.x, mapped.y);
+      if (!tile) continue;
+
+      const pos = tileToWorld(vx, vy, tile.elevation);
+      const top = worldToScreen(pos.x, pos.y, camera, viewportW, viewportH, visualAngle);
+      const right = worldToScreen(pos.x + HALF_W, pos.y + HALF_H, camera, viewportW, viewportH, visualAngle);
+      const bottom = worldToScreen(pos.x, pos.y + TILE_H, camera, viewportW, viewportH, visualAngle);
+      const left = worldToScreen(pos.x - HALF_W, pos.y + HALF_H, camera, viewportW, viewportH, visualAngle);
+
+      const segs: readonly [Point2D, Point2D][] = [
+        [top, right], // view 'n'
+        [right, bottom], // view 'e'
+        [bottom, left], // view 's'
+        [left, top], // view 'w'
+      ];
+
+      for (let i = 0; i < 4; i++) {
+        const [a, b] = segs[i];
+        const dSq = distPointToSegmentSq(sx, sy, a.x, a.y, b.x, b.y);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          const mapEdge = viewEdgeToMapEdge(viewEdges[i], rotation);
+          best = canonicalizeFenceEdge(mapped.x, mapped.y, mapEdge, mapWidth, mapHeight);
+        }
+      }
+    }
+  }
+
+  return best;
+}
+
 /**
  * Computes tight culled view-space grid bounds covering the current screen viewport,
- * padded for maximum terrain elevation and tall objects.
+ * padded for maximum terrain elevation, tall objects, and continuous smooth rotation.
  */
 export function getVisibleTileBounds(
   camera: CameraState,
@@ -265,20 +420,33 @@ export function getVisibleTileBounds(
   viewportH: number,
   viewW: number,
   viewH: number,
+  visualAngle = 0,
 ): VisibleBounds {
-  const padX = TILE_W * 1.5;
-  const padTop = TILE_H * 2;
-  const padBottom = MAX_ELEVATION * ELEV_STEP + TILE_H * 3;
+  const padX = TILE_W * 1.6;
+  const padTop = TILE_H * 2.2;
+  const padBottom = MAX_ELEVATION * ELEV_STEP + TILE_H * 3.2;
 
-  const tl = screenToWorld(-padX, -padTop, camera, viewportW, viewportH);
-  const tr = screenToWorld(viewportW + padX, -padTop, camera, viewportW, viewportH);
-  const bl = screenToWorld(-padX, viewportH + padBottom, camera, viewportW, viewportH);
-  const br = screenToWorld(viewportW + padX, viewportH + padBottom, camera, viewportW, viewportH);
+  const tl = screenToWorld(-padX, -padTop, camera, viewportW, viewportH, visualAngle);
+  const tr = screenToWorld(viewportW + padX, -padTop, camera, viewportW, viewportH, visualAngle);
+  const bl = screenToWorld(-padX, viewportH + padBottom, camera, viewportW, viewportH, visualAngle);
+  const br = screenToWorld(viewportW + padX, viewportH + padBottom, camera, viewportW, viewportH, visualAngle);
 
-  const minDiff = Math.floor(tl.x / HALF_W) - 2;
-  const maxDiff = Math.ceil(tr.x / HALF_W) + 2;
-  const minSum = Math.floor(tl.y / HALF_H) - 2;
-  const maxSum = Math.ceil(br.y / HALF_H) + 3;
+  const worldCorners = [tl, tr, bl, br];
+  let minWX = Infinity;
+  let maxWX = -Infinity;
+  let minWY = Infinity;
+  let maxWY = -Infinity;
+  for (const w of worldCorners) {
+    if (w.x < minWX) minWX = w.x;
+    if (w.x > maxWX) maxWX = w.x;
+    if (w.y < minWY) minWY = w.y;
+    if (w.y > maxWY) maxWY = w.y;
+  }
+
+  const minDiff = Math.floor(minWX / HALF_W) - 2;
+  const maxDiff = Math.ceil(maxWX / HALF_W) + 2;
+  const minSum = Math.floor(minWY / HALF_H) - 2;
+  const maxSum = Math.ceil(maxWY / HALF_H) + 3;
 
   const corners = [
     worldToTileFloat(tl.x, tl.y),

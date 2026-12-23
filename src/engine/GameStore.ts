@@ -23,6 +23,7 @@ import type {
   SceneryId,
   StaffEntity,
   StaffRole,
+  StagedFenceEdge,
 } from '../types/entities';
 import type {
   ActiveTool,
@@ -45,17 +46,21 @@ import {
   adjustTankWaterDepth,
   detectAndEvaluateExhibits,
   estimateFenceRectCost,
+  estimateFenceSegmentsCost,
   placeFenceRect,
+  placeFenceSegments,
   placeGateOnTile,
   restoreExhibitPower,
 } from './ExhibitManager';
 import {
   getViewDimensions,
   mapToViewFloat,
+  normalizeAngleRad,
   tileFloatToWorldCenter,
   tileToWorld,
   viewToMapFloat,
   worldToTileFloat,
+  type CanonicalFenceEdge,
 } from './IsoMath';
 import { markScenarioCompleted, type ZooSaveFile } from './SaveManager';
 import { SimulationEngine } from './Simulation';
@@ -133,6 +138,16 @@ export class GameStore {
   private sfxListeners = new Set<SfxListener>();
   private simAccumulator = 0;
   private uiRefreshAccumulator = 0;
+
+  // Smooth continuous map rotation state (radians on isometric ground plane; 0=N, π/2=E, π=S, 3π/2=W)
+  private continuousRotRad = 0;
+  private rotAnimActive = false;
+  private rotAnimStartRad = 0;
+  private rotAnimTargetRad = 0;
+  private rotAnimElapsed = 0;
+  private rotAnimDuration = 0.36;
+  private rotAnimEase: 'inout' | 'out' = 'inout';
+  private twistActive = false;
   private exhibitsDirty = true;
   private toastSeq = 1;
   private entitySeq = 1;
@@ -362,6 +377,7 @@ export class GameStore {
     this.sim = new SimulationEngine();
     this.simAccumulator = 0;
     this.uiRefreshAccumulator = 0;
+    this.resetRotationState();
 
     const preservedMute = this.state.isMuted;
     const preservedGrid = this.state.showGrid;
@@ -395,6 +411,7 @@ export class GameStore {
     this.sim = new SimulationEngine();
     this.simAccumulator = 0;
     this.uiRefreshAccumulator = 0;
+    this.resetRotationState();
 
     const preservedMute = this.state.isMuted;
     const preservedGrid = this.state.showGrid;
@@ -449,6 +466,7 @@ export class GameStore {
     this.sim = new SimulationEngine();
     this.simAccumulator = 0;
     this.uiRefreshAccumulator = 0;
+    this.resetRotationState();
 
     // Ensure new IDs never collide with loaded IDs
     this.entitySeq = Math.max(
@@ -884,16 +902,28 @@ export class GameStore {
     this.state.enclosurePreset = preset;
 
     // Gently zoom out slightly on narrow mobile screens when choosing large enclosures so the full outline fits
-    if (preset !== 'drag' && preset >= 10) {
+    if (typeof preset === 'number' && preset >= 10) {
       const targetMaxZoom = preset >= 12 ? 0.56 : 0.66;
       if (this.camera.zoom > targetMaxZoom) {
         this.camera.zoom = targetMaxZoom;
       }
     }
 
-    // If an enclosure preview is already staged, resize it live around its current center!
     const p = this.state.pendingPlacement;
-    if (p && p.kind === 'fence_rect' && p.endCoord && preset !== 'drag') {
+    if (preset === 'single' && p && p.kind === 'fence_rect') {
+      this.state.pendingPlacement = null;
+      this.emit();
+      return;
+    }
+
+    if (preset !== 'single' && p && p.kind === 'fence_segments') {
+      this.state.pendingPlacement = null;
+      this.emit();
+      return;
+    }
+
+    // If an enclosure preview is already staged, resize it live around its current center!
+    if (p && p.kind === 'fence_rect' && p.endCoord && typeof preset === 'number') {
       const cx = Math.round((p.coord.x + p.endCoord.x) * 0.5);
       const cy = Math.round((p.coord.y + p.endCoord.y) * 0.5);
       this.stagePlacement({ x: cx, y: cy });
@@ -923,13 +953,38 @@ export class GameStore {
     this.clampCamera();
   }
 
+  private resetRotationState(): void {
+    this.continuousRotRad = 0;
+    this.rotAnimActive = false;
+    this.rotAnimStartRad = 0;
+    this.rotAnimTargetRad = 0;
+    this.rotAnimElapsed = 0;
+    this.twistActive = false;
+  }
+
+  getContinuousRotationRad(): number {
+    return this.continuousRotRad;
+  }
+
   /**
-   * Rotates the isometric map view in classic 90-degree increments (CW = +1, CCW = -1),
-   * anchoring the exact map tile currently under `pivotWorld` (or screen center) so the view never jumps!
+   * Returns the continuous ground-plane visual rotation offset in [-π/4, +π/4]
+   * relative to the current discrete 90-degree quadrant `state.mapRotation`.
    */
-  rotateMap(delta: 1 | -1, pivotWorld?: { x: number; y: number }): void {
+  getVisualRotationOffset(): number {
+    return normalizeAngleRad(this.continuousRotRad - this.state.mapRotation * (Math.PI * 0.5));
+  }
+
+  isRotationAnimating(): boolean {
+    return this.rotAnimActive || this.twistActive || Math.abs(this.getVisualRotationOffset()) > 1e-4;
+  }
+
+  /**
+   * Rebases discrete `state.mapRotation` to `newRot`, keeping the exact map tile under `pivotWorld`
+   * (default: screen center `(camera.x, camera.y)`) stationary with zero jump.
+   */
+  private rebaseDiscreteRotation(newRot: MapRotation, pivotWorld?: { x: number; y: number }): void {
     const oldRot = this.state.mapRotation;
-    const newRot = (((oldRot + delta) % 4) + 4) % 4 as MapRotation;
+    if (oldRot === newRot) return;
     const px = pivotWorld ? pivotWorld.x : this.camera.x;
     const py = pivotWorld ? pivotWorld.y : this.camera.y;
 
@@ -958,6 +1013,124 @@ export class GameStore {
     this.camera.x = newPivotWorld.x + offsetX;
     this.camera.y = newPivotWorld.y + offsetY;
     this.clampCamera();
+  }
+
+  private syncDiscreteRotationToContinuous(pivotWorld?: { x: number; y: number }): boolean {
+    const HALF_PI = Math.PI * 0.5;
+    const nearestStep = Math.round(this.continuousRotRad / HALF_PI);
+    const desiredRot = ((((nearestStep % 4) + 4) % 4) as MapRotation);
+    if (desiredRot !== this.state.mapRotation) {
+      this.rebaseDiscreteRotation(desiredRot, pivotWorld);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Smoothly rotates the isometric view by 90 degrees (~360ms eased) around the exact center tile.
+   * Rapid taps cleanly queue up to 2 steps ahead without snapping or jumping.
+   */
+  rotateMapAnimated(delta: 1 | -1): void {
+    const HALF_PI = Math.PI * 0.5;
+    this.twistActive = false;
+
+    if (this.rotAnimActive) {
+      const candidateTarget = this.rotAnimTargetRad + delta * HALF_PI;
+      // Cap queued rotation to at most 180° ahead of current visual angle
+      const diff = candidateTarget - this.continuousRotRad;
+      if (Math.abs(diff) > Math.PI + 0.05) return;
+      this.rotAnimStartRad = this.continuousRotRad;
+      this.rotAnimTargetRad = candidateTarget;
+      this.rotAnimElapsed = 0;
+      this.rotAnimDuration = 0.34;
+      this.rotAnimEase = 'out';
+      return;
+    }
+
+    const baseSnapped = Math.round(this.continuousRotRad / HALF_PI) * HALF_PI;
+    this.rotAnimStartRad = this.continuousRotRad;
+    this.rotAnimTargetRad = baseSnapped + delta * HALF_PI;
+    this.rotAnimElapsed = 0;
+    this.rotAnimDuration = 0.36;
+    this.rotAnimEase = 'inout';
+    this.rotAnimActive = true;
+  }
+
+  /**
+   * Instant 90-degree rotation helper (kept for programmatic/fallback use).
+   */
+  rotateMap(delta: 1 | -1, pivotWorld?: { x: number; y: number }): void {
+    const newRot = ((((this.state.mapRotation + delta) % 4) + 4) % 4) as MapRotation;
+    this.rebaseDiscreteRotation(newRot, pivotWorld);
+    this.continuousRotRad = newRot * (Math.PI * 0.5);
+    this.rotAnimActive = false;
+    this.twistActive = false;
+  }
+
+  beginTwistRotation(): void {
+    this.rotAnimActive = false;
+    this.twistActive = true;
+  }
+
+  /**
+   * Applies continuous two-finger twist angle (radians) directly to the isometric ground plane.
+   * Returns true whenever the map crosses a 45° boundary into the next isometric quadrant.
+   */
+  applyTwistDelta(deltaRad: number): boolean {
+    if (Math.abs(deltaRad) < 1e-6) return false;
+    this.continuousRotRad += deltaRad;
+    return this.syncDiscreteRotationToContinuous();
+  }
+
+  /**
+   * Called when a multi-finger twist ends: smoothly eases to the nearest 90-degree isometric angle.
+   */
+  finishTwistRotation(): void {
+    this.twistActive = false;
+    const HALF_PI = Math.PI * 0.5;
+    const nearest = Math.round(this.continuousRotRad / HALF_PI) * HALF_PI;
+    const remaining = Math.abs(nearest - this.continuousRotRad);
+
+    if (remaining < 0.003) {
+      this.continuousRotRad = nearest;
+      this.syncDiscreteRotationToContinuous();
+      this.continuousRotRad = this.state.mapRotation * HALF_PI;
+      this.rotAnimActive = false;
+      return;
+    }
+
+    this.rotAnimStartRad = this.continuousRotRad;
+    this.rotAnimTargetRad = nearest;
+    this.rotAnimElapsed = 0;
+    this.rotAnimDuration = Math.max(0.2, Math.min(0.36, 0.18 + (remaining / (Math.PI * 0.25)) * 0.16));
+    this.rotAnimEase = 'out';
+    this.rotAnimActive = true;
+  }
+
+  /**
+   * Advances smooth map rotation animation each frame (~300–400ms eased).
+   */
+  stepRotationAnimation(dtSeconds: number): void {
+    if (!this.rotAnimActive) return;
+    const clampedDt = Math.min(dtSeconds, 0.06);
+    this.rotAnimElapsed += clampedDt;
+    const t = Math.min(1, this.rotAnimElapsed / Math.max(0.05, this.rotAnimDuration));
+
+    const eased =
+      this.rotAnimEase === 'inout'
+        ? t < 0.5
+          ? 4 * t * t * t
+          : 1 - Math.pow(-2 * t + 2, 3) * 0.5
+        : 1 - Math.pow(1 - t, 3);
+
+    this.continuousRotRad =
+      this.rotAnimStartRad + (this.rotAnimTargetRad - this.rotAnimStartRad) * eased;
+    this.syncDiscreteRotationToContinuous();
+
+    if (t >= 1) {
+      this.rotAnimActive = false;
+      this.continuousRotRad = this.state.mapRotation * (Math.PI * 0.5);
+    }
   }
 
   setMuted(muted: boolean): void {
@@ -1037,7 +1210,7 @@ export class GameStore {
 
         if (!end) {
           const preset = this.state.enclosurePreset;
-          const size = preset === 'drag' ? 6 : preset;
+          const size = typeof preset === 'number' ? preset : 6;
           const maxStart = Math.max(1, this.map.width - 1 - size);
           const maxStartY = Math.max(1, this.map.height - 1 - size);
           const sx = Math.max(1, Math.min(maxStart, coord.x - Math.floor(size / 2)));
@@ -1175,6 +1348,119 @@ export class GameStore {
     this.emit();
   }
 
+  private buildFenceSegmentsPending(
+    fenceId: FenceId,
+    segments: StagedFenceEdge[],
+  ): PendingPlacement | null {
+    if (segments.length === 0) return null;
+    const fCfg = FENCE_CATALOG[fenceId];
+    const est = estimateFenceSegmentsCost(this.map, segments, fenceId);
+    const total = segments.length;
+    const label =
+      est.placeCount > 0 && est.removeCount > 0
+        ? `${fCfg.shortName} · +${est.placeCount} / -${est.removeCount} seg`
+        : est.removeCount > 0
+          ? `Remove ${est.removeCount} ${fCfg.shortName} seg${est.removeCount > 1 ? 's' : ''}`
+          : `${fCfg.shortName} · ${total} seg${total > 1 ? 's' : ''}`;
+
+    return {
+      kind: 'fence_segments',
+      itemId: fenceId,
+      label,
+      cost: est.cost,
+      coord: { x: segments[0].x, y: segments[0].y },
+      segments,
+      valid: est.valid,
+      invalidReason: est.reason,
+    };
+  }
+
+  /**
+   * Single-finger tap in Single/Line fence mode:
+   * - Toggles a staged preview segment OFF if tapped again
+   * - Stages an undamaged identical existing fence segment for removal (toggle off)
+   * - Stages an empty, damaged, or different fence edge for placement/repair/upgrade
+   */
+  stageSingleFenceTap(edge: CanonicalFenceEdge): void {
+    const tool = this.state.activeTool;
+    if (tool.kind !== 'fence') return;
+    const fenceId = tool.fenceId;
+    const fCfg = FENCE_CATALOG[fenceId];
+    if (fCfg.isGate) return;
+
+    const curr =
+      this.state.pendingPlacement?.kind === 'fence_segments' &&
+      this.state.pendingPlacement.itemId === fenceId &&
+      this.state.pendingPlacement.segments
+        ? [...this.state.pendingPlacement.segments]
+        : [];
+
+    const existingIdx = curr.findIndex((s) => s.key === edge.key);
+    if (existingIdx >= 0) {
+      curr.splice(existingIdx, 1);
+    } else {
+      const tile = this.map.getTile(edge.x, edge.y);
+      const existingSeg = tile?.edges[edge.edge] ?? null;
+      const shouldToggleRemove =
+        existingSeg !== null &&
+        !existingSeg.isGate &&
+        existingSeg.fenceId === fenceId &&
+        existingSeg.health >= 100;
+      curr.push({
+        x: edge.x,
+        y: edge.y,
+        edge: edge.edge,
+        key: edge.key,
+        remove: shouldToggleRemove || undefined,
+      });
+    }
+
+    this.state.pendingPlacement = this.buildFenceSegmentsPending(fenceId, curr);
+    this.emit();
+  }
+
+  /**
+   * Live drag preview in Single/Line fence mode: combines `baseSegments` with the active straight line stroke.
+   */
+  stageFenceLineStroke(
+    baseSegments: readonly StagedFenceEdge[],
+    strokeEdges: readonly CanonicalFenceEdge[],
+  ): void {
+    const tool = this.state.activeTool;
+    if (tool.kind !== 'fence') return;
+    const fenceId = tool.fenceId;
+    if (FENCE_CATALOG[fenceId].isGate) return;
+
+    const merged = new Map<string, StagedFenceEdge>();
+    for (const s of baseSegments) {
+      merged.set(s.key, { ...s });
+    }
+    for (const e of strokeEdges) {
+      merged.set(e.key, {
+        x: e.x,
+        y: e.y,
+        edge: e.edge,
+        key: e.key,
+      });
+    }
+
+    this.state.pendingPlacement = this.buildFenceSegmentsPending(
+      fenceId,
+      Array.from(merged.values()),
+    );
+    this.emit();
+  }
+
+  restoreStagedFenceSegments(baseSegments: readonly StagedFenceEdge[]): void {
+    const tool = this.state.activeTool;
+    if (tool.kind !== 'fence') return;
+    this.state.pendingPlacement = this.buildFenceSegmentsPending(
+      tool.fenceId,
+      baseSegments.map((s) => ({ ...s })),
+    );
+    this.emit();
+  }
+
   cancelPendingPlacement(): void {
     this.state.pendingPlacement = null;
     this.emit();
@@ -1194,7 +1480,76 @@ export class GameStore {
       return false;
     }
 
-    if (p.kind === 'fence_rect' && p.endCoord) {
+    if (p.kind === 'fence_segments' && p.segments) {
+      const fenceId = p.itemId as FenceId;
+      const fCfg = FENCE_CATALOG[fenceId];
+      const prevEnclosedKeys = new Set<string>();
+      for (const ex of this.exhibits) {
+        for (const k of ex.tileKeys) prevEnclosedKeys.add(k);
+      }
+
+      const { placed, removed } = placeFenceSegments(this.map, p.segments, fenceId);
+      if (!econ.unlimitedCash) econ.cash -= p.cost;
+      econ.totalSpentConstruction += p.cost;
+      this.recomputeExhibits();
+
+      // If a newly enclosed Tank Wall loop has no water yet, auto-fill it with Salt Water!
+      let newlyCompletedExhibit: ExhibitInfo | null = null;
+      let filledTank = false;
+      for (const ex of this.exhibits) {
+        let hasNewTile = false;
+        for (const k of ex.tileKeys) {
+          if (!prevEnclosedKeys.has(k)) {
+            hasNewTile = true;
+            break;
+          }
+        }
+        if (hasNewTile) {
+          newlyCompletedExhibit = ex;
+          if (fCfg.isTankWall && ex.isTank) {
+            const hasWater = ex.tiles.some((tc) => {
+              const t = this.map.getTile(tc.x, tc.y);
+              return t ? TERRAIN_MAP[t.terrain].isWater : false;
+            });
+            if (!hasWater) {
+              for (const tc of ex.tiles) {
+                const t = this.map.getTile(tc.x, tc.y);
+                if (t && !t.isLocked) {
+                  if (t.path) t.path = null;
+                  t.terrain = 'salt_water';
+                  t.waterDepth = Math.max(t.waterDepth, 4);
+                }
+              }
+              filledTank = true;
+            }
+          }
+        }
+      }
+      if (filledTank) {
+        this.recomputeExhibits();
+      }
+
+      if (newlyCompletedExhibit && placed > 0) {
+        const gateHint = newlyCompletedExhibit.hasGate
+          ? 'ready for animals!'
+          : fCfg.isTankWall
+            ? 'add a Tank Portal & marine animals!'
+            : 'add an Exhibit Gate & animals!';
+        this.notify(
+          `${newlyCompletedExhibit.isTank ? 'Marine Tank' : 'Exhibit'} completed (${newlyCompletedExhibit.tiles.length} tiles) — ${gateHint}`,
+          'success',
+        );
+      } else if (placed > 0 && removed > 0) {
+        this.notify(`Updated fences (+${placed} / -${removed} segments).`, 'success');
+      } else if (removed > 0) {
+        this.notify(`Removed ${removed} fence segment${removed > 1 ? 's' : ''}.`, 'info');
+      } else {
+        this.notify(
+          `Built ${placed} ${fCfg.shortName} segment${placed > 1 ? 's' : ''}!`,
+          'success',
+        );
+      }
+    } else if (p.kind === 'fence_rect' && p.endCoord) {
       placeFenceRect(
         this.map,
         p.coord.x,

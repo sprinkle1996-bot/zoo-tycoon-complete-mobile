@@ -1,8 +1,20 @@
 import type { SoundManager } from '../audio/SoundManager';
 import type { IsoRenderer } from '../renderer/IsoRenderer';
+import type { StagedFenceEdge } from '../types/entities';
 import type { TileCoord } from '../types/grid';
+import { computeStraightFenceLine } from './ExhibitManager';
 import type { GameStore } from './GameStore';
-import { pickTileAtScreen, screenToWorld } from './IsoMath';
+import {
+  mapToViewFloat,
+  normalizeAngleRad,
+  pickNearestFenceEdge,
+  pickTileAtScreen,
+  screenToWorld,
+  tileFloatToWorldCenter,
+  viewToMapFloat,
+  worldToTileFloat,
+  type CanonicalFenceEdge,
+} from './IsoMath';
 
 interface TrackedPointer {
   id: number;
@@ -14,15 +26,8 @@ interface TrackedPointer {
 }
 
 const TAP_THRESHOLD_PX = 9;
-const ROTATE_TWIST_THRESHOLD_RAD = 0.42; // ~24 degrees of multi-finger twist per 90-degree map step
+const TWIST_DEADZONE_RAD = 0.08; // ~4.6 deg deadzone so pure pinch-zoom or 2-finger pan never jitters rotation
 const MIN_TWIST_RADIUS_PX = 16;
-
-function normalizeAngleDelta(delta: number): number {
-  let d = delta;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return d;
-}
 
 function isTapPlacementTool(kind: string): boolean {
   return kind === 'animal' || kind === 'scenery' || kind === 'building' || kind === 'staff';
@@ -32,8 +37,11 @@ function isTapPlacementTool(kind: string): boolean {
  * Mobile-first unified Pointer Events controller:
  * - Silky 1-finger panning with smooth momentum/inertia across Pan mode, tap-to-place tools,
  *   AND pre-sized enclosure tools (6x6, 8x8, 10x10, 12x12, 14x14): drag to pan, single tap to place!
+ * - Single / Line fence mode: tap to toggle a snapped edge, 1-finger drag to draw a straight 1-tile fence line,
+ *   while 2-finger drag/pinch/twist remains active to pan, zoom, and smoothly rotate!
  * - Continuous drag-to-paint for Terrain, Paths, Elevation, Bulldoze, and Custom Drag Fences.
- * - Multi-finger (2+) pinch-zoom, pan, and twist-to-rotate work seamlessly in EVERY tool mode.
+ * - Multi-finger (2+) pinch-zoom, pan, and smooth continuous twist-to-rotate (easing to nearest 90° on release)
+ *   work seamlessly in EVERY tool mode.
  */
 export class CameraController {
   private canvas: HTMLCanvasElement;
@@ -42,16 +50,25 @@ export class CameraController {
   private sound: SoundManager;
 
   private pointers = new Map<number, TrackedPointer>();
-  private mode: 'idle' | 'pan' | 'paint' | 'fence_drag' | 'pinch' = 'idle';
+  private mode: 'idle' | 'pan' | 'paint' | 'fence_drag' | 'fence_line' | 'pinch' = 'idle';
   private movedBeyondTap = false;
   private lastPaintedKey: string | null = null;
   private fenceAnchorTile: TileCoord | null = null;
+
+  // Single / Line fence stroke state
+  private fenceLineStartEdge: CanonicalFenceEdge | null = null;
+  private fenceLineStartMapFloat: { x: number; y: number } | null = null;
+  private fenceLineBaseSegments: StagedFenceEdge[] = [];
+  private fenceLineLastKey = '';
+
+  // Multi-touch pinch + pan + continuous twist state
   private pinchStartRadius = 0;
   private pinchStartZoom = 1;
   private pinchLastMidX = 0;
   private pinchLastMidY = 0;
   private pinchPrevAngles = new Map<number, number>();
-  private pinchAccumAngle = 0;
+  private twistRawAccum = 0;
+  private twistEngaged = false;
   private spacePressed = false;
 
   // Smooth inertial glide velocity in world units/sec
@@ -96,7 +113,12 @@ export class CameraController {
     this.velY = 0;
     this.pointers.clear();
     this.pinchPrevAngles.clear();
-    this.pinchAccumAngle = 0;
+    this.twistRawAccum = 0;
+    this.twistEngaged = false;
+    this.fenceLineStartEdge = null;
+    this.fenceLineStartMapFloat = null;
+    this.fenceLineBaseSegments = [];
+    this.fenceLineLastKey = '';
     this.mode = 'idle';
   }
 
@@ -115,11 +137,11 @@ export class CameraController {
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
       if (e.code === 'Space') this.spacePressed = true;
       if (e.code === 'KeyQ') {
-        this.store.rotateMap(-1);
+        this.store.rotateMapAnimated(-1);
         this.sound.playClick();
       }
       if (e.code === 'KeyE') {
-        this.store.rotateMap(1);
+        this.store.rotateMapAnimated(1);
         this.sound.playClick();
       }
       if (e.code === 'Escape') {
@@ -161,7 +183,52 @@ export class CameraController {
       this.store.map.height,
       (x, y) => this.store.map.getTile(x, y),
       this.store.getState().mapRotation,
+      this.store.getVisualRotationOffset(),
     );
+  }
+
+  private pickFenceEdge(sx: number, sy: number): CanonicalFenceEdge | null {
+    const { width, height } = this.renderer.getViewportSize();
+    return pickNearestFenceEdge(
+      sx,
+      sy,
+      this.store.camera,
+      width,
+      height,
+      this.store.map.width,
+      this.store.map.height,
+      (x, y) => this.store.map.getTile(x, y),
+      this.store.getState().mapRotation,
+      this.store.getVisualRotationOffset(),
+    );
+  }
+
+  private screenToMapFloat(sx: number, sy: number): { x: number; y: number } {
+    const { width, height } = this.renderer.getViewportSize();
+    const world = screenToWorld(
+      sx,
+      sy,
+      this.store.camera,
+      width,
+      height,
+      this.store.getVisualRotationOffset(),
+    );
+    const viewTile = worldToTileFloat(world.x, world.y);
+    return viewToMapFloat(
+      viewTile.x,
+      viewTile.y,
+      this.store.map.width,
+      this.store.map.height,
+      this.store.getState().mapRotation,
+    );
+  }
+
+  private isSingleLineFenceTool(): boolean {
+    const st = this.store.getState();
+    const tool = st.activeTool;
+    if (tool.kind !== 'fence') return false;
+    if (tool.fenceId === 'exhibit_gate' || tool.fenceId === 'tank_portal') return false;
+    return st.enclosurePreset === 'single';
   }
 
   private usesTapToStageWithPanDrag(): boolean {
@@ -170,9 +237,9 @@ export class CameraController {
     if (isTapPlacementTool(tool.kind)) return true;
     if (tool.kind === 'fence') {
       if (tool.fenceId === 'exhibit_gate' || tool.fenceId === 'tank_portal') return true;
-      // Pre-sized enclosures (6x6, 8x8, 10x10, 12x12, 14x14) let 1-finger drag PAN smoothly
-      // and a single tap drop the pre-sized enclosure preview right where you tap!
-      return st.enclosurePreset !== 'drag';
+      // Pre-sized enclosures (6x6..14x14) let 1-finger drag PAN smoothly and single tap stage!
+      // Both 'drag' box mode and 'single' line mode use 1-finger drag to draw (with 2-finger pan/zoom).
+      return typeof st.enclosurePreset === 'number';
     }
     return false;
   }
@@ -201,6 +268,14 @@ export class CameraController {
     });
 
     if (this.pointers.size >= 2) {
+      // If a 2nd finger landed mid-fence-line stroke, cleanly restore staged segments before switching to 2-finger nav
+      if (this.mode === 'fence_line') {
+        this.store.restoreStagedFenceSegments(this.fenceLineBaseSegments);
+        this.fenceLineStartEdge = null;
+        this.fenceLineStartMapFloat = null;
+        this.fenceLineBaseSegments = [];
+        this.fenceLineLastKey = '';
+      }
       if (this.mode === 'pinch') {
         this.reanchorMultiTouch(false);
       } else {
@@ -212,6 +287,10 @@ export class CameraController {
     this.movedBeyondTap = false;
     this.lastPaintedKey = null;
     this.fenceAnchorTile = null;
+    this.fenceLineStartEdge = null;
+    this.fenceLineStartMapFloat = null;
+    this.fenceLineBaseSegments = [];
+    this.fenceLineLastKey = '';
 
     const tool = this.store.getState().activeTool;
     const forcePan = e.button === 1 || e.button === 2 || this.spacePressed;
@@ -219,6 +298,24 @@ export class CameraController {
     if (tool.kind === 'pan' || forcePan || this.usesTapToStageWithPanDrag()) {
       // 1-finger drag pans effortlessly; clean tap inspects (Pan mode) or stages placement!
       this.mode = 'pan';
+      return;
+    }
+
+    if (this.isSingleLineFenceTool() && tool.kind === 'fence') {
+      // Single / Line fence mode: 1-finger tap toggles snapped edge, 1-finger drag draws straight 1-tile fence line!
+      this.mode = 'fence_line';
+      const edge = this.pickFenceEdge(pt.x, pt.y);
+      if (edge) {
+        this.fenceLineStartEdge = edge;
+        this.fenceLineStartMapFloat = this.screenToMapFloat(pt.x, pt.y);
+        const currPending = this.store.getState().pendingPlacement;
+        this.fenceLineBaseSegments =
+          currPending?.kind === 'fence_segments' &&
+          currPending.itemId === tool.fenceId &&
+          currPending.segments
+            ? currPending.segments.map((s) => ({ ...s }))
+            : [];
+      }
       return;
     }
 
@@ -292,6 +389,24 @@ export class CameraController {
       return;
     }
 
+    if (this.mode === 'fence_line' && this.fenceLineStartEdge && this.fenceLineStartMapFloat) {
+      if (!this.movedBeyondTap) return;
+      const endMapFloat = this.screenToMapFloat(pt.x, pt.y);
+      const lineEdges = computeStraightFenceLine(
+        this.fenceLineStartMapFloat,
+        endMapFloat,
+        this.fenceLineStartEdge,
+        this.store.map.width,
+        this.store.map.height,
+      );
+      const strokeKey = lineEdges.map((edge) => edge.key).join('|');
+      if (strokeKey !== this.fenceLineLastKey) {
+        this.fenceLineLastKey = strokeKey;
+        this.store.stageFenceLineStroke(this.fenceLineBaseSegments, lineEdges);
+      }
+      return;
+    }
+
     if (this.mode === 'fence_drag' && this.fenceAnchorTile) {
       const tile = this.pickTile(pt.x, pt.y);
       if (tile && this.movedBeyondTap) {
@@ -311,12 +426,29 @@ export class CameraController {
 
   private onPointerUp = (e: PointerEvent): void => {
     const tracked = this.pointers.get(e.pointerId);
-    const wasCleanTap =
+    const wasCleanPanTap =
       this.mode === 'pan' && !this.movedBeyondTap && this.pointers.size === 1 && tracked;
+    const wasFenceLineEnd = this.mode === 'fence_line' && this.pointers.size === 1 && tracked;
 
     this.pointers.delete(e.pointerId);
 
-    if (wasCleanTap) {
+    if (wasFenceLineEnd) {
+      this.velX = 0;
+      this.velY = 0;
+      if (!this.movedBeyondTap) {
+        const edge = this.fenceLineStartEdge ?? this.pickFenceEdge(tracked.x, tracked.y);
+        if (edge) {
+          this.store.stageSingleFenceTap(edge);
+          this.sound.playClick();
+        }
+      } else if (this.fenceLineLastKey) {
+        this.sound.playClick();
+      }
+      this.fenceLineStartEdge = null;
+      this.fenceLineStartMapFloat = null;
+      this.fenceLineBaseSegments = [];
+      this.fenceLineLastKey = '';
+    } else if (wasCleanPanTap) {
       // Cancel residual inertia on taps
       this.velX = 0;
       this.velY = 0;
@@ -345,18 +477,29 @@ export class CameraController {
     if (this.pointers.size >= 2 && this.mode === 'pinch') {
       this.reanchorMultiTouch(false);
     } else if (this.pointers.size === 1 && this.mode === 'pinch') {
+      // Multi-finger gesture ended: smoothly settle map rotation to nearest 90° angle!
+      this.store.finishTwistRotation();
       this.mode = 'pan';
       this.movedBeyondTap = true;
       this.velX = 0;
       this.velY = 0;
       this.pinchPrevAngles.clear();
-      this.pinchAccumAngle = 0;
+      this.twistRawAccum = 0;
+      this.twistEngaged = false;
     } else if (this.pointers.size === 0) {
+      if (this.mode === 'pinch') {
+        this.store.finishTwistRotation();
+      }
       this.mode = 'idle';
       this.lastPaintedKey = null;
       this.fenceAnchorTile = null;
+      this.fenceLineStartEdge = null;
+      this.fenceLineStartMapFloat = null;
+      this.fenceLineBaseSegments = [];
+      this.fenceLineLastKey = '';
       this.pinchPrevAngles.clear();
-      this.pinchAccumAngle = 0;
+      this.twistRawAccum = 0;
+      this.twistEngaged = false;
       if (e.pointerType !== 'mouse') {
         this.store.setHoveredTile(null);
       }
@@ -377,12 +520,13 @@ export class CameraController {
     const pt = this.getCanvasPoint(e);
     const { width, height } = this.renderer.getViewportSize();
     const cam = this.store.camera;
+    const visualAngle = this.store.getVisualRotationOffset();
 
-    const worldBefore = screenToWorld(pt.x, pt.y, cam, width, height);
+    const worldBefore = screenToWorld(pt.x, pt.y, cam, width, height, visualAngle);
     const zoomFactor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
     cam.zoom = Math.max(cam.minZoom, Math.min(cam.maxZoom, cam.zoom * zoomFactor));
 
-    const worldAfter = screenToWorld(pt.x, pt.y, cam, width, height);
+    const worldAfter = screenToWorld(pt.x, pt.y, cam, width, height, visualAngle);
     cam.x += worldBefore.x - worldAfter.x;
     cam.y += worldBefore.y - worldAfter.y;
     this.store.clampCamera();
@@ -433,7 +577,8 @@ export class CameraController {
     this.pinchLastMidY = midY;
     this.pinchPrevAngles = angles;
     if (resetTwist) {
-      this.pinchAccumAngle = 0;
+      this.twistRawAccum = 0;
+      this.twistEngaged = false;
     }
   }
 
@@ -445,6 +590,7 @@ export class CameraController {
     this.fenceAnchorTile = null;
     this.velX = 0;
     this.velY = 0;
+    this.store.beginTwistRotation();
     this.reanchorMultiTouch(true);
   }
 
@@ -452,46 +598,69 @@ export class CameraController {
     if (this.pointers.size < 2) return;
     const { width, height } = this.renderer.getViewportSize();
     const cam = this.store.camera;
+    const map = this.store.map;
     const { midX, midY, avgRadius, angles } = this.getMultiTouchMetrics();
 
-    // 1. Pinch-zoom & two-finger pan anchored under the finger centroid
-    const worldBefore = screenToWorld(this.pinchLastMidX, this.pinchLastMidY, cam, width, height);
+    // 1. Capture exact map coordinate currently under the previous finger centroid
+    const oldVisualAngle = this.store.getVisualRotationOffset();
+    const oldRot = this.store.getState().mapRotation;
+    const worldBefore = screenToWorld(
+      this.pinchLastMidX,
+      this.pinchLastMidY,
+      cam,
+      width,
+      height,
+      oldVisualAngle,
+    );
+    const viewBefore = worldToTileFloat(worldBefore.x, worldBefore.y);
+    const mapAnchor = viewToMapFloat(viewBefore.x, viewBefore.y, map.width, map.height, oldRot);
 
+    // 2. Apply pinch-zoom smoothly
     const ratio = avgRadius / Math.max(8, this.pinchStartRadius);
     cam.zoom = Math.max(cam.minZoom, Math.min(cam.maxZoom, this.pinchStartZoom * ratio));
 
-    const worldAfter = screenToWorld(midX, midY, cam, width, height);
-    cam.x += worldBefore.x - worldAfter.x;
-    cam.y += worldBefore.y - worldAfter.y;
-    this.store.clampCamera();
-
-    this.pinchLastMidX = midX;
-    this.pinchLastMidY = midY;
-
-    // 2. Multi-finger twist-to-rotate around the centroid
+    // 3. Apply continuous multi-finger twist directly to ground-plane rotation
     let deltaSum = 0;
     let deltaCount = 0;
     for (const [id, angle] of angles) {
       const prevAngle = this.pinchPrevAngles.get(id);
       if (prevAngle !== undefined) {
-        deltaSum += normalizeAngleDelta(angle - prevAngle);
+        deltaSum += normalizeAngleRad(angle - prevAngle);
         deltaCount += 1;
       }
     }
     this.pinchPrevAngles = angles;
 
     if (deltaCount > 0 && avgRadius >= MIN_TWIST_RADIUS_PX) {
-      this.pinchAccumAngle += deltaSum / deltaCount;
-
-      if (Math.abs(this.pinchAccumAngle) >= ROTATE_TWIST_THRESHOLD_RAD) {
-        const dir: 1 | -1 = this.pinchAccumAngle > 0 ? 1 : -1;
-        const pivotWorld = screenToWorld(midX, midY, cam, width, height);
-        this.store.rotateMap(dir, pivotWorld);
+      const stepDelta = deltaSum / deltaCount;
+      if (!this.twistEngaged) {
+        this.twistRawAccum += stepDelta;
+        if (Math.abs(this.twistRawAccum) >= TWIST_DEADZONE_RAD) {
+          this.twistEngaged = true;
+          const excess =
+            this.twistRawAccum - Math.sign(this.twistRawAccum) * TWIST_DEADZONE_RAD;
+          if (this.store.applyTwistDelta(excess)) {
+            this.sound.playClick();
+          }
+        }
+      } else if (this.store.applyTwistDelta(stepDelta)) {
         this.sound.playClick();
-        // Re-anchor zoom/pan cleanly around the rotated view without jumping
-        this.reanchorMultiTouch(true);
       }
     }
+
+    // 4. Re-pin the exact map coordinate `mapAnchor` right under the new finger centroid `(midX, midY)`
+    const newRot = this.store.getState().mapRotation;
+    const newVisualAngle = this.store.getVisualRotationOffset();
+    const newViewAnchor = mapToViewFloat(mapAnchor.x, mapAnchor.y, map.width, map.height, newRot);
+    const worldAnchorNow = tileFloatToWorldCenter(newViewAnchor.x, newViewAnchor.y);
+    const worldUnderMid = screenToWorld(midX, midY, cam, width, height, newVisualAngle);
+
+    cam.x += worldAnchorNow.x - worldUnderMid.x;
+    cam.y += worldAnchorNow.y - worldUnderMid.y;
+    this.store.clampCamera();
+
+    this.pinchLastMidX = midX;
+    this.pinchLastMidY = midY;
   }
 
   private paintIfNew(coord: TileCoord): void {

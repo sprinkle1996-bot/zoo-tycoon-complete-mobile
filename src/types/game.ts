@@ -46,7 +46,7 @@ export type ExhibitSubTab = 'fences' | 'tanks' | 'foliage' | 'rocks' | 'shelters
 
 export type BrushSize = 1 | 2 | 3;
 export type ElevationAction = 'raise' | 'lower' | 'flatten';
-export type EnclosurePreset = 'drag' | 6 | 8 | 10 | 12 | 14;
+export type EnclosurePreset = 'single' | 'drag' | 6 | 8 | 10 | 12 | 14;
 
 export type ActiveTool =
   | { kind: 'pan' }

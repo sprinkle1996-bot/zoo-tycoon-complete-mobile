@@ -7,8 +7,10 @@ import type {
   FenceId,
   PlacedBuilding,
   PlacedScenery,
+  StagedFenceEdge,
 } from '../types/entities';
 import type { CardinalEdge, FenceSegment, TileCoord, TileData } from '../types/grid';
+import { canonicalizeFenceEdge, type CanonicalFenceEdge } from './IsoMath';
 import { evaluateSpeciesSuitability, getFenceStrength } from './SuitabilityEngine';
 import type { TileMap } from './TileMap';
 
@@ -65,6 +67,154 @@ export function computeFenceRectSegments(
   return segments;
 }
 
+export function computeStraightFenceLine(
+  startMapFloat: { x: number; y: number },
+  endMapFloat: { x: number; y: number },
+  startEdge: CanonicalFenceEdge,
+  mapWidth: number,
+  mapHeight: number,
+): CanonicalFenceEdge[] {
+  const dmx = endMapFloat.x - startMapFloat.x;
+  const dmy = endMapFloat.y - startMapFloat.y;
+
+  if (Math.max(Math.abs(dmx), Math.abs(dmy)) < 0.42) {
+    return [startEdge];
+  }
+
+  const results: CanonicalFenceEdge[] = [];
+  const seen = new Set<string>();
+  const pushEdge = (x: number, y: number, edge: CardinalEdge) => {
+    if (x < 0 || y < 0 || x >= mapWidth || y >= mapHeight) return;
+    const c = canonicalizeFenceEdge(x, y, edge, mapWidth, mapHeight);
+    if (!seen.has(c.key)) {
+      seen.add(c.key);
+      results.push(c);
+    }
+  };
+
+  if (Math.abs(dmx) >= Math.abs(dmy)) {
+    // East–West straight line along constant horizontal gridline `gridY`
+    const rawGridY =
+      startEdge.edge === 'n'
+        ? startEdge.y
+        : startEdge.edge === 's'
+          ? startEdge.y + 1
+          : Math.round(startMapFloat.y);
+    const gridY = Math.max(1, Math.min(mapHeight - 1, rawGridY));
+    const startX =
+      startEdge.edge === 'n' || startEdge.edge === 's'
+        ? startEdge.x
+        : Math.max(0, Math.min(mapWidth - 1, Math.floor(startMapFloat.x)));
+    const endX = Math.max(0, Math.min(mapWidth - 1, Math.floor(endMapFloat.x)));
+    const minX = Math.min(startX, endX);
+    const maxX = Math.max(startX, endX);
+    for (let x = minX; x <= maxX; x++) {
+      pushEdge(x, gridY, 'n');
+    }
+  } else {
+    // North–South straight line along constant vertical gridline `gridX`
+    const rawGridX =
+      startEdge.edge === 'w'
+        ? startEdge.x
+        : startEdge.edge === 'e'
+          ? startEdge.x + 1
+          : Math.round(startMapFloat.x);
+    const gridX = Math.max(1, Math.min(mapWidth - 1, rawGridX));
+    const startY =
+      startEdge.edge === 'w' || startEdge.edge === 'e'
+        ? startEdge.y
+        : Math.max(0, Math.min(mapHeight - 1, Math.floor(startMapFloat.y)));
+    const endY = Math.max(0, Math.min(mapHeight - 1, Math.floor(endMapFloat.y)));
+    const minY = Math.min(startY, endY);
+    const maxY = Math.max(startY, endY);
+    for (let y = minY; y <= maxY; y++) {
+      pushEdge(gridX, y, 'w');
+    }
+  }
+
+  return results.length > 0 ? results : [startEdge];
+}
+
+export function estimateFenceSegmentsCost(
+  map: TileMap,
+  segments: readonly StagedFenceEdge[],
+  fenceId: FenceId,
+): {
+  cost: number;
+  placeCount: number;
+  removeCount: number;
+  valid: boolean;
+  reason?: string;
+} {
+  if (segments.length === 0) {
+    return { cost: 0, placeCount: 0, removeCount: 0, valid: false, reason: 'Tap or drag along a tile edge.' };
+  }
+
+  const cfg = FENCE_CATALOG[fenceId];
+  let cost = 0;
+  let placeCount = 0;
+  let removeCount = 0;
+
+  for (const s of segments) {
+    const tile = map.getTile(s.x, s.y);
+    if (!tile) {
+      return { cost: 0, placeCount: 0, removeCount: 0, valid: false, reason: 'Out of park bounds.' };
+    }
+    const dir = EDGE_DIRS.find((d) => d.edge === s.edge)!;
+    const neighbor = map.getTile(s.x + dir.dx, s.y + dir.dy);
+    if (tile.isLocked || neighbor?.isLocked) {
+      return {
+        cost: 0,
+        placeCount: 0,
+        removeCount: 0,
+        valid: false,
+        reason: 'Cannot fence over Zoo Entrance plaza.',
+      };
+    }
+
+    if (s.remove) {
+      removeCount++;
+      continue;
+    }
+
+    placeCount++;
+    const existing = tile.edges[s.edge];
+    if (!existing || existing.fenceId !== fenceId || existing.health < 100) {
+      cost += cfg.cost;
+    }
+  }
+
+  return { cost, placeCount, removeCount, valid: true };
+}
+
+export function placeFenceSegments(
+  map: TileMap,
+  segments: readonly StagedFenceEdge[],
+  fenceId: FenceId,
+): { placed: number; removed: number } {
+  const cfg = FENCE_CATALOG[fenceId];
+  let placed = 0;
+  let removed = 0;
+
+  for (const s of segments) {
+    if (s.remove) {
+      setSymmetricFence(map, s.x, s.y, s.edge, null);
+      removed++;
+    } else {
+      setSymmetricFence(map, s.x, s.y, s.edge, {
+        fenceId,
+        health: 100,
+        isGate: Boolean(cfg.isGate),
+        isPowered: Boolean(cfg.isElectrified),
+        isTankWall: Boolean(cfg.isTankWall),
+      });
+      placed++;
+    }
+  }
+
+  return { placed, removed };
+}
+
 export function estimateFenceRectCost(
   map: TileMap,
   x1: number,
@@ -80,8 +230,8 @@ export function estimateFenceRectCost(
 
   const w = maxX - minX + 1;
   const h = maxY - minY + 1;
-  if (w < 2 || h < 2) {
-    return { cost: 0, segmentCount: 0, valid: false, reason: 'Drag at least a 2×2 enclosure.' };
+  if (w < 1 || h < 1) {
+    return { cost: 0, segmentCount: 0, valid: false, reason: 'Select at least a 1×1 area.' };
   }
   if (minX <= 0 || minY <= 0 || maxX >= map.width - 1 || maxY >= map.height - 1) {
     return {

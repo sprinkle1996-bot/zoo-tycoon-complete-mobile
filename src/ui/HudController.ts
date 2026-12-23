@@ -288,17 +288,17 @@ export class HudController {
 
   private renderEnclosurePresetButtons(
     current: EnclosurePreset,
-    includeDrag = true,
+    includeModes = true,
     idPrefix = 'preset',
   ): string {
-    const presets: readonly EnclosurePreset[] = includeDrag
-      ? [6, 8, 10, 12, 14, 'drag']
+    const presets: readonly EnclosurePreset[] = includeModes
+      ? ['single', 6, 8, 10, 12, 14, 'drag']
       : [6, 8, 10, 12, 14];
     return `
-      <div class="zt-preset-group" role="group" aria-label="Enclosure Size">
+      <div class="zt-preset-group" role="group" aria-label="Fence Mode & Size">
         ${presets
           .map((sz) => {
-            const label = sz === 'drag' ? 'Drag' : `${sz}×${sz}`;
+            const label = sz === 'single' ? 'Single' : sz === 'drag' ? 'Drag' : `${sz}×${sz}`;
             const active = current === sz;
             return `<button type="button" id="${idPrefix}-${sz}" class="zt-preset-btn ${active ? 'active' : ''}" data-action="set-enclosure-preset" data-preset="${sz}">${label}</button>`;
           })
@@ -313,7 +313,11 @@ export class HudController {
       const liveResizeRow =
         p.kind === 'fence_rect'
           ? this.renderEnclosurePresetButtons(state.enclosurePreset, false, 'live-preset')
-          : '';
+          : p.kind === 'fence_segments'
+            ? `<div class="zt-active-pill-hint">Tap/drag more edges to add, tap preview to remove, or 2-finger pan/zoom</div>`
+            : '';
+      const confirmLabel =
+        p.cost > 0 ? `Confirm $${p.cost.toLocaleString()}` : 'Confirm';
       return `
         <div class="zt-active-pill-wrap">
           <div class="zt-active-pill zt-confirm-stack" id="placement-confirm-bar">
@@ -322,7 +326,7 @@ export class HudController {
                 ${p.label}
                 ${
                   p.valid
-                    ? `<span class="zt-active-pill-cost">$${p.cost.toLocaleString()}</span>`
+                    ? `<span class="zt-active-pill-cost">${p.cost > 0 ? `$${p.cost.toLocaleString()}` : 'Free'}</span>`
                     : `<span class="zt-invalid-note">${p.invalidReason ?? 'Invalid spot'}</span>`
                 }
               </span>
@@ -333,7 +337,7 @@ export class HudController {
                   class="zt-confirm-btn"
                   data-action="confirm-placement"
                   ${p.valid ? '' : 'disabled'}
-                >Confirm $${p.cost.toLocaleString()}</button>
+                >${confirmLabel}</button>
                 <button type="button" id="btn-cancel-place" class="zt-cancel-btn" data-action="cancel-placement">Cancel</button>
               </div>
             </div>
@@ -386,9 +390,11 @@ export class HudController {
         showEnclosurePresets = true;
         const p = state.enclosurePreset;
         hint =
-          p === 'drag'
-            ? 'Drag corner-to-corner'
-            : `Drag to pan · Tap for ${p}×${p}`;
+          p === 'single'
+            ? 'Tap edge or drag line · 2-finger pan'
+            : p === 'drag'
+              ? 'Drag corner-to-corner · 2-finger pan'
+              : `Drag to pan · Tap for ${p}×${p}`;
       }
     } else if (tool.kind === 'animal') {
       const cfg = ANIMAL_CATALOG[tool.speciesId];
@@ -1461,10 +1467,10 @@ export class HudController {
         this.store.adjustZoom(1 / 1.22);
         break;
       case 'rotate-ccw':
-        this.store.rotateMap(-1);
+        this.store.rotateMapAnimated(-1);
         break;
       case 'rotate-cw':
-        this.store.rotateMap(1);
+        this.store.rotateMapAnimated(1);
         break;
       case 'toggle-grid':
         this.store.toggleGrid();
@@ -1474,7 +1480,12 @@ export class HudController {
         break;
       case 'set-enclosure-preset': {
         const raw = target.dataset.preset;
-        const preset: EnclosurePreset = raw === 'drag' ? 'drag' : (Number(raw) as 6 | 8 | 10 | 12 | 14);
+        const preset: EnclosurePreset =
+          raw === 'single'
+            ? 'single'
+            : raw === 'drag'
+              ? 'drag'
+              : (Number(raw) as 6 | 8 | 10 | 12 | 14);
         this.store.setEnclosurePreset(preset);
         break;
       }

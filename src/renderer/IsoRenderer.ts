@@ -95,6 +95,7 @@ export class IsoRenderer {
     const camera = store.camera;
     const state = store.getState();
     const rot = state.mapRotation;
+    const visualAngle = store.getVisualRotationOffset();
     const { viewW, viewH } = getViewDimensions(map.width, map.height, rot);
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -107,13 +108,18 @@ export class IsoRenderer {
 
     ctx.save();
     ctx.translate(vw * 0.5, vh * 0.5);
+    if (Math.abs(visualAngle) > 1e-5) {
+      ctx.scale(1, 0.5);
+      ctx.rotate(visualAngle);
+      ctx.scale(1, 2);
+    }
     ctx.scale(camera.zoom, camera.zoom);
     ctx.translate(-camera.x, -camera.y);
     ctx.imageSmoothingEnabled = camera.zoom < 1.35;
 
     this.drawMapBaseSkirt(ctx, viewW, viewH);
 
-    const bounds = getVisibleTileBounds(camera, vw, vh, viewW, viewH);
+    const bounds = getVisibleTileBounds(camera, vw, vh, viewW, viewH, visualAngle);
     let visibleTiles = 0;
 
     const exhibitMap = new Map<string, ExhibitInfo>();
@@ -963,6 +969,80 @@ export class IsoRenderer {
     const validStroke = '#9df58c';
     const badFill = 'rgba(235, 76, 62, 0.34)';
     const badStroke = '#ff8578';
+
+    if (p.kind === 'fence_segments' && p.segments) {
+      const isTank = Boolean(FENCE_CATALOG[p.itemId as FenceId]?.isTankWall);
+      const pulse = 0.72 + 0.22 * Math.sin(timeMs * 0.008);
+      ctx.save();
+      for (const s of p.segments) {
+        const t = map.getTile(s.x, s.y);
+        if (!t) continue;
+        const v = mapToViewTile(t.x, t.y, map.width, map.height, rot);
+        const pos = tileToWorld(v.x, v.y, t.elevation);
+        const visualEdge = mapEdgeToViewEdge(s.edge, rot);
+
+        // Compute the 2 isometric vertices of visualEdge for a bright ground glow strip
+        let x1 = pos.x;
+        let y1 = pos.y;
+        let x2 = pos.x + HALF_W;
+        let y2 = pos.y + HALF_H;
+        if (visualEdge === 'e') {
+          x1 = pos.x + HALF_W;
+          y1 = pos.y + HALF_H;
+          x2 = pos.x;
+          y2 = pos.y + TILE_H;
+        } else if (visualEdge === 's') {
+          x1 = pos.x;
+          y1 = pos.y + TILE_H;
+          x2 = pos.x - HALF_W;
+          y2 = pos.y + HALF_H;
+        } else if (visualEdge === 'w') {
+          x1 = pos.x - HALF_W;
+          y1 = pos.y + HALF_H;
+          x2 = pos.x;
+          y2 = pos.y;
+        }
+
+        const isRemove = Boolean(s.remove);
+        ctx.strokeStyle = !p.valid || isRemove
+          ? `rgba(255, 108, 92, ${pulse.toFixed(2)})`
+          : isTank
+            ? `rgba(82, 226, 255, ${pulse.toFixed(2)})`
+            : `rgba(148, 250, 128, ${pulse.toFixed(2)})`;
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        if (!isRemove) {
+          ctx.globalAlpha = 0.85;
+          this.drawFenceEdge(
+            ctx,
+            pos,
+            visualEdge,
+            {
+              fenceId: p.itemId,
+              health: p.valid ? 100 : 40,
+              isPowered: true,
+              isTankWall: isTank,
+            },
+            timeMs,
+          );
+          ctx.globalAlpha = 1;
+        }
+
+        // Crisp endpoint post dots for clear mobile touch feedback
+        ctx.fillStyle = isRemove || !p.valid ? '#ff8578' : '#fff2a6';
+        ctx.beginPath();
+        ctx.arc(x1, y1, 3.2, 0, Math.PI * 2);
+        ctx.arc(x2, y2, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
 
     if (p.kind === 'fence_rect' && p.endCoord) {
       const minX = Math.min(p.coord.x, p.endCoord.x);

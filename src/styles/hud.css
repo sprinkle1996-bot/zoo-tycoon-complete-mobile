@@ -1464,3 +1464,10 @@ body,
   gap: 6px;
 }
 
+.zt-active-pill-hint {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--zt-text-muted);
+  line-height: 1.25;
+}
+
