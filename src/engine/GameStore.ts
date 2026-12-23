@@ -37,6 +37,7 @@ import type {
   GameSpeed,
   GameState,
   InspectorTarget,
+  MapRotation,
   ToastMessage,
 } from '../types/game';
 import type { TileCoord } from '../types/grid';
@@ -48,7 +49,14 @@ import {
   placeGateOnTile,
   restoreExhibitPower,
 } from './ExhibitManager';
-import { tileToWorld } from './IsoMath';
+import {
+  getViewDimensions,
+  mapToViewFloat,
+  tileFloatToWorldCenter,
+  tileToWorld,
+  viewToMapFloat,
+  worldToTileFloat,
+} from './IsoMath';
 import { markScenarioCompleted, type ZooSaveFile } from './SaveManager';
 import { SimulationEngine } from './Simulation';
 import { TileMap, type MapLayoutType } from './TileMap';
@@ -249,6 +257,7 @@ export class GameStore {
               : 'My Zoo',
       mapWidth: sc.mapWidth,
       mapHeight: sc.mapHeight,
+      mapRotation: 0,
       enabledPacks: { ...enabledPacks },
       hasUnsavedChanges: false,
       currentSaveId: null,
@@ -459,6 +468,7 @@ export class GameStore {
     this.state.zooName = save.zooName;
     this.state.mapWidth = save.mapWidth;
     this.state.mapHeight = save.mapHeight;
+    this.state.mapRotation = 0;
     this.state.totalTileCount = save.mapWidth * save.mapHeight;
     this.state.enabledPacks = packs;
     this.state.hasUnsavedChanges = false;
@@ -906,9 +916,47 @@ export class GameStore {
   jumpCameraToTile(tx: number, ty: number): void {
     const cx = Math.max(0, Math.min(this.map.width - 1, tx));
     const cy = Math.max(0, Math.min(this.map.height - 1, ty));
-    const world = tileToWorld(cx, cy, 0);
+    const v = mapToViewFloat(cx + 0.5, cy + 0.5, this.map.width, this.map.height, this.state.mapRotation);
+    const world = tileFloatToWorldCenter(v.x, v.y);
     this.camera.x = world.x;
     this.camera.y = world.y;
+    this.clampCamera();
+  }
+
+  /**
+   * Rotates the isometric map view in classic 90-degree increments (CW = +1, CCW = -1),
+   * anchoring the exact map tile currently under `pivotWorld` (or screen center) so the view never jumps!
+   */
+  rotateMap(delta: 1 | -1, pivotWorld?: { x: number; y: number }): void {
+    const oldRot = this.state.mapRotation;
+    const newRot = (((oldRot + delta) % 4) + 4) % 4 as MapRotation;
+    const px = pivotWorld ? pivotWorld.x : this.camera.x;
+    const py = pivotWorld ? pivotWorld.y : this.camera.y;
+
+    const oldViewTile = worldToTileFloat(px, py);
+    const mapCoord = viewToMapFloat(
+      oldViewTile.x,
+      oldViewTile.y,
+      this.map.width,
+      this.map.height,
+      oldRot,
+    );
+
+    const offsetX = this.camera.x - px;
+    const offsetY = this.camera.y - py;
+
+    this.state.mapRotation = newRot;
+
+    const newViewTile = mapToViewFloat(
+      mapCoord.x,
+      mapCoord.y,
+      this.map.width,
+      this.map.height,
+      newRot,
+    );
+    const newPivotWorld = tileFloatToWorldCenter(newViewTile.x, newViewTile.y);
+    this.camera.x = newPivotWorld.x + offsetX;
+    this.camera.y = newPivotWorld.y + offsetY;
     this.clampCamera();
   }
 
@@ -1520,20 +1568,22 @@ export class GameStore {
   centerOnEntrance(): void {
     const isNarrowMobile = typeof window !== 'undefined' && window.innerWidth < 600;
     const isDino = this.state?.scenario.id === 'small_dino_zoo';
-    const focus = tileToWorld(
-      this.map.entranceCenter.x + (isDino ? 3 : 0),
-      this.map.entranceCenter.y - (isDino ? 11 : 6),
-      0,
-    );
+    const rot = this.state?.mapRotation ?? 0;
+    const targetX = this.map.entranceCenter.x + (isDino ? 3 : 0);
+    const targetY = this.map.entranceCenter.y - (isDino ? 11 : 6);
+    const v = mapToViewFloat(targetX + 0.5, targetY + 0.5, this.map.width, this.map.height, rot);
+    const focus = tileFloatToWorldCenter(v.x, v.y);
     this.camera.x = focus.x;
     this.camera.y = focus.y;
     this.camera.zoom = isNarrowMobile ? (isDino ? 0.68 : 0.78) : 1.0;
   }
 
   clampCamera(): void {
-    const maxW = this.map.width * 34;
+    const rot = this.state?.mapRotation ?? 0;
+    const { viewW, viewH } = getViewDimensions(this.map.width, this.map.height, rot);
+    const maxW = Math.max(viewW, viewH) * 34;
     const minY = -120;
-    const maxY = (this.map.width + this.map.height) * 16 + 120;
+    const maxY = (viewW + viewH) * 16 + 120;
     this.camera.x = Math.max(-maxW, Math.min(maxW, this.camera.x));
     this.camera.y = Math.max(minY, Math.min(maxY, this.camera.y));
   }

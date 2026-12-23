@@ -140,11 +140,14 @@ export interface ToastMessage {
   createdAt: number;
 }
 
+export type MapRotation = 0 | 1 | 2 | 3;
+
 export interface GameState {
   appView: AppView;
   zooName: string;
   mapWidth: number;
   mapHeight: number;
+  mapRotation: MapRotation;
   enabledPacks: EnabledPacks;
   hasUnsavedChanges: boolean;
   currentSaveId: string | null;

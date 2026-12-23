@@ -14,6 +14,15 @@ interface TrackedPointer {
 }
 
 const TAP_THRESHOLD_PX = 9;
+const ROTATE_TWIST_THRESHOLD_RAD = 0.42; // ~24 degrees of multi-finger twist per 90-degree map step
+const MIN_TWIST_RADIUS_PX = 16;
+
+function normalizeAngleDelta(delta: number): number {
+  let d = delta;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
 
 function isTapPlacementTool(kind: string): boolean {
   return kind === 'animal' || kind === 'scenery' || kind === 'building' || kind === 'staff';
@@ -24,7 +33,7 @@ function isTapPlacementTool(kind: string): boolean {
  * - Silky 1-finger panning with smooth momentum/inertia across Pan mode, tap-to-place tools,
  *   AND pre-sized enclosure tools (6x6, 8x8, 10x10, 12x12, 14x14): drag to pan, single tap to place!
  * - Continuous drag-to-paint for Terrain, Paths, Elevation, Bulldoze, and Custom Drag Fences.
- * - 2-finger pinch-zoom + pan works seamlessly in EVERY tool mode.
+ * - Multi-finger (2+) pinch-zoom, pan, and twist-to-rotate work seamlessly in EVERY tool mode.
  */
 export class CameraController {
   private canvas: HTMLCanvasElement;
@@ -37,10 +46,12 @@ export class CameraController {
   private movedBeyondTap = false;
   private lastPaintedKey: string | null = null;
   private fenceAnchorTile: TileCoord | null = null;
-  private pinchStartDist = 0;
+  private pinchStartRadius = 0;
   private pinchStartZoom = 1;
   private pinchLastMidX = 0;
   private pinchLastMidY = 0;
+  private pinchPrevAngles = new Map<number, number>();
+  private pinchAccumAngle = 0;
   private spacePressed = false;
 
   // Smooth inertial glide velocity in world units/sec
@@ -84,6 +95,8 @@ export class CameraController {
     this.velX = 0;
     this.velY = 0;
     this.pointers.clear();
+    this.pinchPrevAngles.clear();
+    this.pinchAccumAngle = 0;
     this.mode = 'idle';
   }
 
@@ -98,7 +111,17 @@ export class CameraController {
 
     window.addEventListener('keydown', (e) => {
       if (this.store.getState().appView !== 'PLAYING') return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
       if (e.code === 'Space') this.spacePressed = true;
+      if (e.code === 'KeyQ') {
+        this.store.rotateMap(-1);
+        this.sound.playClick();
+      }
+      if (e.code === 'KeyE') {
+        this.store.rotateMap(1);
+        this.sound.playClick();
+      }
       if (e.code === 'Escape') {
         if (this.store.getState().pendingPlacement) {
           this.store.cancelPendingPlacement();
@@ -137,6 +160,7 @@ export class CameraController {
       this.store.map.width,
       this.store.map.height,
       (x, y) => this.store.map.getTile(x, y),
+      this.store.getState().mapRotation,
     );
   }
 
@@ -177,7 +201,11 @@ export class CameraController {
     });
 
     if (this.pointers.size >= 2) {
-      this.beginPinch();
+      if (this.mode === 'pinch') {
+        this.reanchorMultiTouch(false);
+      } else {
+        this.beginPinch();
+      }
       return;
     }
 
@@ -314,15 +342,21 @@ export class CameraController {
       this.velY = 0;
     }
 
-    if (this.pointers.size === 1 && this.mode === 'pinch') {
+    if (this.pointers.size >= 2 && this.mode === 'pinch') {
+      this.reanchorMultiTouch(false);
+    } else if (this.pointers.size === 1 && this.mode === 'pinch') {
       this.mode = 'pan';
       this.movedBeyondTap = true;
       this.velX = 0;
       this.velY = 0;
+      this.pinchPrevAngles.clear();
+      this.pinchAccumAngle = 0;
     } else if (this.pointers.size === 0) {
       this.mode = 'idle';
       this.lastPaintedKey = null;
       this.fenceAnchorTile = null;
+      this.pinchPrevAngles.clear();
+      this.pinchAccumAngle = 0;
       if (e.pointerType !== 'mouse') {
         this.store.setHoveredTile(null);
       }
@@ -354,36 +388,76 @@ export class CameraController {
     this.store.clampCamera();
   };
 
+  private getMultiTouchMetrics(): {
+    midX: number;
+    midY: number;
+    avgRadius: number;
+    angles: Map<number, number>;
+  } {
+    const active = Array.from(this.pointers.values());
+    let sumX = 0;
+    let sumY = 0;
+    for (const p of active) {
+      sumX += p.x;
+      sumY += p.y;
+    }
+    const count = Math.max(1, active.length);
+    const midX = sumX / count;
+    const midY = sumY / count;
+
+    let sumRadius = 0;
+    const angles = new Map<number, number>();
+    for (const p of active) {
+      const dx = p.x - midX;
+      const dy = p.y - midY;
+      const r = Math.hypot(dx, dy);
+      sumRadius += r;
+      if (r >= MIN_TWIST_RADIUS_PX) {
+        angles.set(p.id, Math.atan2(dy, dx));
+      }
+    }
+    return {
+      midX,
+      midY,
+      avgRadius: Math.max(8, sumRadius / count),
+      angles,
+    };
+  }
+
+  private reanchorMultiTouch(resetTwist: boolean): void {
+    if (this.pointers.size < 2) return;
+    const { midX, midY, avgRadius, angles } = this.getMultiTouchMetrics();
+    this.pinchStartRadius = avgRadius;
+    this.pinchStartZoom = this.store.camera.zoom;
+    this.pinchLastMidX = midX;
+    this.pinchLastMidY = midY;
+    this.pinchPrevAngles = angles;
+    if (resetTwist) {
+      this.pinchAccumAngle = 0;
+    }
+  }
+
   private beginPinch(): void {
-    const pair = Array.from(this.pointers.values()).slice(0, 2);
-    if (pair.length < 2) return;
-    const [p1, p2] = pair;
+    if (this.pointers.size < 2) return;
     this.mode = 'pinch';
     this.movedBeyondTap = true;
     this.lastPaintedKey = null;
     this.fenceAnchorTile = null;
     this.velX = 0;
     this.velY = 0;
-    this.pinchStartDist = Math.max(12, Math.hypot(p2.x - p1.x, p2.y - p1.y));
-    this.pinchStartZoom = this.store.camera.zoom;
-    this.pinchLastMidX = (p1.x + p2.x) * 0.5;
-    this.pinchLastMidY = (p1.y + p2.y) * 0.5;
+    this.reanchorMultiTouch(true);
   }
 
   private updatePinch(): void {
-    const pair = Array.from(this.pointers.values()).slice(0, 2);
-    if (pair.length < 2) return;
-    const [p1, p2] = pair;
+    if (this.pointers.size < 2) return;
     const { width, height } = this.renderer.getViewportSize();
     const cam = this.store.camera;
+    const { midX, midY, avgRadius, angles } = this.getMultiTouchMetrics();
 
-    const midX = (p1.x + p2.x) * 0.5;
-    const midY = (p1.y + p2.y) * 0.5;
-    const dist = Math.max(12, Math.hypot(p2.x - p1.x, p2.y - p1.y));
-
+    // 1. Pinch-zoom & two-finger pan anchored under the finger centroid
     const worldBefore = screenToWorld(this.pinchLastMidX, this.pinchLastMidY, cam, width, height);
 
-    const ratio = dist / this.pinchStartDist;
+    const ratio = avgRadius / Math.max(8, this.pinchStartRadius);
     cam.zoom = Math.max(cam.minZoom, Math.min(cam.maxZoom, this.pinchStartZoom * ratio));
 
     const worldAfter = screenToWorld(midX, midY, cam, width, height);
@@ -393,6 +467,31 @@ export class CameraController {
 
     this.pinchLastMidX = midX;
     this.pinchLastMidY = midY;
+
+    // 2. Multi-finger twist-to-rotate around the centroid
+    let deltaSum = 0;
+    let deltaCount = 0;
+    for (const [id, angle] of angles) {
+      const prevAngle = this.pinchPrevAngles.get(id);
+      if (prevAngle !== undefined) {
+        deltaSum += normalizeAngleDelta(angle - prevAngle);
+        deltaCount += 1;
+      }
+    }
+    this.pinchPrevAngles = angles;
+
+    if (deltaCount > 0 && avgRadius >= MIN_TWIST_RADIUS_PX) {
+      this.pinchAccumAngle += deltaSum / deltaCount;
+
+      if (Math.abs(this.pinchAccumAngle) >= ROTATE_TWIST_THRESHOLD_RAD) {
+        const dir: 1 | -1 = this.pinchAccumAngle > 0 ? 1 : -1;
+        const pivotWorld = screenToWorld(midX, midY, cam, width, height);
+        this.store.rotateMap(dir, pivotWorld);
+        this.sound.playClick();
+        // Re-anchor zoom/pan cleanly around the rotated view without jumping
+        this.reanchorMultiTouch(true);
+      }
+    }
   }
 
   private paintIfNew(coord: TileCoord): void {

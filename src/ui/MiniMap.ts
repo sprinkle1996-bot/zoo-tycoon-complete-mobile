@@ -1,15 +1,26 @@
 import { TERRAIN_MAP } from '../data/terrain';
 import type { GameStore } from '../engine/GameStore';
-import { HALF_H, HALF_W, screenToWorld, worldToTileFloat } from '../engine/IsoMath';
+import {
+  getViewDimensions,
+  HALF_H,
+  HALF_W,
+  mapToViewFloat,
+  screenToWorld,
+  viewToMapFloat,
+  worldToTileFloat,
+} from '../engine/IsoMath';
 import type { IsoRenderer } from '../renderer/IsoRenderer';
 
+const COMPASS_LABELS = ['N', 'E', 'S', 'W'] as const;
+
 /**
- * Classic 2003 Zoo Tycoon isometric Mini-Map widget.
+ * Classic 2003 Zoo Tycoon isometric Mini-Map widget with live compass orientation.
  * Tap or drag anywhere on the mini-map to jump the camera across the park instantly!
  */
 export class MiniMap {
   private container: HTMLDivElement;
   private canvas: HTMLCanvasElement;
+  private badge: HTMLSpanElement;
   private ctx: CanvasRenderingContext2D;
   private store: GameStore;
   private renderer: IsoRenderer;
@@ -39,12 +50,13 @@ export class MiniMap {
     this.ctx = this.canvas.getContext('2d')!;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const badge = document.createElement('span');
-    badge.className = 'zt-minimap-label';
-    badge.textContent = 'MAP';
+    this.badge = document.createElement('span');
+    this.badge.className = 'zt-minimap-label';
+    this.badge.id = 'zt-minimap-compass';
+    this.badge.textContent = 'MAP · N';
 
     this.container.appendChild(this.canvas);
-    this.container.appendChild(badge);
+    this.container.appendChild(this.badge);
     document.body.appendChild(this.container);
 
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
@@ -55,6 +67,9 @@ export class MiniMap {
     this.store.subscribe((state) => {
       this.container.style.display =
         state.appView === 'PLAYING' && state.showMiniMap ? 'block' : 'none';
+      this.badge.textContent = `MAP · ${COMPASS_LABELS[state.mapRotation]}`;
+      // Force immediate redraw after rotation changes
+      this.lastDrawMs = 0;
     });
   }
 
@@ -65,17 +80,20 @@ export class MiniMap {
 
     const mapW = this.store.map.width;
     const mapH = this.store.map.height;
+    const rot = this.store.getState().mapRotation;
+    const { viewW, viewH } = getViewDimensions(mapW, mapH, rot);
     const cx = this.cssW * 0.5;
     const topPad = 6;
     const usableH = this.cssH - topPad * 2;
     const usableW = this.cssW - 12;
 
-    // Normalized isometric diamond coords: u = (tx - ty) / (mapW), v = (tx + ty) / (mapW + mapH)
-    const u = ((px - cx) / (usableW * 0.5)) * (mapW * 0.5);
-    const v = ((py - topPad) / usableH) * (mapW + mapH - 2);
-    const tx = (v + u) * 0.5;
-    const ty = (v - u) * 0.5;
-    return { tx, ty };
+    const u = ((px - cx) / (usableW * 0.5)) * (viewW * 0.5);
+    const v = ((py - topPad) / usableH) * (viewW + viewH - 2);
+    const vx = (v + u) * 0.5;
+    const vy = (v - u) * 0.5;
+
+    const mapped = viewToMapFloat(vx + 0.5, vy + 0.5, mapW, mapH, rot);
+    return { tx: mapped.x - 0.5, ty: mapped.y - 0.5 };
   }
 
   private jumpFromEvent(e: PointerEvent): void {
@@ -109,34 +127,34 @@ export class MiniMap {
     }
   };
 
-  private tileToMini(tx: number, ty: number): { x: number; y: number } {
-    const mapW = this.store.map.width;
-    const mapH = this.store.map.height;
+  private viewToMini(vx: number, vy: number, viewW: number, viewH: number): { x: number; y: number } {
     const cx = this.cssW * 0.5;
     const topPad = 6;
     const usableH = this.cssH - topPad * 2;
     const usableW = this.cssW - 12;
 
-    const x = cx + ((tx - ty) / mapW) * (usableW * 0.5);
-    const y = topPad + ((tx + ty) / (mapW + mapH)) * usableH;
+    const x = cx + ((vx - vy) / viewW) * (usableW * 0.5);
+    const y = topPad + ((vx + vy) / (viewW + viewH)) * usableH;
     return { x, y };
   }
 
   render(nowMs: number): void {
-    if (!this.store.getState().showMiniMap) return;
-    // Throttle mini-map redraws to ~10Hz unless actively dragging
+    const state = this.store.getState();
+    if (state.appView !== 'PLAYING' || !state.showMiniMap) return;
     if (!this.dragging && nowMs - this.lastDrawMs < 100) return;
     this.lastDrawMs = nowMs;
 
     const ctx = this.ctx;
     const map = this.store.map;
+    const rot = state.mapRotation;
+    const { viewW, viewH } = getViewDimensions(map.width, map.height, rot);
+
     ctx.clearRect(0, 0, this.cssW, this.cssH);
 
     // Classic dark-emerald radar well
     ctx.fillStyle = '#0d1d11';
     ctx.fillRect(0, 0, this.cssW, this.cssH);
 
-    // Sample every 2 tiles for ultra-fast mobile rendering
     const step = map.width >= 50 ? 2 : 1;
     const dotSize = step === 2 ? 2.4 : 1.8;
 
@@ -144,7 +162,8 @@ export class MiniMap {
       for (let x = 0; x < map.width; x += step) {
         const tile = map.getTile(x, y);
         if (!tile) continue;
-        const pt = this.tileToMini(x, y);
+        const v = mapToViewFloat(x + 0.5, y + 0.5, map.width, map.height, rot);
+        const pt = this.viewToMini(v.x - 0.5, v.y - 0.5, viewW, viewH);
         if (tile.path) {
           ctx.fillStyle = '#cfc7b2';
         } else if (tile.exhibitId) {
@@ -156,10 +175,11 @@ export class MiniMap {
       }
     }
 
-    // Highlight exhibits outline & animals as bright dots
+    // Highlight animals as bright gold dots
     ctx.fillStyle = '#ffef78';
     for (const a of this.store.animals) {
-      const pt = this.tileToMini(a.x, a.y);
+      const v = mapToViewFloat(a.x, a.y, map.width, map.height, rot);
+      const pt = this.viewToMini(v.x - 0.5, v.y - 0.5, viewW, viewH);
       ctx.fillRect(pt.x - 1.2, pt.y - 1.2, 2.5, 2.5);
     }
 
@@ -168,20 +188,13 @@ export class MiniMap {
     const cam = this.store.camera;
     const tl = screenToWorld(0, 0, cam, vw, vh);
     const br = screenToWorld(vw, vh, cam, vw, vh);
-    const tlTile = worldToTileFloat(tl.x, tl.y);
-    const brTile = worldToTileFloat(br.x, br.y);
 
-    // Map world center + span directly to mini-map screen box
-    const centerWorldTile = worldToTileFloat(cam.x, cam.y - HALF_H);
-    const cPt = this.tileToMini(centerWorldTile.x, centerWorldTile.y);
-    const worldSpanX = (br.x - tl.x) / (HALF_W * map.width);
-    const worldSpanY = (br.y - tl.y) / (HALF_H * (map.width + map.height));
+    const centerViewTile = worldToTileFloat(cam.x, cam.y - HALF_H);
+    const cPt = this.viewToMini(centerViewTile.x, centerViewTile.y, viewW, viewH);
+    const worldSpanX = (br.x - tl.x) / (HALF_W * viewW);
+    const worldSpanY = (br.y - tl.y) / (HALF_H * (viewW + viewH));
     const rectW = Math.max(12, Math.min(this.cssW - 6, worldSpanX * (this.cssW - 12)));
     const rectH = Math.max(8, Math.min(this.cssH - 6, worldSpanY * (this.cssH - 12)));
-
-    // Keep unused references clean
-    void tlTile;
-    void brTile;
 
     ctx.strokeStyle = '#fff5b8';
     ctx.lineWidth = 1.4;

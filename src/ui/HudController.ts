@@ -275,11 +275,13 @@ export class HudController {
   private renderMapControls(state: GameState): string {
     return `
       <aside class="zt-map-controls" aria-label="Map Controls">
-        <button type="button" id="btn-zoom-in" class="zt-map-btn" data-action="zoom-in" aria-label="Zoom In">${ICONS.plus}</button>
-        <button type="button" id="btn-zoom-out" class="zt-map-btn" data-action="zoom-out" aria-label="Zoom Out">${ICONS.minus}</button>
+        <button type="button" id="btn-zoom-in" class="zt-map-btn" data-action="zoom-in" aria-label="Zoom In" title="Zoom In">${ICONS.plus}</button>
+        <button type="button" id="btn-zoom-out" class="zt-map-btn" data-action="zoom-out" aria-label="Zoom Out" title="Zoom Out">${ICONS.minus}</button>
+        <button type="button" id="btn-rotate-ccw" class="zt-map-btn" data-action="rotate-ccw" aria-label="Rotate Map Left" title="Rotate Map Left (Q)">${ICONS.rotateLeft}</button>
+        <button type="button" id="btn-rotate-cw" class="zt-map-btn" data-action="rotate-cw" aria-label="Rotate Map Right" title="Rotate Map Right (E)">${ICONS.rotateRight}</button>
         <button type="button" id="btn-minimap-toggle" class="zt-map-btn ${state.showMiniMap ? 'active' : ''}" data-action="toggle-minimap" aria-label="Toggle Mini-Map" title="Toggle Mini-Map">${ICONS.map}</button>
-        <button type="button" id="btn-grid-toggle" class="zt-map-btn ${state.showGrid ? 'active' : ''}" data-action="toggle-grid" aria-label="Toggle Grid">${ICONS.grid}</button>
-        <button type="button" id="btn-center-home" class="zt-map-btn" data-action="center-home" aria-label="Center on Zoo Entrance">${ICONS.home}</button>
+        <button type="button" id="btn-grid-toggle" class="zt-map-btn ${state.showGrid ? 'active' : ''}" data-action="toggle-grid" aria-label="Toggle Grid" title="Toggle Grid">${ICONS.grid}</button>
+        <button type="button" id="btn-center-home" class="zt-map-btn" data-action="center-home" aria-label="Center on Zoo Entrance" title="Center on Zoo Entrance">${ICONS.home}</button>
       </aside>
     `;
   }
@@ -1457,6 +1459,12 @@ export class HudController {
         break;
       case 'zoom-out':
         this.store.adjustZoom(1 / 1.22);
+        break;
+      case 'rotate-ccw':
+        this.store.rotateMap(-1);
+        break;
+      case 'rotate-cw':
+        this.store.rotateMap(1);
         break;
       case 'toggle-grid':
         this.store.toggleGrid();

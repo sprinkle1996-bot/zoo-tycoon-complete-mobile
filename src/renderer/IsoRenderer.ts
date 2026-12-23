@@ -4,12 +4,19 @@ import { TERRAIN_MAP } from '../data/terrain';
 import { computeFenceRectSegments } from '../engine/ExhibitManager';
 import type { GameStore } from '../engine/GameStore';
 import {
+  edgeNeighborDelta,
   ELEV_STEP,
+  getViewDimensions,
   getVisibleTileBounds,
   HALF_H,
   HALF_W,
+  mapEdgeToViewEdge,
+  mapToViewFloat,
+  mapToViewTile,
   TILE_H,
   tileToWorld,
+  viewEdgeToMapEdge,
+  viewToMapTile,
 } from '../engine/IsoMath';
 import type { TileMap } from '../engine/TileMap';
 import type {
@@ -26,7 +33,7 @@ import type {
   StaffEntity,
   StaffRole,
 } from '../types/entities';
-import type { GameState } from '../types/game';
+import type { GameState, MapRotation } from '../types/game';
 import type { CardinalEdge, FenceSegment, TileCoord, TileData } from '../types/grid';
 import { SpriteCache } from './SpriteCache';
 
@@ -87,6 +94,8 @@ export class IsoRenderer {
     const map = store.map;
     const camera = store.camera;
     const state = store.getState();
+    const rot = state.mapRotation;
+    const { viewW, viewH } = getViewDimensions(map.width, map.height, rot);
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
@@ -102,9 +111,9 @@ export class IsoRenderer {
     ctx.translate(-camera.x, -camera.y);
     ctx.imageSmoothingEnabled = camera.zoom < 1.35;
 
-    this.drawMapBaseSkirt(ctx, map);
+    this.drawMapBaseSkirt(ctx, viewW, viewH);
 
-    const bounds = getVisibleTileBounds(camera, vw, vh, map.width, map.height);
+    const bounds = getVisibleTileBounds(camera, vw, vh, viewW, viewH);
     let visibleTiles = 0;
 
     const exhibitMap = new Map<string, ExhibitInfo>();
@@ -161,26 +170,43 @@ export class IsoRenderer {
     let entranceDrawn = false;
     let fountainDrawn = false;
 
+    const backNMapEdge = viewEdgeToMapEdge('n', rot);
+    const backWMapEdge = viewEdgeToMapEdge('w', rot);
+    const frontSMapEdge = viewEdgeToMapEdge('s', rot);
+    const frontEMapEdge = viewEdgeToMapEdge('e', rot);
+
     for (let sum = bounds.minSum; sum <= bounds.maxSum; sum++) {
       const xFromYMin = sum - bounds.maxY;
       const xFromYMax = sum - bounds.minY;
       const xFromDiffMin = Math.floor((sum + bounds.minDiff) * 0.5);
       const xFromDiffMax = Math.ceil((sum + bounds.maxDiff) * 0.5);
 
-      const startX = Math.max(bounds.minX, xFromYMin, xFromDiffMin);
-      const endX = Math.min(bounds.maxX, xFromYMax, xFromDiffMax);
+      const startVX = Math.max(bounds.minX, xFromYMin, xFromDiffMin);
+      const endVX = Math.min(bounds.maxX, xFromYMax, xFromDiffMax);
 
-      for (let x = startX; x <= endX; x++) {
-        const y = sum - x;
+      for (let vx = startVX; vx <= endVX; vx++) {
+        const vy = sum - vx;
+        const { x, y } = viewToMapTile(vx, vy, map.width, map.height, rot);
         const tile = map.getTile(x, y);
         if (!tile) continue;
 
-        const pos = tileToWorld(tile.x, tile.y, tile.elevation);
-        this.drawTileGround(ctx, map, tile, pos, state.showGrid, shimmerPhase, inspectedExhibitId);
+        const pos = tileToWorld(vx, vy, tile.elevation);
+        this.drawTileGround(
+          ctx,
+          map,
+          tile,
+          pos,
+          rot,
+          state.showGrid,
+          shimmerPhase,
+          inspectedExhibitId,
+        );
         visibleTiles++;
 
-        if (tile.edges.n) this.drawFenceEdge(ctx, pos, 'n', tile.edges.n, timeMs);
-        if (tile.edges.w) this.drawFenceEdge(ctx, pos, 'w', tile.edges.w, timeMs);
+        const edgeBackN = tile.edges[backNMapEdge];
+        if (edgeBackN) this.drawFenceEdge(ctx, pos, 'n', edgeBackN, timeMs);
+        const edgeBackW = tile.edges[backWMapEdge];
+        if (edgeBackW) this.drawFenceEdge(ctx, pos, 'w', edgeBackW, timeMs);
 
         const tileKey = `${x},${y}`;
 
@@ -189,7 +215,7 @@ export class IsoRenderer {
           for (const l of litters) this.drawLitter(ctx, pos, l);
         }
 
-        // Centerpiece Stone Park Fountain with animated sparkling water jet (photo-2.png signature!)
+        // Centerpiece Stone Park Fountain with animated sparkling water jet
         if (!fountainDrawn && fountainCoord && x === fountainCoord.x && y === fountainCoord.y) {
           this.drawPlazaFountain(ctx, pos, timeMs);
           fountainDrawn = true;
@@ -221,6 +247,8 @@ export class IsoRenderer {
             );
             this.drawAnimal(
               ctx,
+              map,
+              rot,
               a,
               tile.elevation,
               timeMs,
@@ -235,6 +263,8 @@ export class IsoRenderer {
           for (const g of gList) {
             this.drawPerson(
               ctx,
+              map,
+              rot,
               g.x,
               g.y,
               tile.elevation,
@@ -253,6 +283,8 @@ export class IsoRenderer {
             const cfg = STAFF_CATALOG[st.role];
             this.drawPerson(
               ctx,
+              map,
+              rot,
               st.x,
               st.y,
               tile.elevation,
@@ -265,32 +297,34 @@ export class IsoRenderer {
           }
         }
 
-        if (y === map.height - 1 && tile.edges.s) {
-          this.drawFenceEdge(ctx, pos, 's', tile.edges.s, timeMs);
+        if (vy === viewH - 1) {
+          const edgeFrontS = tile.edges[frontSMapEdge];
+          if (edgeFrontS) this.drawFenceEdge(ctx, pos, 's', edgeFrontS, timeMs);
         }
-        if (x === map.width - 1 && tile.edges.e) {
-          this.drawFenceEdge(ctx, pos, 'e', tile.edges.e, timeMs);
+        if (vx === viewW - 1) {
+          const edgeFrontE = tile.edges[frontEMapEdge];
+          if (edgeFrontE) this.drawFenceEdge(ctx, pos, 'e', edgeFrontE, timeMs);
         }
 
         if (!entranceDrawn && x === entrance.x && y === entrance.y) {
-          this.drawEntranceGate(ctx, tile);
+          this.drawEntranceGate(ctx, pos);
           entranceDrawn = true;
         }
       }
     }
 
     if (state.hoveredTile && !state.pendingPlacement) {
-      this.drawToolPreview(ctx, map, state, state.hoveredTile);
+      this.drawToolPreview(ctx, map, state, state.hoveredTile, rot);
     }
 
     if (state.pendingPlacement) {
-      this.drawPendingPlacement(ctx, map, state.pendingPlacement, timeMs);
+      this.drawPendingPlacement(ctx, map, state.pendingPlacement, rot, timeMs);
     }
 
     if (state.inspector?.kind === 'tile') {
       const sel = map.getTile(state.inspector.coord.x, state.inspector.coord.y);
       if (sel) {
-        this.drawSelectedTilePulse(ctx, sel, timeMs);
+        this.drawSelectedTilePulse(ctx, map, sel, rot, timeMs);
       }
     }
 
@@ -337,11 +371,11 @@ export class IsoRenderer {
     }
   }
 
-  private drawMapBaseSkirt(ctx: CanvasRenderingContext2D, map: TileMap): void {
+  private drawMapBaseSkirt(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
     const top = tileToWorld(0, 0, 0);
-    const right = tileToWorld(map.width - 1, 0, 0);
-    const bottom = tileToWorld(map.width - 1, map.height - 1, 0);
-    const left = tileToWorld(0, map.height - 1, 0);
+    const right = tileToWorld(viewW - 1, 0, 0);
+    const bottom = tileToWorld(viewW - 1, viewH - 1, 0);
+    const left = tileToWorld(0, viewH - 1, 0);
     const skirtDepth = 22;
 
     ctx.fillStyle = '#4a3624';
@@ -378,15 +412,20 @@ export class IsoRenderer {
     map: TileMap,
     tile: TileData,
     pos: { x: number; y: number },
+    rot: MapRotation,
     showGrid: boolean,
     shimmerPhase: number,
     inspectedExhibitId: string | null,
   ): void {
     const cfg = TERRAIN_MAP[tile.terrain];
+    const nDir = edgeNeighborDelta(viewEdgeToMapEdge('n', rot));
+    const eDir = edgeNeighborDelta(viewEdgeToMapEdge('e', rot));
+    const sDir = edgeNeighborDelta(viewEdgeToMapEdge('s', rot));
+    const wDir = edgeNeighborDelta(viewEdgeToMapEdge('w', rot));
 
     if (tile.elevation > 0) {
-      const southNeighbor = map.getTile(tile.x, tile.y + 1);
-      const eastNeighbor = map.getTile(tile.x + 1, tile.y);
+      const southNeighbor = map.getTile(tile.x + sDir.x, tile.y + sDir.y);
+      const eastNeighbor = map.getTile(tile.x + eDir.x, tile.y + eDir.y);
       const dropLeft = tile.elevation - (southNeighbor ? southNeighbor.elevation : 0);
       const dropRight = tile.elevation - (eastNeighbor ? eastNeighbor.elevation : 0);
 
@@ -420,8 +459,8 @@ export class IsoRenderer {
 
     // Soft feathered biome edge dithering where two different land terrains meet
     if (!cfg.isWater && !tile.path) {
-      const nTile = map.getTile(tile.x, tile.y - 1);
-      const wTile = map.getTile(tile.x - 1, tile.y);
+      const nTile = map.getTile(tile.x + nDir.x, tile.y + nDir.y);
+      const wTile = map.getTile(tile.x + wDir.x, tile.y + wDir.y);
       if (nTile && nTile.terrain !== tile.terrain && !TERRAIN_MAP[nTile.terrain].isWater) {
         ctx.fillStyle = TERRAIN_MAP[nTile.terrain].baseColor;
         for (let k = 1; k <= 5; k++) {
@@ -466,10 +505,10 @@ export class IsoRenderer {
       const pCfg = PATH_MAP[tile.path];
       ctx.strokeStyle = pCfg.edgeColor;
       ctx.lineWidth = 1.6;
-      const nHas = Boolean(map.getTile(tile.x, tile.y - 1)?.path);
-      const eHas = Boolean(map.getTile(tile.x + 1, tile.y)?.path);
-      const sHas = Boolean(map.getTile(tile.x, tile.y + 1)?.path);
-      const wHas = Boolean(map.getTile(tile.x - 1, tile.y)?.path);
+      const nHas = Boolean(map.getTile(tile.x + nDir.x, tile.y + nDir.y)?.path);
+      const eHas = Boolean(map.getTile(tile.x + eDir.x, tile.y + eDir.y)?.path);
+      const sHas = Boolean(map.getTile(tile.x + sDir.x, tile.y + sDir.y)?.path);
+      const wHas = Boolean(map.getTile(tile.x + wDir.x, tile.y + wDir.y)?.path);
 
       ctx.beginPath();
       if (!nHas) {
@@ -755,13 +794,16 @@ export class IsoRenderer {
 
   private drawAnimal(
     ctx: CanvasRenderingContext2D,
+    map: TileMap,
+    rot: MapRotation,
     animal: AnimalEntity,
     elevation: number,
     timeMs: number,
     isSelected: boolean,
     inLiveShow: boolean,
   ): void {
-    const pos = tileToWorld(animal.x - 0.5, animal.y - 0.5, elevation);
+    const v = mapToViewFloat(animal.x, animal.y, map.width, map.height, rot);
+    const pos = tileToWorld(v.x - 0.5, v.y - 0.5, elevation);
 
     if (isSelected) {
       this.drawSelectionRing(ctx, pos.x, pos.y + HALF_H, 18, timeMs);
@@ -819,6 +861,8 @@ export class IsoRenderer {
 
   private drawPerson(
     ctx: CanvasRenderingContext2D,
+    map: TileMap,
+    rot: MapRotation,
     gx: number,
     gy: number,
     elevation: number,
@@ -828,7 +872,8 @@ export class IsoRenderer {
     timeMs: number,
     isSelected: boolean,
   ): void {
-    const pos = tileToWorld(gx - 0.5, gy - 0.5, elevation);
+    const v = mapToViewFloat(gx, gy, map.width, map.height, rot);
+    const pos = tileToWorld(v.x - 0.5, v.y - 0.5, elevation);
     const walkBob = Math.abs(Math.sin(timeMs * 0.011 + gx * 3 + gy)) * 1.6;
     const cx = pos.x;
     const cy = pos.y + HALF_H - walkBob;
@@ -911,6 +956,7 @@ export class IsoRenderer {
     ctx: CanvasRenderingContext2D,
     map: TileMap,
     p: PendingPlacement,
+    rot: MapRotation,
     timeMs: number,
   ): void {
     const validFill = 'rgba(116, 224, 96, 0.28)';
@@ -929,7 +975,8 @@ export class IsoRenderer {
         for (let x = minX; x <= maxX; x++) {
           const t = map.getTile(x, y);
           if (!t) continue;
-          const pos = tileToWorld(x, y, t.elevation);
+          const v = mapToViewTile(x, y, map.width, map.height, rot);
+          const pos = tileToWorld(v.x, v.y, t.elevation);
           ctx.fillStyle = p.valid
             ? isTank
               ? 'rgba(52, 178, 228, 0.34)'
@@ -951,11 +998,13 @@ export class IsoRenderer {
       for (const s of segs) {
         const t = map.getTile(s.x, s.y);
         if (!t) continue;
-        const pos = tileToWorld(t.x, t.y, t.elevation);
+        const v = mapToViewTile(t.x, t.y, map.width, map.height, rot);
+        const pos = tileToWorld(v.x, v.y, t.elevation);
+        const visualEdge = mapEdgeToViewEdge(s.edge, rot);
         this.drawFenceEdge(
           ctx,
           pos,
-          s.edge,
+          visualEdge,
           {
             fenceId: p.itemId,
             health: p.valid ? 100 : 40,
@@ -971,7 +1020,8 @@ export class IsoRenderer {
 
     const tile = map.getTile(p.coord.x, p.coord.y);
     if (!tile) return;
-    const pos = tileToWorld(tile.x, tile.y, tile.elevation);
+    const vTile = mapToViewTile(tile.x, tile.y, map.width, map.height, rot);
+    const pos = tileToWorld(vTile.x, vTile.y, tile.elevation);
 
     ctx.fillStyle = p.valid ? validFill : badFill;
     ctx.strokeStyle = p.valid ? validStroke : badStroke;
@@ -1003,6 +1053,8 @@ export class IsoRenderer {
       const cfg = STAFF_CATALOG[p.itemId as StaffRole];
       this.drawPerson(
         ctx,
+        map,
+        rot,
         p.coord.x + 0.5,
         p.coord.y + 0.5,
         tile.elevation,
@@ -1016,8 +1068,7 @@ export class IsoRenderer {
     ctx.restore();
   }
 
-  private drawEntranceGate(ctx: CanvasRenderingContext2D, centerTile: TileData): void {
-    const pos = tileToWorld(centerTile.x, centerTile.y, centerTile.elevation);
+  private drawEntranceGate(ctx: CanvasRenderingContext2D, pos: { x: number; y: number }): void {
     const sprite = this.sprites.entranceGateSprite;
     ctx.drawImage(sprite, pos.x - sprite.width * 0.5, pos.y - sprite.height + TILE_H + 12);
   }
@@ -1027,6 +1078,7 @@ export class IsoRenderer {
     map: TileMap,
     state: GameState,
     coord: TileCoord,
+    rot: MapRotation,
   ): void {
     const tool = state.activeTool;
     let coords: TileCoord[] = [coord];
@@ -1053,7 +1105,8 @@ export class IsoRenderer {
     for (const c of coords) {
       const tile = map.getTile(c.x, c.y);
       if (!tile) continue;
-      const pos = tileToWorld(tile.x, tile.y, tile.elevation);
+      const v = mapToViewTile(tile.x, tile.y, map.width, map.height, rot);
+      const pos = tileToWorld(v.x, v.y, tile.elevation);
       const isTileInvalid = tile.isLocked && tool.kind !== 'pan';
       ctx.fillStyle = isTileInvalid ? 'rgba(220, 60, 60, 0.38)' : fill;
       ctx.strokeStyle = isTileInvalid ? '#ff6a6a' : stroke;
@@ -1072,10 +1125,13 @@ export class IsoRenderer {
 
   private drawSelectedTilePulse(
     ctx: CanvasRenderingContext2D,
+    map: TileMap,
     tile: TileData,
+    rot: MapRotation,
     timeMs: number,
   ): void {
-    const pos = tileToWorld(tile.x, tile.y, tile.elevation);
+    const v = mapToViewTile(tile.x, tile.y, map.width, map.height, rot);
+    const pos = tileToWorld(v.x, v.y, tile.elevation);
     const pulse = 0.65 + 0.35 * Math.sin(timeMs * 0.006);
 
     ctx.save();
