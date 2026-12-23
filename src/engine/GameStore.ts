@@ -30,15 +30,18 @@ import type {
   ActiveTool,
   AppView,
   BiomeTemplate,
+  BrushSize,
   CameraState,
   ConstructionSubTab,
   DockCategory,
   EnabledPacks,
   EnclosurePreset,
   ExhibitSubTab,
+  FloatingFeedback,
   GameSpeed,
   GameState,
   InspectorTarget,
+  LiveCostTooltip,
   MapRotation,
   OverlapCandidate,
   ResearchFundingLevel,
@@ -47,15 +50,18 @@ import type {
   ToastMessage,
   ZooAward,
 } from '../types/game';
-import type { TileCoord } from '../types/grid';
+import type { CardinalEdge, TileCoord } from '../types/grid';
 import {
   adjustTankWaterDepth,
+  analyzeFenceRemovalImpact,
+  autoPlaceExhibitGate,
   detectAndEvaluateExhibits,
   estimateFenceRectCost,
   estimateFenceSegmentsCost,
   placeFenceRect,
   placeFenceSegments,
   placeGateOnTile,
+  relocateOrPlaceGateOnEdge,
   repairAllExhibitFences,
   restoreExhibitPower,
 } from './ExhibitManager';
@@ -229,6 +235,7 @@ export class GameStore {
   scenery: PlacedScenery[] = [];
   buildings: PlacedBuilding[] = [];
   litter: LitterItem[] = [];
+  floatingFeedback: FloatingFeedback[] = [];
 
   private state: GameState;
   private listeners = new Set<StateListener>();
@@ -250,6 +257,8 @@ export class GameStore {
   private lastPickCycleIdx = 0;
   private exhibitsDirty = true;
   private toastSeq = 1;
+  private feedbackSeq = 1;
+  private bannerSeq = 1;
   private entitySeq = 1;
   private flattenReferenceElevation = 0;
 
@@ -278,9 +287,11 @@ export class GameStore {
     const ey = this.map.entranceCenter.y;
     const plazaY = this.map.fountainCenter?.y ?? ey - 10;
 
-    const addTree = (x: number, y: number, sceneryId: SceneryId) => {
+    const addTree = (x: number, y: number, sceneryId: SceneryId, allowExterior = false) => {
       const t = this.map.getTile(x, y);
-      if (!t || t.path || t.isLocked || TERRAIN_MAP[t.terrain].isWater) return;
+      if (!t || t.path || TERRAIN_MAP[t.terrain].isWater) return;
+      if (!allowExterior && t.isLocked) return;
+      if (allowExterior && (!t.isExterior || t.terrain === 'concrete')) return;
       if (this.scenery.some((s) => s.x === x && s.y === y)) return;
       this.scenery.push({ id: `scenery_${this.entitySeq++}`, sceneryId, x, y });
     };
@@ -300,7 +311,24 @@ export class GameStore {
         ? 'prehistoric_fern'
         : layout === 'arctic_tundra'
           ? 'glacier_rock'
-          : 'acacia_tree';
+          : layout === 'beach_resort_zoo' || layout === 'coastal_beach'
+            ? 'savannah_rock'
+            : 'acacia_tree';
+
+    // Decorate the unbuildable exterior border outside the concrete Zoo Perimeter Wall
+    for (let y = 0; y < this.map.height; y++) {
+      for (let x = 0; x < this.map.width; x++) {
+        const t = this.map.getTile(x, y);
+        if (!t || !t.isExterior || t.path || t.terrain === 'concrete') continue;
+        // Deterministic pleasant spacing along the exterior rim
+        const hash = (x * 37 + y * 91) % 11;
+        if (hash === 0 || hash === 4) {
+          addTree(x, y, primaryTree, true);
+        } else if (hash === 8) {
+          addTree(x, y, secondaryTree, true);
+        }
+      }
+    }
 
     // Frame the welcoming sandstone avenue & fountain plaza with biome-appropriate park trees
     addTree(ex - 3, ey - 3, primaryTree);
@@ -448,9 +476,13 @@ export class GameStore {
       constructionTab: 'terrain',
       exhibitTab: sc.pack === 'marineMania' && enabledPacks.marineMania ? 'tanks' : 'fences',
       animalPackTab: defaultPackTab,
+      adoptSex: 'M',
       enclosurePreset: 8,
       activeTool: { kind: 'pan' },
       pendingPlacement: null,
+      confirmModal: null,
+      bannerMessage: null,
+      liveCostTooltip: null,
       showGrid: false,
       showMiniMap: true,
       isMuted: false,
@@ -469,6 +501,8 @@ export class GameStore {
     this.state.appView = view;
     if (view !== 'PLAYING') {
       this.state.pendingPlacement = null;
+      this.state.confirmModal = null;
+      this.state.liveCostTooltip = null;
       this.state.inspector = null;
       this.state.followTarget = null;
       this.state.overlapCandidates = [];
@@ -495,6 +529,7 @@ export class GameStore {
     this.scenery = [];
     this.buildings = [];
     this.litter = [];
+    this.floatingFeedback = [];
     this.sim = new SimulationEngine();
     this.simAccumulator = 0;
     this.uiRefreshAccumulator = 0;
@@ -529,6 +564,7 @@ export class GameStore {
     this.scenery = [];
     this.buildings = [];
     this.litter = [];
+    this.floatingFeedback = [];
     this.sim = new SimulationEngine();
     this.simAccumulator = 0;
     this.uiRefreshAccumulator = 0;
@@ -581,6 +617,7 @@ export class GameStore {
       ...a,
       sex: a.sex ?? (idx % 2 === 0 ? 'M' : 'F'),
       energy: typeof a.energy === 'number' ? a.energy : 82,
+      fun: typeof a.fun === 'number' ? a.fun : 80,
       aiState: a.aiState ?? (a.isEgg ? 'Incubating' : a.isEscaped ? 'Escaped' : 'Walking'),
       isPregnant: Boolean(a.isPregnant),
       pregnancyProgress: typeof a.pregnancyProgress === 'number' ? a.pregnancyProgress : 0,
@@ -606,6 +643,7 @@ export class GameStore {
       };
     });
     this.litter = save.litter.map((l) => ({ ...l }));
+    this.floatingFeedback = [];
     this.guests = [];
     this.exhibits = [];
     this.sim = new SimulationEngine();
@@ -750,6 +788,38 @@ export class GameStore {
     }
   }
 
+  showBanner(text: string, tone: 'success' | 'alert' = 'success'): void {
+    this.state.bannerMessage = {
+      id: this.bannerSeq++,
+      text,
+      tone,
+      createdAt: performance.now(),
+    };
+    this.emit();
+  }
+
+  dismissBanner(): void {
+    if (!this.state.bannerMessage) return;
+    this.state.bannerMessage = null;
+    this.emit();
+  }
+
+  stepFloatingFeedback(dtSeconds: number): void {
+    if (this.floatingFeedback.length > 0) {
+      for (let i = this.floatingFeedback.length - 1; i >= 0; i--) {
+        const fb = this.floatingFeedback[i];
+        fb.age += dtSeconds;
+        if (fb.age >= fb.duration) {
+          this.floatingFeedback.splice(i, 1);
+        }
+      }
+    }
+    if (this.state.bannerMessage && performance.now() - this.state.bannerMessage.createdAt > 5600) {
+      this.state.bannerMessage = null;
+      this.emit();
+    }
+  }
+
   recomputeExhibits(): void {
     this.exhibits = detectAndEvaluateExhibits(
       this.map,
@@ -762,9 +832,43 @@ export class GameStore {
     this.refreshMetricsAndObjectives();
   }
 
+  /**
+   * Recomputes exhibit suitability and spawns floating green smiley faces (suitability improved)
+   * or red frown faces (suitability dropped) above affected animals — classic 2003 feedback!
+   */
+  recomputeExhibitsWithFeedback(): void {
+    const prevSuit = new Map<string, number>();
+    for (const a of this.animals) {
+      if (!a.isEscaped && !a.isEgg && a.exhibitId) {
+        prevSuit.set(a.id, a.suitability);
+      }
+    }
+
+    this.recomputeExhibits();
+
+    let spawned = 0;
+    for (const a of this.animals) {
+      const before = prevSuit.get(a.id);
+      if (before === undefined || !a.exhibitId) continue;
+      const delta = a.suitability - before;
+      if (Math.abs(delta) >= 1 && spawned < 16) {
+        this.floatingFeedback.push({
+          id: this.feedbackSeq++,
+          x: a.x,
+          y: a.y,
+          kind: delta > 0 ? 'happy' : 'sad',
+          age: 0,
+          duration: 1.85,
+        });
+        spawned++;
+      }
+    }
+  }
+
   stepSimulation(frameDtSeconds: number): void {
     if (this.state.appView !== 'PLAYING') return;
     const clampedDt = Math.min(frameDtSeconds, 0.1);
+    this.stepFloatingFeedback(clampedDt);
     this.simAccumulator += clampedDt;
 
     while (this.simAccumulator >= SIM_TICK_SECONDS) {
@@ -804,7 +908,8 @@ export class GameStore {
         onBirth: (speciesId, x, y, exhibitId) => {
           const cfg = ANIMAL_CATALOG[speciesId];
           const isEgg = Boolean(cfg?.hatchedFromEgg);
-          this.spawnAnimal(speciesId, x, y, exhibitId, !isEgg, isEgg);
+          const babySex: 'M' | 'F' = Math.random() < 0.5 ? 'M' : 'F';
+          this.spawnAnimal(speciesId, x, y, exhibitId, !isEgg, isEgg, babySex);
           let birthMsg = isEgg
             ? `A new ${cfg.name} egg was laid!`
             : `A baby ${cfg.name} was born!`;
@@ -812,6 +917,7 @@ export class GameStore {
             this.state.economy.cash += 500;
             birthMsg += ' (+$500 Conservation Grant!)';
           }
+          this.showBanner(birthMsg, 'success');
           this.notify(birthMsg, 'success');
           this.exhibitsDirty = true;
         },
@@ -1141,16 +1247,109 @@ export class GameStore {
     this.emit();
   }
 
+  setAdoptSex(sex: 'M' | 'F'): void {
+    if (this.state.adoptSex === sex) return;
+    this.state.adoptSex = sex;
+    this.emit();
+  }
+
+  setLiveCostTooltip(tooltip: LiveCostTooltip | null): void {
+    this.state.liveCostTooltip = tooltip;
+  }
+
+  estimateLiveToolTooltipForTile(coord: TileCoord): LiveCostTooltip | null {
+    const tool = this.state.activeTool;
+    const tile = this.map.getTile(coord.x, coord.y);
+    if (!tile) return null;
+
+    if (tool.kind === 'terrain') {
+      const est = this.map.estimateTerrainCost(coord.x, coord.y, tool.terrain, tool.brushSize);
+      if (est.count === 0) return null;
+      return {
+        x: coord.x + 0.5,
+        y: coord.y + 0.5,
+        text: `-$${est.cost.toLocaleString()}`,
+        tone: 'cost',
+      };
+    }
+    if (tool.kind === 'path') {
+      if (tile.isLocked || tile.isExterior || TERRAIN_MAP[tile.terrain].isWater) {
+        return { x: coord.x + 0.5, y: coord.y + 0.5, text: 'Blocked', tone: 'invalid' };
+      }
+      if (tile.path === tool.path) return null;
+      const pathCost =
+        tool.path === 'dirt_path'
+          ? 10
+          : tool.path === 'asphalt_path'
+            ? 15
+            : tool.path === 'brick_path'
+              ? 25
+              : 30;
+      return { x: coord.x + 0.5, y: coord.y + 0.5, text: `-$${pathCost}`, tone: 'cost' };
+    }
+    if (tool.kind === 'elevation') {
+      const coords = this.map.getBrushCoords(coord.x, coord.y, tool.brushSize);
+      const editable = coords.filter((c) => {
+        const t = this.map.getTile(c.x, c.y);
+        return t && !t.isLocked;
+      }).length;
+      if (editable === 0) return null;
+      return {
+        x: coord.x + 0.5,
+        y: coord.y + 0.5,
+        text: `-$${(editable * 15).toLocaleString()}`,
+        tone: 'cost',
+      };
+    }
+    if (tool.kind === 'bulldoze') {
+      const coords = this.map.getBrushCoords(coord.x, coord.y, tool.brushSize);
+      let refund = 0;
+      let clearTiles = 0;
+      for (const c of coords) {
+        const t = this.map.getTile(c.x, c.y);
+        if (!t || t.isLocked) continue;
+        const sc = this.scenery.find((s) => s.x === c.x && s.y === c.y);
+        if (sc) refund += Math.round((SCENERY_CATALOG[sc.sceneryId]?.cost ?? 40) * 0.4);
+        const b = this.buildings.find((item) => item.x === c.x && item.y === c.y);
+        if (b) refund += Math.round((BUILDING_CATALOG[b.buildingId]?.cost ?? 100) * 0.4);
+        const hasRemovableFence = (['n', 'e', 's', 'w'] as const).some(
+          (e) => t.edges[e] && !t.edges[e]!.isPerimeterWall,
+        );
+        if (hasRemovableFence || t.path || sc || b || t.terrain !== 'grass' || t.elevation !== 0) {
+          clearTiles++;
+        }
+      }
+      if (refund > 0) {
+        return {
+          x: coord.x + 0.5,
+          y: coord.y + 0.5,
+          text: `+$${refund.toLocaleString()}`,
+          tone: 'refund',
+        };
+      }
+      if (clearTiles > 0) {
+        return {
+          x: coord.x + 0.5,
+          y: coord.y + 0.5,
+          text: `-$${(clearTiles * 5).toLocaleString()}`,
+          tone: 'refund',
+        };
+      }
+    }
+    return null;
+  }
+
   setActiveTool(tool: ActiveTool): void {
     this.state.activeTool = tool;
     this.state.pendingPlacement = null;
+    this.state.liveCostTooltip = null;
     if (tool.kind !== 'pan') {
       this.state.inspector = null;
     }
     this.emit();
   }
 
-  setBrushSize(size: 1 | 2 | 3): void {
+  setBrushSize(size: BrushSize): void {
     const t = this.state.activeTool;
     if (t.kind === 'terrain' || t.kind === 'elevation' || t.kind === 'bulldoze') {
       this.state.activeTool = { ...t, brushSize: size };
@@ -1682,15 +1881,19 @@ export class GameStore {
     if (tool.kind === 'fence') {
       const fCfg = FENCE_CATALOG[tool.fenceId];
       if (fCfg.isGate) {
-        const hasFenceEdge = tile.edges.n || tile.edges.e || tile.edges.s || tile.edges.w;
+        const hasFenceEdge = (['n', 'e', 's', 'w'] as const).some(
+          (e) => tile.edges[e] && !tile.edges[e]!.isPerimeterWall && !tile.edges[e]!.isGate,
+        );
         pending = {
           kind: 'fence_gate',
           itemId: tool.fenceId,
-          label: fCfg.name,
+          label: fCfg.isTankWall ? 'Move / Place Tank Portal' : 'Move / Place Exhibit Gate',
           cost: fCfg.cost,
           coord,
           valid: Boolean(hasFenceEdge),
-          invalidReason: hasFenceEdge ? undefined : 'Tap a tile along an existing fence or tank wall.',
+          invalidReason: hasFenceEdge
+            ? undefined
+            : 'Tap directly on an exhibit fence or tank wall segment.',
         };
       } else {
         let start = coord;
@@ -1699,10 +1902,11 @@ export class GameStore {
         if (!end) {
           const preset = this.state.enclosurePreset;
           const size = typeof preset === 'number' ? preset : 6;
-          const maxStart = Math.max(1, this.map.width - 1 - size);
-          const maxStartY = Math.max(1, this.map.height - 1 - size);
-          const sx = Math.max(1, Math.min(maxStart, coord.x - Math.floor(size / 2)));
-          const sy = Math.max(1, Math.min(maxStartY, coord.y - Math.floor(size / 2)));
+          const minBound = 2;
+          const maxStart = Math.max(minBound, this.map.width - 2 - size);
+          const maxStartY = Math.max(minBound, this.map.height - 2 - size);
+          const sx = Math.max(minBound, Math.min(maxStart, coord.x - Math.floor(size / 2)));
+          const sy = Math.max(minBound, Math.min(maxStartY, coord.y - Math.floor(size / 2)));
           start = { x: sx, y: sy };
           end = { x: sx + size - 1, y: sy + size - 1 };
         }
@@ -1749,10 +1953,11 @@ export class GameStore {
         valid = true;
       }
 
+      const sexGlyph = this.state.adoptSex === 'M' ? '♂' : '♀';
       pending = {
         kind: 'animal',
         itemId: cfg.id,
-        label: cfg.hatchedFromEgg ? `${cfg.shortName} Egg` : cfg.name,
+        label: cfg.hatchedFromEgg ? `${cfg.shortName} Egg` : `${cfg.name} (${sexGlyph})`,
         cost: cfg.cost,
         coord,
         valid,
@@ -1785,7 +1990,9 @@ export class GameStore {
               ? 'Cannot place land scenery on water.'
               : tile.path
                 ? 'Cannot place scenery on a guest path.'
-                : undefined,
+                : tile.isExterior
+                  ? 'Stay inside the Zoo Perimeter Wall.'
+                  : undefined,
       };
     } else if (tool.kind === 'building') {
       const cfg = BUILDING_CATALOG[tool.buildingId];
@@ -1816,7 +2023,9 @@ export class GameStore {
               ? 'Place on dry land beside a path or tank.'
               : !allowOnPath && tile.path
                 ? 'Place beside paths rather than on top.'
-                : undefined,
+                : tile.isExterior
+                  ? 'Stay inside the Zoo Perimeter Wall.'
+                  : undefined,
       };
     } else if (tool.kind === 'staff') {
       const cfg = STAFF_CATALOG[tool.role];
@@ -1827,12 +2036,49 @@ export class GameStore {
         label: `Hire ${cfg.name}`,
         cost: cfg.hireCost,
         coord,
-        valid: !isWater,
-        invalidReason: isWater ? 'Place staff on dry land or walkways.' : undefined,
+        valid: !isWater && !tile.isExterior,
+        invalidReason: tile.isExterior
+          ? 'Place staff inside the Zoo Perimeter Wall.'
+          : isWater
+            ? 'Place staff on dry land or walkways.'
+            : undefined,
       };
     }
 
     this.state.pendingPlacement = pending;
+    this.emit();
+  }
+
+  /**
+   * Snaps the Move / Place Exhibit Gate tool directly to the nearest tapped fence edge.
+   */
+  stageGateAtEdge(edge: CanonicalFenceEdge): void {
+    const tool = this.state.activeTool;
+    if (tool.kind !== 'fence') return;
+    const fCfg = FENCE_CATALOG[tool.fenceId];
+    if (!fCfg.isGate) return;
+
+    const tile = this.map.getTile(edge.x, edge.y);
+    const seg = tile?.edges[edge.edge] ?? null;
+    const valid = Boolean(seg && !seg.isPerimeterWall && !seg.isGate);
+    const invalidReason = !seg
+      ? 'Tap directly on an existing exhibit fence or tank wall.'
+      : seg.isPerimeterWall
+        ? 'Cannot place an exhibit gate in the outer Zoo Perimeter Wall.'
+        : seg.isGate
+          ? 'A gate is already here — tap another fence section to move it.'
+          : undefined;
+
+    this.state.pendingPlacement = {
+      kind: 'fence_gate',
+      itemId: tool.fenceId,
+      label: fCfg.isTankWall ? 'Move / Place Tank Portal' : 'Move / Place Exhibit Gate',
+      cost: fCfg.cost,
+      coord: { x: edge.x, y: edge.y },
+      edge: edge.edge,
+      valid,
+      invalidReason,
+    };
     this.emit();
   }
 
@@ -1889,6 +2135,10 @@ export class GameStore {
     } else {
       const tile = this.map.getTile(edge.x, edge.y);
       const existingSeg = tile?.edges[edge.edge] ?? null;
+      if (existingSeg?.isPerimeterWall) {
+        this.notify('The outer Zoo Perimeter Wall is already a permanent boundary.', 'info');
+        return;
+      }
       const shouldToggleRemove =
         existingSeg !== null &&
         !existingSeg.isGate &&
@@ -1954,7 +2204,91 @@ export class GameStore {
     this.emit();
   }
 
-  confirmPendingPlacement(): boolean {
+  private executeFenceSegmentsCommit(
+    segments: readonly StagedFenceEdge[],
+    fenceId: FenceId,
+    cost: number,
+  ): void {
+    const econ = this.state.economy;
+    const fCfg = FENCE_CATALOG[fenceId];
+    const prevEnclosedKeys = new Set<string>();
+    for (const ex of this.exhibits) {
+      for (const k of ex.tileKeys) prevEnclosedKeys.add(k);
+    }
+
+    const { placed, removed } = placeFenceSegments(this.map, segments, fenceId);
+    if (!econ.unlimitedCash) econ.cash -= cost;
+    econ.totalSpentConstruction += cost;
+    econ.currentMonthLedger.constructionCosts += cost;
+    this.recomputeExhibits();
+
+    let newlyCompletedExhibit: ExhibitInfo | null = null;
+    let needsRecompute = false;
+    for (const ex of this.exhibits) {
+      let hasNewTile = false;
+      for (const k of ex.tileKeys) {
+        if (!prevEnclosedKeys.has(k)) {
+          hasNewTile = true;
+          break;
+        }
+      }
+      if (hasNewTile) {
+        newlyCompletedExhibit = ex;
+        if (fCfg.isTankWall && ex.isTank) {
+          const hasWater = ex.tiles.some((tc) => {
+            const t = this.map.getTile(tc.x, tc.y);
+            return t ? TERRAIN_MAP[t.terrain].isWater : false;
+          });
+          if (!hasWater) {
+            for (const tc of ex.tiles) {
+              const t = this.map.getTile(tc.x, tc.y);
+              if (t && !t.isLocked) {
+                if (t.path) t.path = null;
+                t.terrain = 'salt_water';
+                t.waterDepth = Math.max(t.waterDepth, 4);
+              }
+            }
+            needsRecompute = true;
+          }
+        }
+        // Automatically place an arched Exhibit Gate / Tank Portal when a new enclosure is closed!
+        if (!ex.hasGate && autoPlaceExhibitGate(this.map, ex)) {
+          needsRecompute = true;
+        }
+      }
+    }
+    if (needsRecompute) {
+      this.recomputeExhibits();
+      if (newlyCompletedExhibit) {
+        const sampleKey = newlyCompletedExhibit.tiles[0]
+          ? `${newlyCompletedExhibit.tiles[0].x},${newlyCompletedExhibit.tiles[0].y}`
+          : '';
+        newlyCompletedExhibit =
+          this.exhibits.find((e) => sampleKey && e.tileKeys.has(sampleKey)) ?? newlyCompletedExhibit;
+      }
+    }
+
+    if (newlyCompletedExhibit && placed > 0) {
+      this.state.confirmModal = {
+        kind: 'name_exhibit',
+        exhibitId: newlyCompletedExhibit.id,
+        defaultName: newlyCompletedExhibit.name,
+        isTank: newlyCompletedExhibit.isTank,
+      };
+      this.notify(
+        `${newlyCompletedExhibit.isTank ? 'Marine Tank' : 'Exhibit'} completed (${newlyCompletedExhibit.tiles.length} tiles) with automatic ${newlyCompletedExhibit.isTank ? 'Tank Portal' : 'Exhibit Gate'}!`,
+        'success',
+      );
+    } else if (placed > 0 && removed > 0) {
+      this.notify(`Updated fences (+${placed} / -${removed} segments).`, 'success');
+    } else if (removed > 0) {
+      this.notify(`Removed ${removed} fence segment${removed > 1 ? 's' : ''}.`, 'info');
+    } else {
+      this.notify(`Built ${placed} ${fCfg.shortName} segment${placed > 1 ? 's' : ''}!`, 'success');
+    }
+  }
+
+  confirmPendingPlacement(skipSafetyCheck = false): boolean {
     const p = this.state.pendingPlacement;
     if (!p) return false;
     if (!p.valid) {
@@ -1970,74 +2304,42 @@ export class GameStore {
 
     if (p.kind === 'fence_segments' && p.segments) {
       const fenceId = p.itemId as FenceId;
-      const fCfg = FENCE_CATALOG[fenceId];
+      const removeSegs = p.segments.filter((s) => s.remove);
+      if (!skipSafetyCheck && removeSegs.length > 0) {
+        const impact = analyzeFenceRemovalImpact(this.map, removeSegs, this.exhibits, this.animals);
+        if (impact.mergePair) {
+          this.state.confirmModal = {
+            kind: 'merge_exhibits',
+            exhibitAId: impact.mergePair.exhibitA.id,
+            exhibitAName: impact.mergePair.exhibitA.name,
+            exhibitBId: impact.mergePair.exhibitB.id,
+            exhibitBName: impact.mergePair.exhibitB.name,
+            pendingAction: 'segments',
+            segments: p.segments.map((s) => ({ ...s })),
+            fenceId,
+          };
+          this.emit();
+          return false;
+        }
+        if (impact.escapeAnimalCount > 0) {
+          this.state.confirmModal = {
+            kind: 'escape_warning',
+            exhibitNames: impact.escapeExhibits.map((e) => e.name),
+            animalCount: impact.escapeAnimalCount,
+            pendingAction: 'segments',
+            segments: p.segments.map((s) => ({ ...s })),
+            fenceId,
+          };
+          this.emit();
+          return false;
+        }
+      }
+      this.executeFenceSegmentsCommit(p.segments, fenceId, p.cost);
+    } else if (p.kind === 'fence_rect' && p.endCoord) {
       const prevEnclosedKeys = new Set<string>();
       for (const ex of this.exhibits) {
         for (const k of ex.tileKeys) prevEnclosedKeys.add(k);
       }
-
-      const { placed, removed } = placeFenceSegments(this.map, p.segments, fenceId);
-      if (!econ.unlimitedCash) econ.cash -= p.cost;
-      econ.totalSpentConstruction += p.cost;
-      this.recomputeExhibits();
-
-      // If a newly enclosed Tank Wall loop has no water yet, auto-fill it with Salt Water!
-      let newlyCompletedExhibit: ExhibitInfo | null = null;
-      let filledTank = false;
-      for (const ex of this.exhibits) {
-        let hasNewTile = false;
-        for (const k of ex.tileKeys) {
-          if (!prevEnclosedKeys.has(k)) {
-            hasNewTile = true;
-            break;
-          }
-        }
-        if (hasNewTile) {
-          newlyCompletedExhibit = ex;
-          if (fCfg.isTankWall && ex.isTank) {
-            const hasWater = ex.tiles.some((tc) => {
-              const t = this.map.getTile(tc.x, tc.y);
-              return t ? TERRAIN_MAP[t.terrain].isWater : false;
-            });
-            if (!hasWater) {
-              for (const tc of ex.tiles) {
-                const t = this.map.getTile(tc.x, tc.y);
-                if (t && !t.isLocked) {
-                  if (t.path) t.path = null;
-                  t.terrain = 'salt_water';
-                  t.waterDepth = Math.max(t.waterDepth, 4);
-                }
-              }
-              filledTank = true;
-            }
-          }
-        }
-      }
-      if (filledTank) {
-        this.recomputeExhibits();
-      }
-
-      if (newlyCompletedExhibit && placed > 0) {
-        const gateHint = newlyCompletedExhibit.hasGate
-          ? 'ready for animals!'
-          : fCfg.isTankWall
-            ? 'add a Tank Portal & marine animals!'
-            : 'add an Exhibit Gate & animals!';
-        this.notify(
-          `${newlyCompletedExhibit.isTank ? 'Marine Tank' : 'Exhibit'} completed (${newlyCompletedExhibit.tiles.length} tiles) — ${gateHint}`,
-          'success',
-        );
-      } else if (placed > 0 && removed > 0) {
-        this.notify(`Updated fences (+${placed} / -${removed} segments).`, 'success');
-      } else if (removed > 0) {
-        this.notify(`Removed ${removed} fence segment${removed > 1 ? 's' : ''}.`, 'info');
-      } else {
-        this.notify(
-          `Built ${placed} ${fCfg.shortName} segment${placed > 1 ? 's' : ''}!`,
-          'success',
-        );
-      }
-    } else if (p.kind === 'fence_rect' && p.endCoord) {
       placeFenceRect(
         this.map,
         p.coord.x,
@@ -2050,32 +2352,87 @@ export class GameStore {
       econ.totalSpentConstruction += p.cost;
       econ.currentMonthLedger.constructionCosts += p.cost;
       this.recomputeExhibits();
+
+      const newEx = this.exhibits.find((ex) => {
+        for (const k of ex.tileKeys) {
+          if (!prevEnclosedKeys.has(k)) return true;
+        }
+        return false;
+      });
+      if (newEx) {
+        if (!newEx.hasGate && autoPlaceExhibitGate(this.map, newEx)) {
+          this.recomputeExhibits();
+        }
+        const refreshed =
+          this.exhibits.find((e) => newEx.tiles[0] && e.tileKeys.has(`${newEx.tiles[0].x},${newEx.tiles[0].y}`)) ??
+          newEx;
+        this.state.confirmModal = {
+          kind: 'name_exhibit',
+          exhibitId: refreshed.id,
+          defaultName: refreshed.name,
+          isTank: refreshed.isTank,
+        };
+      }
       this.notify(`Built ${p.label}!`, 'success');
     } else if (p.kind === 'fence_gate') {
       const gateId = p.itemId === 'tank_portal' ? 'tank_portal' : 'exhibit_gate';
-      const ok = placeGateOnTile(this.map, p.coord.x, p.coord.y, gateId);
-      if (!ok) {
-        this.notify('No fence edge found on this tile.', 'warning');
-        return false;
+      if (p.edge) {
+        const res = relocateOrPlaceGateOnEdge(
+          this.map,
+          p.coord.x,
+          p.coord.y,
+          p.edge,
+          gateId,
+          this.exhibits,
+        );
+        if (!res.ok) {
+          this.notify(res.reason ?? 'Could not place gate on this edge.', 'warning');
+          return false;
+        }
+        if (!econ.unlimitedCash) econ.cash -= p.cost;
+        econ.totalSpentConstruction += p.cost;
+        econ.currentMonthLedger.constructionCosts += p.cost;
+        this.recomputeExhibits();
+        this.notify(
+          res.relocated
+            ? `Moved ${gateId === 'tank_portal' ? 'Tank Portal' : 'Exhibit Gate'}${res.exhibitName ? ` on ${res.exhibitName}` : ''}!`
+            : `Placed ${p.label}!`,
+          'success',
+        );
+      } else {
+        const ok = placeGateOnTile(this.map, p.coord.x, p.coord.y, gateId);
+        if (!ok) {
+          this.notify('No fence edge found on this tile.', 'warning');
+          return false;
+        }
+        if (!econ.unlimitedCash) econ.cash -= p.cost;
+        econ.totalSpentConstruction += p.cost;
+        econ.currentMonthLedger.constructionCosts += p.cost;
+        this.recomputeExhibits();
+        this.notify(`Placed ${p.label}!`, 'success');
       }
-      if (!econ.unlimitedCash) econ.cash -= p.cost;
-      econ.totalSpentConstruction += p.cost;
-      econ.currentMonthLedger.constructionCosts += p.cost;
-      this.recomputeExhibits();
-      this.notify(`Placed ${p.label}!`, 'success');
     } else if (p.kind === 'animal') {
       const tile = this.map.getTile(p.coord.x, p.coord.y);
       const speciesId = p.itemId as AnimalId;
       const cfg = ANIMAL_CATALOG[speciesId];
       const startsAsEgg = Boolean(cfg.hatchedFromEgg);
-      this.spawnAnimal(speciesId, p.coord.x + 0.5, p.coord.y + 0.5, tile?.exhibitId ?? null, false, startsAsEgg);
+      this.spawnAnimal(
+        speciesId,
+        p.coord.x + 0.5,
+        p.coord.y + 0.5,
+        tile?.exhibitId ?? null,
+        false,
+        startsAsEgg,
+        this.state.adoptSex,
+      );
       if (!econ.unlimitedCash) econ.cash -= p.cost;
       econ.currentMonthLedger.constructionCosts += p.cost;
       this.recomputeExhibits();
+      const sexLabel = this.state.adoptSex === 'M' ? 'Male' : 'Female';
       this.notify(
         startsAsEgg
           ? `Placed ${cfg.shortName} Egg! Hire a Dino Scientist to hatch it.`
-          : `Adopted ${cfg.name}!`,
+          : `Adopted ${sexLabel} ${cfg.name}!`,
         'success',
       );
     } else if (p.kind === 'scenery') {
@@ -2088,7 +2445,7 @@ export class GameStore {
       if (!econ.unlimitedCash) econ.cash -= p.cost;
       econ.totalSpentConstruction += p.cost;
       econ.currentMonthLedger.constructionCosts += p.cost;
-      this.recomputeExhibits();
+      this.recomputeExhibitsWithFeedback();
     } else if (p.kind === 'building') {
       const bId = p.itemId as BuildingId;
       this.buildings.push({
@@ -2137,6 +2494,42 @@ export class GameStore {
     return true;
   }
 
+  resolveConfirmModal(confirm: boolean, customName?: string): void {
+    const modal = this.state.confirmModal;
+    if (!modal) return;
+    this.state.confirmModal = null;
+
+    if (modal.kind === 'name_exhibit') {
+      if (confirm && customName && customName.trim()) {
+        this.renameExhibit(modal.exhibitId, customName.trim());
+        return;
+      }
+      this.emit();
+      return;
+    }
+
+    if (!confirm) {
+      this.emit();
+      return;
+    }
+
+    if (modal.pendingAction === 'segments' && modal.segments && modal.fenceId) {
+      const est = estimateFenceSegmentsCost(this.map, modal.segments, modal.fenceId);
+      this.executeFenceSegmentsCommit(modal.segments, modal.fenceId, est.cost);
+      this.state.pendingPlacement = null;
+      this.state.hasUnsavedChanges = true;
+      if (modal.kind === 'merge_exhibits') {
+        this.notify(`Merged ${modal.exhibitAName} and ${modal.exhibitBName}!`, 'success');
+      }
+      this.emit();
+    } else if (modal.pendingAction === 'bulldoze' && modal.bulldozeCoord && modal.bulldozeBrush) {
+      this.executeBulldozeAt(modal.bulldozeCoord, modal.bulldozeBrush, true);
+      if (modal.kind === 'merge_exhibits') {
+        this.notify(`Merged ${modal.exhibitAName} and ${modal.exhibitBName}!`, 'success');
+      }
+    }
+  }
+
   private spawnAnimal(
     speciesId: AnimalId,
     x: number,
@@ -2144,13 +2537,13 @@ export class GameStore {
     exhibitId: string | null,
     isBaby: boolean,
     isEgg: boolean,
+    forcedSex?: 'M' | 'F',
   ): void {
     const id = `animal_${this.entitySeq++}`;
     const cfg = ANIMAL_CATALOG[speciesId];
     const sameSpeciesCount = this.animals.filter((a) => a.speciesId === speciesId).length;
     const name = `${cfg.name} ${sameSpeciesCount + 1}`;
-    // Alternate sex cleanly per species so adopting 2 of any species yields a M/F pair!
-    const sex: 'M' | 'F' = sameSpeciesCount % 2 === 0 ? 'M' : 'F';
+    const sex: 'M' | 'F' = forcedSex ?? (sameSpeciesCount % 2 === 0 ? 'M' : 'F');
     this.animals.push({
       id,
       speciesId,
@@ -2169,6 +2562,7 @@ export class GameStore {
       suitability: 60,
       privacy: 84,
       energy: 88,
+      fun: 82,
       aiState: isEgg ? 'Incubating' : !exhibitId ? 'Escaped' : cfg.requiresTank ? 'Swimming' : 'Walking',
       ageMonths: isBaby || isEgg ? 0 : 6,
       isBaby,
@@ -2720,6 +3114,84 @@ export class GameStore {
     }
   }
 
+  private executeBulldozeAt(coord: TileCoord, brushSize: BrushSize, skipSafetyCheck: boolean): boolean {
+    const econ = this.state.economy;
+    const coords = this.map.getBrushCoords(coord.x, coord.y, brushSize);
+
+    if (!skipSafetyCheck) {
+      const edgesToRemove: { x: number; y: number; edge: CardinalEdge }[] = [];
+      for (const c of coords) {
+        const tile = this.map.getTile(c.x, c.y);
+        if (!tile || tile.isLocked) continue;
+        for (const e of ['n', 'e', 's', 'w'] as const) {
+          const seg = tile.edges[e];
+          if (seg && !seg.isPerimeterWall) {
+            edgesToRemove.push({ x: c.x, y: c.y, edge: e });
+          }
+        }
+      }
+      if (edgesToRemove.length > 0) {
+        const impact = analyzeFenceRemovalImpact(this.map, edgesToRemove, this.exhibits, this.animals);
+        if (impact.mergePair) {
+          this.state.confirmModal = {
+            kind: 'merge_exhibits',
+            exhibitAId: impact.mergePair.exhibitA.id,
+            exhibitAName: impact.mergePair.exhibitA.name,
+            exhibitBId: impact.mergePair.exhibitB.id,
+            exhibitBName: impact.mergePair.exhibitB.name,
+            pendingAction: 'bulldoze',
+            bulldozeCoord: { ...coord },
+            bulldozeBrush: brushSize,
+          };
+          this.emit();
+          return false;
+        }
+        if (impact.escapeAnimalCount > 0) {
+          this.state.confirmModal = {
+            kind: 'escape_warning',
+            exhibitNames: impact.escapeExhibits.map((e) => e.name),
+            animalCount: impact.escapeAnimalCount,
+            pendingAction: 'bulldoze',
+            bulldozeCoord: { ...coord },
+            bulldozeBrush: brushSize,
+          };
+          this.emit();
+          return false;
+        }
+      }
+    }
+
+    let didRemoveEntity = false;
+    let refund = 0;
+    for (const c of coords) {
+      const tile = this.map.getTile(c.x, c.y);
+      if (!tile || tile.isLocked) continue;
+      const sIdx = this.scenery.findIndex((s) => s.x === c.x && s.y === c.y);
+      if (sIdx >= 0) {
+        const removed = this.scenery.splice(sIdx, 1)[0];
+        refund += Math.round((SCENERY_CATALOG[removed.sceneryId]?.cost ?? 40) * 0.4);
+        didRemoveEntity = true;
+      }
+      const bIdx = this.buildings.findIndex((b) => b.x === c.x && b.y === c.y);
+      if (bIdx >= 0) {
+        const removed = this.buildings.splice(bIdx, 1)[0];
+        refund += Math.round((BUILDING_CATALOG[removed.buildingId]?.cost ?? 100) * 0.4);
+        didRemoveEntity = true;
+      }
+    }
+    const res = this.map.bulldoze(coord.x, coord.y, brushSize);
+    if (res.changed || didRemoveEntity) {
+      if (!econ.unlimitedCash) {
+        econ.cash = Math.max(0, econ.cash - res.cost + refund);
+      }
+      this.state.hasUnsavedChanges = true;
+      this.recomputeExhibitsWithFeedback();
+      this.emit();
+      return true;
+    }
+    return false;
+  }
+
   applyActiveToolAt(coord: TileCoord): boolean {
     const tool = this.state.activeTool;
     const econ = this.state.economy;
@@ -2735,8 +3207,9 @@ export class GameStore {
       if (res.changed) {
         if (!econ.unlimitedCash) econ.cash -= res.cost;
         econ.totalSpentConstruction += res.cost;
+        econ.currentMonthLedger.constructionCosts += res.cost;
         this.state.hasUnsavedChanges = true;
-        this.recomputeExhibits();
+        this.recomputeExhibitsWithFeedback();
         this.emit();
       }
       return res.changed;
@@ -2765,6 +3238,7 @@ export class GameStore {
       if (!res.changed) return false;
       if (!econ.unlimitedCash) econ.cash = Math.max(0, econ.cash - res.cost);
       econ.totalSpentConstruction += res.cost;
+      econ.currentMonthLedger.constructionCosts += res.cost;
       this.state.hasUnsavedChanges = true;
       this.emit();
       return true;
@@ -2786,36 +3260,16 @@ export class GameStore {
       if (res.changed) {
         if (!econ.unlimitedCash) econ.cash = Math.max(0, econ.cash - res.cost);
         econ.totalSpentConstruction += res.cost;
+        econ.currentMonthLedger.constructionCosts += res.cost;
         this.state.hasUnsavedChanges = true;
+        this.recomputeExhibitsWithFeedback();
         this.emit();
       }
       return res.changed;
     }
 
     if (tool.kind === 'bulldoze') {
-      let didRemoveEntity = false;
-      const coords = this.map.getBrushCoords(coord.x, coord.y, tool.brushSize);
-      for (const c of coords) {
-        const sIdx = this.scenery.findIndex((s) => s.x === c.x && s.y === c.y);
-        if (sIdx >= 0) {
-          this.scenery.splice(sIdx, 1);
-          didRemoveEntity = true;
-        }
-        const bIdx = this.buildings.findIndex((b) => b.x === c.x && b.y === c.y);
-        if (bIdx >= 0) {
-          this.buildings.splice(bIdx, 1);
-          didRemoveEntity = true;
-        }
-      }
-      const res = this.map.bulldoze(coord.x, coord.y, tool.brushSize);
-      if (res.changed || didRemoveEntity) {
-        if (!econ.unlimitedCash) econ.cash = Math.max(0, econ.cash - res.cost);
-        this.state.hasUnsavedChanges = true;
-        this.recomputeExhibits();
-        this.emit();
-        return true;
-      }
-      return false;
+      return this.executeBulldozeAt(coord, tool.brushSize, false);
     }
 
     return false;

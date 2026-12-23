@@ -148,6 +148,8 @@ export class HudController {
   private inspectorExpanded = false;
   private editingEntityName = false;
   private lastInspectorKey = '';
+  private lastConfirmModalKey = '';
+  private lastBrushSize: BrushSize = 1;
   private sheetDragStartY: number | null = null;
   private suppressSliderRender = false;
   private toastContainer: HTMLElement;
@@ -199,6 +201,7 @@ export class HudController {
       if (
         activeId === 'pause-zoom-slider' ||
         activeId === 'inspector-name-input' ||
+        activeId === 'confirm-exhibit-name-input' ||
         activeId === 'shop-price-slider' ||
         activeId === 'admission-price-slider'
       ) {
@@ -218,6 +221,14 @@ export class HudController {
         e.preventDefault();
         this.editingEntityName = false;
         this.render(this.store.getState());
+      }
+    } else if (el && el.id === 'confirm-exhibit-name-input') {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.store.resolveConfirmModal(true, el.value);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.store.resolveConfirmModal(false);
       }
     }
   };
@@ -363,16 +374,19 @@ export class HudController {
     this.canvas.classList.toggle('tool-active', state.activeTool.kind !== 'pan');
     const autoShowModal = state.scenario.status !== 'active' && !this.dismissedResultModal;
 
-    const modalHtml = this.showPauseModal
-      ? this.renderPauseModal(state)
-      : this.showOverviewModal
-        ? this.renderOverviewModal(state)
-        : this.showObjectivesModal || autoShowModal
-          ? this.renderObjectivesModal(state)
-          : '';
+    const modalHtml = state.confirmModal
+      ? this.renderConfirmModal(state)
+      : this.showPauseModal
+        ? this.renderPauseModal(state)
+        : this.showOverviewModal
+          ? this.renderOverviewModal(state)
+          : this.showObjectivesModal || autoShowModal
+            ? this.renderObjectivesModal(state)
+            : '';
 
     this.root.innerHTML = `
       ${this.renderTopBar(state)}
+      ${this.renderTopBanner(state)}
       ${this.renderMapControls(state)}
       <div class="zt-bottom-zone">
         ${this.renderOverlapPicker(state)}
@@ -381,6 +395,120 @@ export class HudController {
         ${this.renderBottomDock(state)}
       </div>
       ${modalHtml}
+    `;
+
+    const nextConfirmKey =
+      state.confirmModal?.kind === 'name_exhibit'
+        ? `name:${state.confirmModal.exhibitId}`
+        : state.confirmModal?.kind ?? '';
+    if (nextConfirmKey !== this.lastConfirmModalKey) {
+      this.lastConfirmModalKey = nextConfirmKey;
+      if (state.confirmModal?.kind === 'name_exhibit') {
+        window.setTimeout(() => {
+          const inp = document.getElementById('confirm-exhibit-name-input') as HTMLInputElement | null;
+          inp?.focus();
+          inp?.select();
+        }, 0);
+      }
+    }
+  }
+
+  private renderTopBanner(state: GameState): string {
+    const b = state.bannerMessage;
+    if (!b) return '';
+    return `
+      <div class="zt-top-banner-wrap">
+        <button
+          type="button"
+          id="zt-top-banner"
+          class="zt-top-banner ${b.tone}"
+          data-action="dismiss-banner"
+          role="status"
+          aria-live="polite"
+        >
+          <span class="zt-top-banner-text">${escapeHtml(b.text)}</span>
+          <span class="zt-top-banner-close" aria-hidden="true">${ICONS.close}</span>
+        </button>
+      </div>
+    `;
+  }
+
+  private renderConfirmModal(state: GameState): string {
+    const m = state.confirmModal;
+    if (!m) return '';
+
+    if (m.kind === 'name_exhibit') {
+      const gateNote = m.isTank
+        ? 'A Tank Portal was added automatically. Give your new marine tank a name:'
+        : 'An arched Exhibit Gate was placed automatically. Name your new exhibit (try "Xanadu"!):';
+      return `
+        <div class="zt-modal-backdrop" data-action="close-confirm-backdrop">
+          <div class="zt-modal zt-confirm-modal" id="confirm-modal" role="dialog" aria-modal="true" aria-label="Name New Exhibit">
+            <div class="zt-modal-head">
+              <h2>${m.isTank ? 'New Marine Tank!' : 'New Exhibit Completed!'}</h2>
+              <button type="button" class="zt-inspector-close" data-action="confirm-modal-cancel" aria-label="Keep Default Name">${ICONS.close}</button>
+            </div>
+            <p class="zt-modal-desc">${gateNote}</p>
+            <div class="zt-form-group">
+              <label class="zt-form-label" for="confirm-exhibit-name-input">Exhibit Name</label>
+              <input
+                type="text"
+                id="confirm-exhibit-name-input"
+                class="zt-text-input"
+                value="${escapeHtml(m.defaultName)}"
+                maxlength="32"
+                autocomplete="off"
+              />
+            </div>
+            <div class="zt-btn-row">
+              <button type="button" id="btn-confirm-modal-ok" class="zt-action-btn" data-action="confirm-modal-ok">Save Name</button>
+              <button type="button" id="btn-confirm-modal-cancel" class="zt-action-btn secondary" data-action="confirm-modal-cancel">Keep Default</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (m.kind === 'merge_exhibits') {
+      return `
+        <div class="zt-modal-backdrop" data-action="close-confirm-backdrop">
+          <div class="zt-modal zt-confirm-modal" id="confirm-modal" role="dialog" aria-modal="true" aria-label="Merge Exhibits">
+            <div class="zt-modal-head">
+              <h2>Merge Exhibits?</h2>
+              <button type="button" class="zt-inspector-close" data-action="confirm-modal-cancel" aria-label="Cancel">${ICONS.close}</button>
+            </div>
+            <p class="zt-modal-desc">
+              Merge <strong>${escapeHtml(m.exhibitAName)}</strong> with <strong>${escapeHtml(m.exhibitBName)}</strong>?
+              Removing this shared fence will combine both enclosures into a single exhibit.
+            </p>
+            <div class="zt-btn-row">
+              <button type="button" id="btn-confirm-modal-ok" class="zt-action-btn" data-action="confirm-modal-ok">Merge Exhibits</button>
+              <button type="button" id="btn-confirm-modal-cancel" class="zt-action-btn secondary" data-action="confirm-modal-cancel">Cancel</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="zt-modal-backdrop" data-action="close-confirm-backdrop">
+        <div class="zt-modal zt-confirm-modal danger" id="confirm-modal" role="dialog" aria-modal="true" aria-label="Escape Warning">
+          <div class="zt-modal-head">
+            <h2>Escape Warning!</h2>
+            <button type="button" class="zt-inspector-close" data-action="confirm-modal-cancel" aria-label="Cancel">${ICONS.close}</button>
+          </div>
+          <div class="zt-status-banner failed">
+            Breaching ${escapeHtml(m.exhibitNames.join(', '))} will allow ${m.animalCount} animal${m.animalCount === 1 ? '' : 's'} to escape!
+          </div>
+          <p class="zt-modal-desc">
+            Are you sure you want to remove this fence segment while animals are inside?
+          </p>
+          <div class="zt-btn-row">
+            <button type="button" id="btn-confirm-modal-ok" class="zt-action-btn danger" data-action="confirm-modal-ok">Remove Anyway</button>
+            <button type="button" id="btn-confirm-modal-cancel" class="zt-action-btn secondary" data-action="confirm-modal-cancel">Keep Fence</button>
+          </div>
+        </div>
+      </div>
     `;
   }
 
@@ -572,7 +700,7 @@ export class HudController {
       const cfg = FENCE_CATALOG[tool.fenceId];
       label = cfg.shortName;
       if (cfg.isGate) {
-        hint = 'Drag to pan · Tap fence edge';
+        hint = 'Tap any fence edge to move/place gate';
       } else {
         showEnclosurePresets = true;
         const p = state.enclosurePreset;
@@ -585,7 +713,10 @@ export class HudController {
       }
     } else if (tool.kind === 'animal') {
       const cfg = ANIMAL_CATALOG[tool.speciesId];
-      label = cfg.hatchedFromEgg ? `Place ${cfg.shortName} Egg` : `Adopt ${cfg.shortName}`;
+      const sexMark = state.adoptSex === 'M' ? '♂' : '♀';
+      label = cfg.hatchedFromEgg
+        ? `Place ${cfg.shortName} Egg`
+        : `Adopt ${cfg.shortName} (${sexMark})`;
       hint = cfg.requiresTank ? 'Drag pan · Tap inside Tank' : 'Drag pan · Tap in Exhibit';
     } else if (tool.kind === 'scenery') {
       const cfg = SCENERY_CATALOG[tool.sceneryId];
@@ -616,7 +747,7 @@ export class HudController {
     const brushHtml = hasBrush
       ? `
         <div class="zt-brush-group" role="group" aria-label="Brush Size">
-          ${([1, 2, 3] as const)
+          ${([1, 2, 3, 5] as const)
             .map(
               (sz) => `
             <button type="button" class="zt-brush-btn ${currentBrush === sz ? 'active' : ''}" data-action="set-brush" data-size="${sz}">${sz}×${sz}</button>
@@ -784,6 +915,7 @@ export class HudController {
                       ${meterBar('Hunger', a.hunger, 'hunger')}
                       ${meterBar('Thirst', a.thirst, 'thirst')}
                       ${meterBar('Health', a.health, 'health')}
+                      ${meterBar('Fun', a.fun ?? 80, 'happiness')}
                       ${meterBar('Privacy', a.privacy, 'suitability')}
                       ${meterBar('Energy', a.energy, 'star')}
                       ${cfg.trainableForShows ? meterBar('Show Training', a.trainingLevel, 'star') : ''}
@@ -1181,6 +1313,16 @@ export class HudController {
               <strong>${escapeHtml(shelterStatus)}</strong>
             </div>
             <div class="zt-breakdown-card">
+              <span>Shelter Capacity</span>
+              <strong class="${ex.animalIds.length > 0 && ex.animalIds.length > ex.shelterCapacity ? 'danger' : ex.shelterCapacity > 0 ? 'good' : 'warn'}">
+                ${ex.animalIds.length} / ${ex.shelterCapacity}
+              </strong>
+            </div>
+            <div class="zt-breakdown-card">
+              <span>Enrichment Toys</span>
+              <strong class="${ex.toyCount > 0 ? 'good' : ''}">${ex.toyCount} toy${ex.toyCount === 1 ? '' : 's'}</strong>
+            </div>
+            <div class="zt-breakdown-card">
               <span>Fence Integrity</span>
               <strong class="${ex.avgFenceHealth < 65 ? 'danger' : ex.avgFenceHealth < 90 ? 'warn' : 'good'}">
                 ${ex.avgFenceHealth}%${ex.damagedFenceCount > 0 ? ` (${ex.damagedFenceCount} dmg)` : ''}
@@ -1452,9 +1594,32 @@ export class HudController {
 
     if (dock === 'construction') {
       const sub = state.constructionTab;
+      const activeBrush: BrushSize =
+        state.activeTool.kind === 'terrain' ||
+        state.activeTool.kind === 'elevation' ||
+        state.activeTool.kind === 'bulldoze'
+          ? state.activeTool.brushSize
+          : this.lastBrushSize;
+      const brushBar =
+        sub === 'terrain' || sub === 'elevation'
+          ? `
+            <div class="zt-drawer-presets zt-drawer-brush-bar">
+              <span class="zt-preset-caption">Brush:</span>
+              <div class="zt-brush-group" role="group" aria-label="Terrain Brush Size">
+                ${([1, 2, 3, 5] as const)
+                  .map(
+                    (sz) =>
+                      `<button type="button" id="drawer-brush-${sz}" class="zt-brush-btn ${activeBrush === sz ? 'active' : ''}" data-action="set-brush" data-size="${sz}">${sz}×${sz}</button>`,
+                  )
+                  .join('')}
+              </div>
+            </div>
+          `
+          : '';
       let content = '';
       if (sub === 'terrain') {
         content = `
+          ${brushBar}
           <div class="zt-palette-strip" role="listbox" aria-label="Terrain Brushes">
             ${TERRAIN_LIST.map((t) => {
               const active =
@@ -1493,6 +1658,7 @@ export class HudController {
           { id: 'flatten', name: 'Flatten', icon: ICONS.flatten },
         ];
         content = `
+          ${brushBar}
           <div class="zt-palette-strip" role="listbox" aria-label="Elevation Tools">
             ${elevActions
               .map((a) => {
@@ -1573,7 +1739,7 @@ export class HudController {
               <button type="button" id="anipack-base" class="zt-subtab ${!filterEx && pack === 'base' ? 'active' : ''}" data-action="set-animal-pack" data-pack="base">Base (6)</button>
               ${
                 packs.dinoDigs
-                  ? `<button type="button" id="anipack-dinoDigs" class="zt-subtab ${!filterEx && pack === 'dinoDigs' ? 'active' : ''}" data-action="set-animal-pack" data-pack="dinoDigs">Dino Digs (4)</button>`
+                  ? `<button type="button" id="anipack-dinoDigs" class="zt-subtab ${!filterEx && pack === 'dinoDigs' ? 'active' : ''}" data-action="set-animal-pack" data-pack="dinoDigs">Dino (4)</button>`
                   : ''
               }
               ${
@@ -1582,7 +1748,13 @@ export class HudController {
                   : ''
               }
             </div>
-            <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
+            <div class="zt-drawer-header-right">
+              <div class="zt-sex-toggle" role="group" aria-label="Adopt Sex">
+                <button type="button" id="btn-adopt-male" class="zt-sex-btn male ${state.adoptSex === 'M' ? 'active' : ''}" data-action="set-adopt-sex" data-sex="M" title="Adopt Male">♂</button>
+                <button type="button" id="btn-adopt-female" class="zt-sex-btn female ${state.adoptSex === 'F' ? 'active' : ''}" data-action="set-adopt-sex" data-sex="F" title="Adopt Female">♀</button>
+              </div>
+              <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
+            </div>
           </div>
           ${filterBanner}
           <div class="zt-palette-strip" role="listbox" aria-label="Adoptable Species">
@@ -1592,17 +1764,34 @@ export class HudController {
                     .map((a) => {
                       const active =
                         state.activeTool.kind === 'animal' && state.activeTool.speciesId === a.id;
-                      const tag = a.hatchedFromEgg
-                        ? 'Egg · Elec.'
-                        : a.requiresTank
-                          ? `Depth ${a.minWaterDepth}+${a.trainableForShows ? ' · Show' : ''}`
-                          : a.biome.split('/')[0].trim();
+                      const biomeLabel = a.requiresTank
+                        ? `Salt D${a.minWaterDepth}+`
+                        : a.biome.split('/')[0].trim();
+                      const primaryTerrainKey = (Object.keys(a.terrainMix)[0] ??
+                        (a.requiresTank ? 'salt_water' : 'grass')) as keyof typeof TERRAIN_MAP;
+                      const biomeColor = TERRAIN_MAP[primaryTerrainKey]?.baseColor ?? '#6d984c';
+                      const favFolId = a.preferredFoliage[0];
+                      const favFolCfg = favFolId ? SCENERY_CATALOG[favFolId] : null;
+                      const favFolUrl = favFolId ? this.sprites.getSceneryThumbUrl(favFolId) : '';
                       const thumb = this.sprites.getAnimalThumbUrl(a.id);
                       return `
-                        <button type="button" id="animal-${a.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-animal" data-animal="${a.id}">
+                        <button type="button" id="animal-${a.id}" class="zt-swatch-card zt-animal-card ${active ? 'active' : ''}" data-action="select-animal" data-animal="${a.id}">
                           <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                           <span class="zt-swatch-name">${a.shortName}</span>
-                          <span class="zt-swatch-sub">${tag}</span>
+                          <span class="zt-animal-prefs">
+                            <span class="zt-pref-chip" title="Preferred Biome: ${a.biome}">
+                              <span class="zt-pref-dot" style="background:${biomeColor};"></span>
+                              <span>${biomeLabel}</span>
+                            </span>
+                            ${
+                              favFolCfg
+                                ? `<span class="zt-pref-chip" title="Favorite Foliage: ${favFolCfg.name}">
+                                     <img src="${favFolUrl}" alt="" class="zt-pref-foliage-img" />
+                                     <span>${favFolCfg.shortName}</span>
+                                   </span>`
+                                : ''
+                            }
+                          </span>
                           <span class="zt-swatch-cost">$${a.cost.toLocaleString()}</span>
                         </button>
                       `;
@@ -1642,6 +1831,7 @@ export class HudController {
                   <button type="button" id="fence-${f.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-fence" data-fence="${f.id}">
                     <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                     <span class="zt-swatch-name">${f.shortName}</span>
+                    ${f.isGate ? `<span class="zt-swatch-sub">Move / Place</span>` : ''}
                     <span class="zt-swatch-cost">$${f.cost}</span>
                   </button>
                 `;
@@ -1663,6 +1853,7 @@ export class HudController {
                   <button type="button" id="fence-${f.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-fence" data-fence="${f.id}">
                     <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                     <span class="zt-swatch-name">${f.shortName}</span>
+                    ${f.isGate ? `<span class="zt-swatch-sub">Move Portal</span>` : ''}
                     <span class="zt-swatch-cost">$${f.cost}</span>
                   </button>
                 `;
@@ -1685,7 +1876,14 @@ export class HudController {
           </div>
         `;
       } else {
-        const kind = sub === 'foliage' ? 'foliage' : sub === 'rocks' ? 'rock' : 'shelter';
+        const kind =
+          sub === 'foliage'
+            ? 'foliage'
+            : sub === 'rocks'
+              ? 'rock'
+              : sub === 'toys'
+                ? 'toy'
+                : 'shelter';
         const items = ALL_SCENERY.filter((s) => s.kind === kind && packs[s.pack]);
         content = `
           <div class="zt-palette-strip" role="listbox" aria-label="Exhibit Scenery">
@@ -1694,10 +1892,17 @@ export class HudController {
                 const active =
                   state.activeTool.kind === 'scenery' && state.activeTool.sceneryId === s.id;
                 const thumb = this.sprites.getSceneryThumbUrl(s.id);
+                const subTag =
+                  s.kind === 'shelter'
+                    ? `<span class="zt-swatch-sub">Cap: ${s.capacity ?? 2}</span>`
+                    : s.kind === 'toy'
+                      ? `<span class="zt-swatch-sub">Fun +</span>`
+                      : '';
                 return `
                   <button type="button" id="scenery-${s.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-scenery" data-scenery="${s.id}">
                     <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                     <span class="zt-swatch-name">${s.shortName}</span>
+                    ${subTag}
                     <span class="zt-swatch-cost">$${s.cost}</span>
                   </button>
                 `;
@@ -1720,6 +1925,7 @@ export class HudController {
               <button type="button" id="exsub-foliage" class="zt-subtab ${sub === 'foliage' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="foliage">Foliage</button>
               <button type="button" id="exsub-rocks" class="zt-subtab ${sub === 'rocks' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="rocks">Rocks</button>
               <button type="button" id="exsub-shelters" class="zt-subtab ${sub === 'shelters' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="shelters">Shelters</button>
+              <button type="button" id="exsub-toys" class="zt-subtab ${sub === 'toys' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="toys">Toys</button>
             </div>
             <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
           </div>
@@ -2472,9 +2678,31 @@ export class HudController {
       return;
     }
 
+    if (action === 'close-confirm-backdrop') {
+      if (e.target === target) {
+        this.store.resolveConfirmModal(false);
+      }
+      return;
+    }
+
     this.sound.playClick();
 
     switch (action) {
+      case 'dismiss-banner':
+        this.store.dismissBanner();
+        break;
+      case 'confirm-modal-ok': {
+        const inp = document.getElementById('confirm-exhibit-name-input') as HTMLInputElement | null;
+        this.store.resolveConfirmModal(true, inp?.value);
+        this.sound.playPlace();
+        break;
+      }
+      case 'confirm-modal-cancel':
+        this.store.resolveConfirmModal(false);
+        break;
+      case 'set-adopt-sex':
+        this.store.setAdoptSex(target.dataset.sex === 'F' ? 'F' : 'M');
+        break;
       case 'open-overview': {
         const nextTab = (target.dataset.tab as OverviewTabId) || 'finances';
         this.showPauseModal = false;
@@ -2722,7 +2950,8 @@ export class HudController {
         const brushSize: BrushSize =
           curr.kind === 'terrain' || curr.kind === 'elevation' || curr.kind === 'bulldoze'
             ? curr.brushSize
-            : 1;
+            : this.lastBrushSize;
+        this.lastBrushSize = brushSize;
         this.store.setActiveTool({ kind: 'terrain', terrain, brushSize });
         break;
       }
@@ -2735,7 +2964,8 @@ export class HudController {
         const brushSize: BrushSize =
           curr.kind === 'terrain' || curr.kind === 'elevation' || curr.kind === 'bulldoze'
             ? curr.brushSize
-            : 1;
+            : this.lastBrushSize;
+        this.lastBrushSize = brushSize;
         this.store.setActiveTool({ kind: 'elevation', action: elev, brushSize });
         break;
       }
@@ -2768,9 +2998,25 @@ export class HudController {
       case 'cancel-placement':
         this.store.cancelPendingPlacement();
         break;
-      case 'set-brush':
-        this.store.setBrushSize(Number(target.dataset.size) as BrushSize);
+      case 'set-brush': {
+        const sz = Number(target.dataset.size) as BrushSize;
+        this.lastBrushSize = sz;
+        const st = this.store.getState();
+        if (
+          st.activeTool.kind === 'terrain' ||
+          st.activeTool.kind === 'elevation' ||
+          st.activeTool.kind === 'bulldoze'
+        ) {
+          this.store.setBrushSize(sz);
+        } else if (st.activeDock === 'construction' && st.constructionTab === 'terrain') {
+          this.store.setActiveTool({ kind: 'terrain', terrain: 'grass', brushSize: sz });
+        } else if (st.activeDock === 'construction' && st.constructionTab === 'elevation') {
+          this.store.setActiveTool({ kind: 'elevation', action: 'raise', brushSize: sz });
+        } else {
+          this.render(st);
+        }
         break;
+      }
       case 'set-pan':
         this.store.setActiveTool({ kind: 'pan' });
         break;

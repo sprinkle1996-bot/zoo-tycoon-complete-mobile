@@ -32,6 +32,7 @@ export interface FenceSegment {
   isGate?: boolean;
   isPowered?: boolean; // Dinosaur Digs electrified fences
   isTankWall?: boolean; // Marine Mania tank walls
+  isPerimeterWall?: boolean; // Outer Zoo Perimeter Wall (indestructible, valid exhibit boundary)
 }
 
 export interface TileEdges {
@@ -52,6 +53,7 @@ export interface TileData {
   exhibitId: string | null;
   isEntrance: boolean;
   isLocked: boolean; // Entrance / border tiles that cannot be bulldozed
+  isExterior?: boolean; // Decorative unbuildable exterior border outside the Zoo Perimeter Wall
   variant: number; // Deterministic 0..3 texture variant
 }
 

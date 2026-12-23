@@ -7,6 +7,7 @@ import type {
   PendingPlacement,
   SceneryId,
   StaffRole,
+  StagedFenceEdge,
 } from './entities';
 import type { PathType, TerrainType, TileCoord } from './grid';
 
@@ -42,11 +43,64 @@ export type DockCategory =
   | 'bulldoze';
 
 export type ConstructionSubTab = 'terrain' | 'paths' | 'elevation';
-export type ExhibitSubTab = 'fences' | 'tanks' | 'foliage' | 'rocks' | 'shelters';
+export type ExhibitSubTab = 'fences' | 'tanks' | 'foliage' | 'rocks' | 'shelters' | 'toys';
 
-export type BrushSize = 1 | 2 | 3;
+export type BrushSize = 1 | 2 | 3 | 5;
 export type ElevationAction = 'raise' | 'lower' | 'flatten';
 export type EnclosurePreset = 'single' | 'drag' | 6 | 8 | 10 | 12 | 14;
+
+export interface FloatingFeedback {
+  id: number;
+  x: number;
+  y: number;
+  kind: 'happy' | 'sad';
+  age: number;
+  duration: number;
+}
+
+export interface LiveCostTooltip {
+  x: number;
+  y: number;
+  text: string;
+  tone: 'cost' | 'refund' | 'invalid';
+}
+
+export type ConfirmModalState =
+  | {
+      kind: 'name_exhibit';
+      exhibitId: string;
+      defaultName: string;
+      isTank: boolean;
+    }
+  | {
+      kind: 'merge_exhibits';
+      exhibitAId: string;
+      exhibitAName: string;
+      exhibitBId: string;
+      exhibitBName: string;
+      pendingAction: 'segments' | 'bulldoze';
+      segments?: StagedFenceEdge[];
+      fenceId?: FenceId;
+      bulldozeCoord?: TileCoord;
+      bulldozeBrush?: BrushSize;
+    }
+  | {
+      kind: 'escape_warning';
+      exhibitNames: string[];
+      animalCount: number;
+      pendingAction: 'segments' | 'bulldoze';
+      segments?: StagedFenceEdge[];
+      fenceId?: FenceId;
+      bulldozeCoord?: TileCoord;
+      bulldozeBrush?: BrushSize;
+    };
+
+export interface TopBannerMessage {
+  id: number;
+  text: string;
+  tone: 'success' | 'alert';
+  createdAt: number;
+}
 
 export type ActiveTool =
   | { kind: 'pan' }
@@ -208,9 +262,13 @@ export interface GameState {
   constructionTab: ConstructionSubTab;
   exhibitTab: ExhibitSubTab;
   animalPackTab: ExpansionPack;
+  adoptSex: 'M' | 'F';
   enclosurePreset: EnclosurePreset;
   activeTool: ActiveTool;
   pendingPlacement: PendingPlacement | null;
+  confirmModal: ConfirmModalState | null;
+  bannerMessage: TopBannerMessage | null;
+  liveCostTooltip: LiveCostTooltip | null;
   showGrid: boolean;
   showMiniMap: boolean;
   isMuted: boolean;

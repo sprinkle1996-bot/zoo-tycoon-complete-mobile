@@ -87,7 +87,7 @@ export const DINO_SCENERY: readonly (SceneryConfig & { pack: 'dinoDigs' })[] = [
   },
   {
     id: 'dino_shelter',
-    name: 'Prehistoric Dino Shelter',
+    name: 'Large Dino Shelter',
     shortName: 'Dino Den',
     pack: 'dinoDigs',
     kind: 'shelter',
@@ -95,7 +95,8 @@ export const DINO_SCENERY: readonly (SceneryConfig & { pack: 'dinoDigs' })[] = [
     biome: 'Prehistoric',
     primaryColor: '#76614d',
     accentColor: '#364d2c',
-    description: 'Reinforced prehistoric cavern shelter built for large dinosaurs.',
+    capacity: 6,
+    description: 'Reinforced prehistoric cavern shelter built for large dinosaurs (Capacity: 6).',
   },
   {
     id: 'egg_incubator',

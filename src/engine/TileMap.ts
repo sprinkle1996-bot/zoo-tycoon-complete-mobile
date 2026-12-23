@@ -24,6 +24,8 @@ function hashVariant(x: number, y: number): number {
   return ((n ^ (n >>> 16)) >>> 0) % 4;
 }
 
+export const EXTERIOR_BORDER = 2;
+
 export class TileMap {
   width: number;
   height: number;
@@ -34,7 +36,7 @@ export class TileMap {
   constructor(width = 60, height = 60, layout: MapLayoutType = 'freeform') {
     this.width = width;
     this.height = height;
-    this.entranceCenter = { x: Math.floor(width / 2), y: height - 3 };
+    this.entranceCenter = { x: Math.floor(width / 2), y: height - EXTERIOR_BORDER - 1 };
     this.fountainCenter = null;
     this.tiles = new Array<TileData>(width * height);
     this.resetLayout(width, height, layout);
@@ -46,6 +48,15 @@ export class TileMap {
 
   inBounds(x: number, y: number): boolean {
     return x >= 0 && x < this.width && y >= 0 && y < this.height;
+  }
+
+  inPlayableBounds(x: number, y: number): boolean {
+    return (
+      x >= EXTERIOR_BORDER &&
+      x < this.width - EXTERIOR_BORDER &&
+      y >= EXTERIOR_BORDER &&
+      y < this.height - EXTERIOR_BORDER
+    );
   }
 
   getTile(x: number, y: number): TileData | null {
@@ -68,6 +79,7 @@ export class TileMap {
       wd?: number;
       en?: boolean;
       lk?: boolean;
+      ex?: boolean;
       n?: TileData['edges']['n'];
       e?: TileData['edges']['e'];
       s?: TileData['edges']['s'];
@@ -100,9 +112,40 @@ export class TileMap {
           exhibitId: null,
           isEntrance: Boolean(rec?.en),
           isLocked: Boolean(rec?.lk),
+          isExterior: Boolean(rec?.ex),
           variant: hashVariant(x, y),
         };
       }
+    }
+  }
+
+  /**
+   * Surrounds the playable zoo interior with a classic concrete/stone Zoo Perimeter Wall,
+   * leaving a 3-tile opening at the Zoo Entrance Gatehouse.
+   */
+  private buildZooPerimeterWall(): void {
+    const minX = EXTERIOR_BORDER;
+    const maxX = this.width - EXTERIOR_BORDER - 1;
+    const minY = EXTERIOR_BORDER;
+    const maxY = this.height - EXTERIOR_BORDER - 1;
+    const ex = this.entranceCenter.x;
+
+    const wallSeg = {
+      fenceId: 'concrete_wall',
+      health: 100,
+      isPerimeterWall: true,
+    } as const;
+
+    for (let x = minX; x <= maxX; x++) {
+      setSymmetricFence(this, x, minY, 'n', { ...wallSeg });
+      // Leave 3-tile archway opening at the Zoo Entrance
+      if (Math.abs(x - ex) > 1) {
+        setSymmetricFence(this, x, maxY, 's', { ...wallSeg });
+      }
+    }
+    for (let y = minY; y <= maxY; y++) {
+      setSymmetricFence(this, minX, y, 'w', { ...wallSeg });
+      setSymmetricFence(this, maxX, y, 'e', { ...wallSeg });
     }
   }
 
@@ -113,7 +156,7 @@ export class TileMap {
   resetLayout(width: number, height: number, layout: MapLayoutType): void {
     this.width = width;
     this.height = height;
-    this.entranceCenter = { x: Math.floor(width / 2), y: height - 3 };
+    this.entranceCenter = { x: Math.floor(width / 2), y: height - EXTERIOR_BORDER - 1 };
     this.tiles = new Array<TileData>(width * height);
 
     const baseTerrain: TerrainType =
@@ -127,19 +170,32 @@ export class TileMap {
               ? 'coniferous'
               : 'grass';
 
+    const exteriorTerrain: TerrainType =
+      layout === 'beach_resort_zoo' || layout === 'coastal_beach'
+        ? 'sand'
+        : layout === 'savannah_flats'
+          ? 'savannah'
+          : layout === 'arctic_tundra'
+            ? 'snow'
+            : layout === 'prehistoric_valley' || layout === 'small_dino_zoo'
+              ? 'coniferous'
+              : 'grass';
+
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
+        const isExterior = !this.inPlayableBounds(x, y);
         this.tiles[this.index(x, y)] = {
           x,
           y,
-          terrain: baseTerrain,
+          terrain: isExterior ? exteriorTerrain : baseTerrain,
           elevation: 0,
           path: null,
           waterDepth: 0,
           edges: { n: null, e: null, s: null, w: null },
           exhibitId: null,
           isEntrance: false,
-          isLocked: false,
+          isLocked: isExterior,
+          isExterior,
           variant: hashVariant(x, y),
         };
       }
@@ -148,7 +204,10 @@ export class TileMap {
     const ex = this.entranceCenter.x;
     const ey = this.entranceCenter.y;
 
-    // Concrete entry apron & locked Zoo Entrance gatehouse (3 tiles wide)
+    // Classic concrete/stone Zoo Perimeter Wall enclosing the playable zoo grounds
+    this.buildZooPerimeterWall();
+
+    // Concrete entry apron, exterior arrival plaza & locked Zoo Entrance gatehouse (3 tiles wide)
     for (let dy = -1; dy <= 2; dy++) {
       for (let dx = -3; dx <= 3; dx++) {
         const t = this.getTile(ex + dx, ey + dy);
@@ -160,6 +219,8 @@ export class TileMap {
         if (Math.abs(dx) <= 1 && dy === 0) {
           t.isEntrance = true;
           t.path = 'cobble_path';
+        } else if (Math.abs(dx) <= 1 && dy > 0) {
+          t.path = 'asphalt_path';
         }
       }
     }
@@ -193,8 +254,8 @@ export class TileMap {
         for (const dy of [0, 1]) {
           const rightTile = this.getTile(ex + dx, plazaY + dy);
           const leftTile = this.getTile(ex - dx, plazaY + dy);
-          if (rightTile) rightTile.path = 'cobble_path';
-          if (leftTile) leftTile.path = 'cobble_path';
+          if (rightTile && !rightTile.isLocked) rightTile.path = 'cobble_path';
+          if (leftTile && !leftTile.isLocked) leftTile.path = 'cobble_path';
         }
       }
       return;
@@ -560,7 +621,8 @@ export class TileMap {
       let didModify = false;
 
       for (const edge of edges) {
-        if (tile.edges[edge]) {
+        const seg = tile.edges[edge];
+        if (seg && !seg.isPerimeterWall) {
           setSymmetricFence(this, c.x, c.y, edge, null);
           didModify = true;
         }

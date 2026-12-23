@@ -268,6 +268,11 @@ export class SimulationEngine {
         }
       }
 
+      // 3b. Animal Fun / Enrichment need (satisfied by Enrichment Toys & Marine Props!)
+      const hasToys = Boolean(exhibit && (exhibit.toyCount > 0 || exhibit.hoopCount > 0));
+      const toyRecovery = hasToys ? 1.15 + Math.min(1.5, (exhibit?.toyCount ?? 0) * 0.45) : -0.32;
+      animal.fun = clamp((typeof animal.fun === 'number' ? animal.fun : 76) + toyRecovery * dt, 10, 100);
+
       // 4. Health logic (starving, dehydrated, dirty waste, or murky water)
       const wasteNearby = litter.filter(
         (l) => l.isAnimalWaste && Math.hypot(l.x - animal.x, l.y - animal.y) < 5,
@@ -280,15 +285,16 @@ export class SimulationEngine {
         animal.health = clamp(animal.health + dt * 0.14, 0, 100);
       }
 
-      // 5. Weighted Happiness (Suitability 38%, Hunger 17%, Thirst 13%, Health 14%, Privacy 10%, Energy 8%)
+      // 5. Weighted Happiness (Suitability 36%, Hunger 16%, Thirst 12%, Health 13%, Privacy 9%, Energy 7%, Fun 7%)
       const targetHappiness = animal.isEscaped
         ? 22
-        : animal.suitability * 0.38 +
-          animal.hunger * 0.17 +
-          animal.thirst * 0.13 +
-          animal.health * 0.14 +
-          animal.privacy * 0.1 +
-          animal.energy * 0.08;
+        : animal.suitability * 0.36 +
+          animal.hunger * 0.16 +
+          animal.thirst * 0.12 +
+          animal.health * 0.13 +
+          animal.privacy * 0.09 +
+          animal.energy * 0.07 +
+          animal.fun * 0.07;
       animal.happiness = clamp(
         animal.happiness + (targetHappiness - animal.happiness) * Math.min(1, dt * 0.42),
         0,
@@ -303,8 +309,8 @@ export class SimulationEngine {
       } else if (animal.aiState !== 'Sleeping' && animal.aiState !== 'Eating') {
         if (animal.thirst < 55 && exhibit && (exhibit.terrainCounts.fresh_water ?? 0) > 0 && !cfg.requiresTank) {
           animal.aiState = 'Drinking';
-        } else if (animal.happiness >= 78 && animal.energy >= 55 && exhibit && (exhibit.toyCount > 0 || exhibit.animalIds.length >= 2)) {
-          animal.aiState = Math.sin(animal.wanderTimer * 2) > 0.3 ? 'Playing' : cfg.requiresTank ? 'Swimming' : 'Walking';
+        } else if (animal.happiness >= 72 && animal.energy >= 50 && exhibit && (exhibit.toyCount > 0 || exhibit.animalIds.length >= 2)) {
+          animal.aiState = Math.sin(animal.wanderTimer * 2) > 0.25 ? 'Playing' : cfg.requiresTank ? 'Swimming' : 'Walking';
         } else {
           animal.aiState = cfg.requiresTank ? 'Swimming' : 'Walking';
         }
@@ -491,7 +497,7 @@ export class SimulationEngine {
       if (!tile) continue;
       for (const edge of edges) {
         const seg = tile.edges[edge];
-        if (seg && !seg.isGate && seg.health > 0) {
+        if (seg && !seg.isGate && !seg.isPerimeterWall && seg.health > 0) {
           const nextHealth = Math.max(0, seg.health - damage);
           setSymmetricFence(
             map,

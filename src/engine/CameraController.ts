@@ -343,6 +343,7 @@ export class CameraController {
     // Continuous brush tools: terrain, path, elevation, bulldoze
     this.mode = 'paint';
     if (tile) {
+      this.store.setLiveCostTooltip(this.store.estimateLiveToolTooltipForTile(tile));
       this.store.beginToolStroke(tile);
       this.paintIfNew(tile);
     }
@@ -356,6 +357,7 @@ export class CameraController {
       if (e.pointerType === 'mouse') {
         const tile = this.pickTile(pt.x, pt.y);
         this.store.setHoveredTile(tile);
+        this.store.setLiveCostTooltip(tile ? this.store.estimateLiveToolTooltipForTile(tile) : null);
       }
       return;
     }
@@ -430,7 +432,10 @@ export class CameraController {
       const tile = this.pickTile(pt.x, pt.y);
       this.store.setHoveredTile(tile);
       if (tile) {
+        this.store.setLiveCostTooltip(this.store.estimateLiveToolTooltipForTile(tile));
         this.paintIfNew(tile);
+      } else {
+        this.store.setLiveCostTooltip(null);
       }
     }
   };
@@ -473,6 +478,21 @@ export class CameraController {
         const tile = this.pickTile(tracked.x, tracked.y);
         if (tile && this.store.handleSpecialToolTap(tile)) {
           this.sound.playPlace();
+        }
+      } else if (
+        tool.kind === 'fence' &&
+        (tool.fenceId === 'exhibit_gate' || tool.fenceId === 'tank_portal')
+      ) {
+        const edge = this.pickFenceEdge(tracked.x, tracked.y);
+        if (edge) {
+          this.store.stageGateAtEdge(edge);
+          this.sound.playClick();
+        } else {
+          const tile = this.pickTile(tracked.x, tracked.y);
+          if (tile) {
+            this.store.stagePlacement(tile);
+            this.sound.playClick();
+          }
         }
       } else if (this.usesTapToStageWithPanDrag()) {
         const tile = this.pickTile(tracked.x, tracked.y);
@@ -520,6 +540,7 @@ export class CameraController {
       this.twistEngaged = false;
       if (e.pointerType !== 'mouse') {
         this.store.setHoveredTile(null);
+        this.store.setLiveCostTooltip(null);
       }
     }
   };
@@ -527,6 +548,7 @@ export class CameraController {
   private onPointerLeave = (e: PointerEvent): void => {
     if (e.pointerType === 'mouse' && this.pointers.size === 0) {
       this.store.setHoveredTile(null);
+      this.store.setLiveCostTooltip(null);
     }
   };
 

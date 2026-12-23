@@ -2404,4 +2404,199 @@ body,
   }
 }
 
+/* ==================== STEP 1: TOP BANNER, SEX TOGGLE, PREF CHIPS & CONFIRM MODAL ==================== */
+.zt-top-banner-wrap {
+  pointer-events: none;
+  position: fixed;
+  top: calc(max(6px, env(safe-area-inset-top)) + 56px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(460px, calc(100vw - 116px));
+  display: flex;
+  justify-content: center;
+  z-index: 32;
+}
+
+.zt-top-banner {
+  pointer-events: auto;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px 6px 13px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: left;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  animation: toastIn 0.2s ease-out;
+}
+
+.zt-top-banner.success {
+  background: linear-gradient(180deg, #2d7d34, #1b5220);
+  border: 1.5px solid #9df26c;
+  color: #efffdf;
+}
+
+.zt-top-banner.alert {
+  background: linear-gradient(180deg, #a62b21, #6b1610);
+  border: 1.5px solid #ffaba2;
+  color: #fff0ee;
+}
+
+.zt-top-banner-text {
+  line-height: 1.3;
+  flex: 1 1 auto;
+}
+
+.zt-top-banner-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.22);
+  flex-shrink: 0;
+}
+
+.zt-drawer-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.zt-sex-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--zt-well-bg);
+  border: 1.5px solid var(--zt-well-border-light);
+  box-shadow: var(--zt-bevel-in);
+}
+
+.zt-sex-btn {
+  min-width: 36px;
+  min-height: 34px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--zt-text-muted);
+  font-size: 15px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.zt-sex-btn.male.active {
+  background: linear-gradient(180deg, #4b8fe0, #275fa3);
+  color: #fff;
+  box-shadow: 0 0 0 1px #9ec9ff;
+}
+
+.zt-sex-btn.female.active {
+  background: linear-gradient(180deg, #d95d8f, #9c2f5b);
+  color: #fff;
+  box-shadow: 0 0 0 1px #ffbad6;
+}
+
+.zt-animal-card {
+  min-width: 96px;
+  padding: 5px 7px;
+}
+
+.zt-animal-prefs {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+}
+
+.zt-pref-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  max-width: 100%;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--zt-text-gold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zt-pref-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  flex-shrink: 0;
+}
+
+.zt-pref-foliage-img {
+  width: 13px;
+  height: 13px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.zt-drawer-brush-bar {
+  margin-bottom: 6px;
+}
+
+.zt-confirm-modal {
+  max-width: 390px;
+}
+
+.zt-confirm-modal.danger {
+  border-color: #f06e62;
+}
+
+.zt-confirm-modal.danger .zt-modal-head h2 {
+  color: #ffb8b0;
+}
+
+@media (max-width: 560px) {
+  .zt-top-banner-wrap {
+    top: calc(max(6px, env(safe-area-inset-top)) + 52px);
+    width: calc(100vw - 114px);
+  }
+}
+
+@media (max-width: 430px) {
+  .zt-subtab {
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  .zt-sex-btn {
+    min-width: 32px;
+    padding: 0 5px;
+    font-size: 14px;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .zt-animal-card {
+    flex-direction: column;
+    min-width: 90px;
+    padding: 3px 6px;
+    gap: 2px;
+  }
+
+  .zt-animal-prefs {
+    flex-direction: row;
+    gap: 4px;
+  }
+}
+
+
 

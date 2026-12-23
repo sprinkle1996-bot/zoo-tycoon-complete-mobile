@@ -29,6 +29,7 @@ export interface CompactTileRecord {
   wd?: number;
   en?: boolean;
   lk?: boolean;
+  ex?: boolean;
   n?: FenceSegment;
   e?: FenceSegment;
   s?: FenceSegment;
@@ -101,6 +102,7 @@ export function serializeZoo(store: GameStore): ZooSaveFile {
     if (tile.waterDepth !== 0) rec.wd = tile.waterDepth;
     if (tile.isEntrance) rec.en = true;
     if (tile.isLocked) rec.lk = true;
+    if (tile.isExterior) rec.ex = true;
     if (tile.edges.n) rec.n = { ...tile.edges.n };
     if (tile.edges.e) rec.e = { ...tile.edges.e };
     if (tile.edges.s) rec.s = { ...tile.edges.s };

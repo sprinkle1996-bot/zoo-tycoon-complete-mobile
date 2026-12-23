@@ -116,9 +116,19 @@ export function evaluateSpeciesSuitability(
     const effectiveFoliage = preferredFoliageCount + otherFoliage * 0.4;
     const foliageRatio = Math.min(1, effectiveFoliage / idealFoliage);
     foliageScore = Math.round(foliageRatio * 14);
-    if (foliageRatio < 0.85) {
+    const maxFoliage = Math.max(idealFoliage * 3, Math.floor(totalTiles * 0.42));
+    if (exhibit.foliageCount > maxFoliage) {
+      const excess = exhibit.foliageCount - maxFoliage;
+      foliageScore = Math.max(2, foliageScore - Math.min(8, excess * 2));
+      tips.push(`Too many trees/foliage (${exhibit.foliageCount}) — clear some plants for open roaming room.`);
+    } else if (foliageRatio < 0.85) {
       const wantedName = SCENERY_CATALOG[cfg.preferredFoliage[0]].name;
       tips.push(`Not enough foliage — plant more ${wantedName} (${preferredFoliageCount}/${idealFoliage}).`);
+    }
+    if (exhibit.toyCount > 0) {
+      foliageScore = Math.min(14, foliageScore + 2);
+    } else if (exhibitAnimals.length > 0) {
+      tips.push('Place an Enrichment Toy (Ball, Lion Rock, Hollow Log, or Jungle Gym) for extra Fun.');
     }
   }
 
@@ -136,8 +146,15 @@ export function evaluateSpeciesSuitability(
   } else {
     const hasRequiredShelter = cfg.requiredShelters.some((s) => exhibit.shelters.includes(s));
     const hasAnyShelter = exhibit.shelters.length > 0;
+    const totalResidents = Math.max(1, exhibitAnimals.length);
+    const overCapacity = hasAnyShelter && exhibit.shelterCapacity < totalResidents;
     shelterScore = hasRequiredShelter ? 12 : hasAnyShelter ? 6 : 0;
-    if (!hasRequiredShelter) {
+    if (overCapacity) {
+      shelterScore = Math.max(3, shelterScore - 4);
+      tips.push(
+        `Shelter capacity exceeded (${totalResidents}/${exhibit.shelterCapacity}) — add more shelters!`,
+      );
+    } else if (!hasRequiredShelter) {
       const wantedShelter = SCENERY_CATALOG[cfg.requiredShelters[0]].name;
       tips.push(`Needs a ${wantedShelter} shelter for shade and privacy.`);
     }

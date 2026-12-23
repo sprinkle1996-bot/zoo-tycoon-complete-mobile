@@ -15,7 +15,7 @@ export type FenceId =
   | 'tank_concrete'
   | 'tank_portal';
 
-export type SceneryKind = 'foliage' | 'rock' | 'shelter' | 'marine_item';
+export type SceneryKind = 'foliage' | 'rock' | 'shelter' | 'toy' | 'marine_item';
 
 export type SceneryId =
   | 'acacia_tree'
@@ -29,6 +29,11 @@ export type SceneryId =
   | 'rock_cave'
   | 'icy_shelter'
   | 'wood_shelter'
+  // Enrichment Toys
+  | 'lion_rock'
+  | 'sunken_log'
+  | 'enrichment_ball'
+  | 'jungle_gym'
   // Dinosaur Digs
   | 'prehistoric_fern'
   | 'cycad_palm'
@@ -129,6 +134,7 @@ export interface AnimalEntity {
   suitability: number; // 0..100
   privacy: number; // 0..100
   energy: number; // 0..100
+  fun: number; // 0..100 (Enrichment / Toys need)
   aiState: AnimalAIState;
   ageMonths: number;
   isBaby: boolean;
@@ -256,6 +262,7 @@ export interface ExhibitInfo {
   rockCount: number;
   rockById: Partial<Record<SceneryId, number>>;
   shelters: SceneryId[];
+  shelterCapacity: number;
   animalIds: string[];
   suitabilityBySpecies: Record<string, SuitabilityBreakdown>;
   overallSuitability: number;
@@ -275,6 +282,7 @@ export interface PendingPlacement {
   label: string;
   cost: number;
   coord: TileCoord;
+  edge?: 'n' | 'e' | 's' | 'w';
   endCoord?: TileCoord;
   segments?: StagedFenceEdge[];
   valid: boolean;

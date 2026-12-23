@@ -1551,6 +1551,107 @@ export class SpriteCache {
       ctx.beginPath();
       ctx.arc(35, 59, 5.5, 0, Math.PI * 2);
       ctx.fill();
+    } else if (id === 'lion_rock') {
+      // Sun-warmed tiered Pride Rock perch
+      ctx.fillStyle = '#997546';
+      ctx.beginPath();
+      ctx.moveTo(14, 66);
+      ctx.lineTo(24, 48);
+      ctx.lineTo(48, 44);
+      ctx.lineTo(58, 60);
+      ctx.lineTo(36, 70);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#4a351b';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      // Lit upper sunning ledge
+      ctx.fillStyle = '#d9b578';
+      ctx.beginPath();
+      ctx.moveTo(22, 49);
+      ctx.lineTo(38, 37);
+      ctx.lineTo(54, 43);
+      ctx.lineTo(44, 52);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (id === 'sunken_log') {
+      // Moss-draped hollow timber log
+      ctx.fillStyle = '#6e4724';
+      ctx.beginPath();
+      ctx.ellipse(36, 58, 22, 8.5, -0.22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#331e0c';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      // Dark hollow end opening
+      ctx.fillStyle = '#241407';
+      ctx.beginPath();
+      ctx.ellipse(53, 54, 5.2, 7.2, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#9e703f';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      // Emerald moss tufts
+      ctx.fillStyle = '#4a8535';
+      ctx.beginPath();
+      ctx.ellipse(30, 52, 8, 3.2, -0.2, 0, Math.PI * 2);
+      ctx.ellipse(42, 50, 5.5, 2.4, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (id === 'enrichment_ball') {
+      // Bright striped zoo enrichment play ball
+      const grad = ctx.createRadialGradient(31, 51, 2, 35, 56, 12);
+      grad.addColorStop(0, '#ff8e6e');
+      grad.addColorStop(0.55, '#e04832');
+      grad.addColorStop(1, '#8c2214');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(35, 56, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#4a1109';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.strokeStyle = '#f7d859';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(35, 56, 7.2, -0.5, 2.1);
+      ctx.stroke();
+    } else if (id === 'jungle_gym') {
+      // Multi-level timber climbing gym with rope & platform
+      ctx.strokeStyle = '#5e3b1b';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(22, 66);
+      ctx.lineTo(22, 34);
+      ctx.moveTo(48, 66);
+      ctx.lineTo(48, 34);
+      ctx.moveTo(35, 70);
+      ctx.lineTo(35, 42);
+      ctx.stroke();
+      // Elevated wooden perch deck
+      ctx.fillStyle = '#b58042';
+      ctx.beginPath();
+      ctx.moveTo(19, 39);
+      ctx.lineTo(35, 31);
+      ctx.lineTo(52, 39);
+      ctx.lineTo(35, 47);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#4a2d12';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      // Hanging climbing rope & tire swing
+      ctx.strokeStyle = '#d4bc85';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(29, 44);
+      ctx.lineTo(29, 55);
+      ctx.stroke();
+      ctx.strokeStyle = '#2a2e33';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(29, 58, 4.5, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
     return canvas;
@@ -2399,6 +2500,34 @@ export class SpriteCache {
     drawPillar(w / 2 - 52, h - 22);
     drawPillar(w / 2 + 52, h - 22);
 
+    // Classic twin Ticket Booths flanking the entrance archway!
+    const drawTicketBooth = (bx: number, by: number) => {
+      // Booth body
+      ctx.fillStyle = '#f2e8cf';
+      ctx.fillRect(bx - 12, by - 28, 24, 24);
+      ctx.strokeStyle = '#5c462a';
+      ctx.lineWidth = 1.1;
+      ctx.strokeRect(bx - 12, by - 28, 24, 24);
+      // Ticket window glass & sill
+      ctx.fillStyle = '#33536b';
+      ctx.fillRect(bx - 7.5, by - 23, 15, 10);
+      ctx.fillStyle = '#c9a349';
+      ctx.fillRect(bx - 9, by - 13, 18, 2.5);
+      // Forest-green pitched ticket booth roof
+      ctx.fillStyle = '#245931';
+      ctx.beginPath();
+      ctx.moveTo(bx, by - 40);
+      ctx.lineTo(bx + 16, by - 27);
+      ctx.lineTo(bx - 16, by - 27);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#d9b152';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    };
+    drawTicketBooth(w / 2 - 74, h - 18);
+    drawTicketBooth(w / 2 + 74, h - 18);
+
     // Ornate wrought-iron & timber archway crossbeam
     ctx.fillStyle = '#5c3b1e';
     ctx.fillRect(w / 2 - 54, h - 82, 108, 14);
@@ -2420,9 +2549,9 @@ export class SpriteCache {
     ctx.textBaseline = 'middle';
     ctx.fillText('ZOO', w / 2, h - 86);
 
-    // Lush ornamental shrubbery flanking the entrance pillars
-    drawFoliageCluster(ctx, w / 2 - 70, h - 26, 12, 8, '#1b3d17', '#2f6124', '#51873a', rand, 24);
-    drawFoliageCluster(ctx, w / 2 + 70, h - 26, 12, 8, '#1b3d17', '#2f6124', '#51873a', rand, 24);
+    // Lush ornamental shrubbery flanking the ticket booths
+    drawFoliageCluster(ctx, w / 2 - 89, h - 22, 9, 6, '#1b3d17', '#2f6124', '#51873a', rand, 18);
+    drawFoliageCluster(ctx, w / 2 + 89, h - 22, 9, 6, '#1b3d17', '#2f6124', '#51873a', rand, 18);
 
     return canvas;
   }

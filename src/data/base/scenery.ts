@@ -9,6 +9,8 @@ export interface SceneryConfig {
   biome: string;
   primaryColor: string;
   accentColor: string;
+  /** Numeric shelter capacity (how many animals this shelter comfortably houses) */
+  capacity?: number;
   description: string;
 }
 
@@ -105,7 +107,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
     description: 'Crystalline glacial rock loved by Polar Bears.',
   },
 
-  // Shelters
+  // Shelters (with classic numeric capacity)
   {
     id: 'rock_cave',
     name: 'Rock Cave Shelter',
@@ -115,7 +117,8 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
     biome: 'Savannah / Jungle',
     primaryColor: '#8d755a',
     accentColor: '#33261b',
-    description: 'Natural stone den providing shade and privacy for Lions & Tigers.',
+    capacity: 4,
+    description: 'Natural stone den providing shade and privacy (Capacity: 4 animals).',
   },
   {
     id: 'icy_shelter',
@@ -126,18 +129,66 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
     biome: 'Tundra',
     primaryColor: '#9cc8e0',
     accentColor: '#29495e',
-    description: 'Chilled glacial cave shelter required by Polar Bears.',
+    capacity: 4,
+    description: 'Chilled glacial cave shelter required by Polar Bears (Capacity: 4 animals).',
   },
   {
     id: 'wood_shelter',
-    name: 'Timber Barn Shelter',
+    name: 'Small Wood Shelter',
     shortName: 'Wood Barn',
     kind: 'shelter',
     cost: 300,
     biome: 'All Biomes',
     primaryColor: '#9e6b3b',
     accentColor: '#52341a',
-    description: 'Classic wooden zoo shelter for Gazelles, Elephants, and Pandas.',
+    capacity: 2,
+    description: 'Classic wooden zoo shelter for Gazelles, Elephants, and Pandas (Capacity: 2 animals).',
+  },
+
+  // Enrichment Toys (satisfy Animal Fun needs & boost Happiness!)
+  {
+    id: 'lion_rock',
+    name: 'Lion Pride Rock',
+    shortName: 'Lion Rock',
+    kind: 'toy',
+    cost: 180,
+    biome: 'Savannah',
+    primaryColor: '#b58d59',
+    accentColor: '#e0bf84',
+    description: 'Sun-warmed perch rock for big cats & savannah animals to lounge and play.',
+  },
+  {
+    id: 'sunken_log',
+    name: 'Sunken Hollow Log',
+    shortName: 'Hollow Log',
+    kind: 'toy',
+    cost: 140,
+    biome: 'Forest / Jungle',
+    primaryColor: '#754e2b',
+    accentColor: '#4c7d36',
+    description: 'Moss-draped hollow log for tigers, bears, pandas, and dinosaurs to explore.',
+  },
+  {
+    id: 'enrichment_ball',
+    name: 'Zoo Toy Ball',
+    shortName: 'Toy Ball',
+    kind: 'toy',
+    cost: 90,
+    biome: 'All Biomes',
+    primaryColor: '#e65239',
+    accentColor: '#f5d24c',
+    description: 'Heavy-duty play ball that keeps animals active and satisfies Fun needs.',
+  },
+  {
+    id: 'jungle_gym',
+    name: 'Timber Jungle Gym',
+    shortName: 'Jungle Gym',
+    kind: 'toy',
+    cost: 260,
+    biome: 'All Biomes',
+    primaryColor: '#9c6633',
+    accentColor: '#d9ae62',
+    description: 'Multi-level wooden climbing frame offering high enrichment Fun for exhibits.',
   },
 ] as const;
 

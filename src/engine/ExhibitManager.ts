@@ -162,7 +162,19 @@ export function estimateFenceSegmentsCost(
     }
     const dir = EDGE_DIRS.find((d) => d.edge === s.edge)!;
     const neighbor = map.getTile(s.x + dir.dx, s.y + dir.dy);
-    if (tile.isLocked || neighbor?.isLocked) {
+    const existing = tile.edges[s.edge];
+
+    if (tile.isExterior && (!neighbor || neighbor.isExterior)) {
+      return {
+        cost: 0,
+        placeCount: 0,
+        removeCount: 0,
+        valid: false,
+        reason: 'Cannot build outside the Zoo Perimeter Wall.',
+      };
+    }
+
+    if ((tile.isLocked && !tile.isExterior) || (neighbor && neighbor.isLocked && !neighbor.isExterior)) {
       return {
         cost: 0,
         placeCount: 0,
@@ -173,12 +185,25 @@ export function estimateFenceSegmentsCost(
     }
 
     if (s.remove) {
+      if (existing?.isPerimeterWall) {
+        return {
+          cost: 0,
+          placeCount: 0,
+          removeCount: 0,
+          valid: false,
+          reason: 'Cannot remove the outer Zoo Perimeter Wall.',
+        };
+      }
       removeCount++;
       continue;
     }
 
+    if (existing?.isPerimeterWall) {
+      // Already enclosed by the outer Zoo Perimeter Wall (valid boundary, free!)
+      continue;
+    }
+
     placeCount++;
-    const existing = tile.edges[s.edge];
     if (!existing || existing.fenceId !== fenceId || existing.health < 100) {
       cost += cfg.cost;
     }
@@ -197,6 +222,9 @@ export function placeFenceSegments(
   let removed = 0;
 
   for (const s of segments) {
+    const existing = map.getTile(s.x, s.y)?.edges[s.edge];
+    if (existing?.isPerimeterWall) continue;
+
     if (s.remove) {
       setSymmetricFence(map, s.x, s.y, s.edge, null);
       removed++;
@@ -233,24 +261,18 @@ export function estimateFenceRectCost(
   if (w < 1 || h < 1) {
     return { cost: 0, segmentCount: 0, valid: false, reason: 'Select at least a 1×1 area.' };
   }
-  if (minX <= 0 || minY <= 0 || maxX >= map.width - 1 || maxY >= map.height - 1) {
-    return {
-      cost: 0,
-      segmentCount: 0,
-      valid: false,
-      reason: 'Leave a 1-tile margin from park edge.',
-    };
-  }
 
   for (let y = minY; y <= maxY; y++) {
     for (let x = minX; x <= maxX; x++) {
       const tile = map.getTile(x, y);
-      if (!tile || tile.isLocked) {
+      if (!tile || tile.isLocked || tile.isExterior) {
         return {
           cost: 0,
           segmentCount: 0,
           valid: false,
-          reason: 'Cannot fence over Zoo Entrance plaza.',
+          reason: tile?.isExterior
+            ? 'Stay inside the Zoo Perimeter Wall.'
+            : 'Cannot fence over Zoo Entrance or Fountain.',
         };
       }
     }
@@ -260,8 +282,9 @@ export function estimateFenceRectCost(
   const cfg = FENCE_CATALOG[fenceId];
   let newSegs = 0;
   for (const s of segs) {
-    const t = map.getTile(s.x, s.y);
-    if (t && t.edges[s.edge]?.fenceId !== fenceId) {
+    const existing = map.getTile(s.x, s.y)?.edges[s.edge];
+    if (existing?.isPerimeterWall) continue; // Reuse outer Zoo Perimeter Wall for free!
+    if (!existing || existing.fenceId !== fenceId) {
       newSegs++;
     }
   }
@@ -275,8 +298,9 @@ export function estimateFenceRectCost(
 
 /**
  * Places a rectangular fence or Marine Mania tank enclosure.
- * Tank walls auto-fill interior with Salt Water at depth 4 and embed a Tank Portal.
- * Electrified fences start powered (isPowered: true).
+ * Automatically reuses the outer Zoo Perimeter Wall when built flush against it,
+ * embeds an automatic Exhibit Gate / Tank Portal on a non-perimeter edge closest to paths,
+ * and auto-fills Marine Tanks with Salt Water.
  */
 export function placeFenceRect(
   map: TileMap,
@@ -295,24 +319,35 @@ export function placeFenceRect(
   const segs = computeFenceRectSegments(minX, minY, maxX, maxY);
 
   let gateIndex = -1;
-  let bestScore = -1;
+  let bestScore = -1e9;
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i];
+    const existing = map.getTile(s.x, s.y)?.edges[s.edge];
+    if (existing?.isPerimeterWall) continue;
     const dir = EDGE_DIRS.find((d) => d.edge === s.edge)!;
     const outside = map.getTile(s.x + dir.dx, s.y + dir.dy);
+    if (!outside || outside.isExterior) continue;
     let score = 0;
-    if (outside?.path) score += 100;
+    if (outside.path) score += 100;
+    if (!outside.exhibitId) score += 20;
     if (s.edge === 's' && s.x === Math.floor((minX + maxX) / 2)) score += 10;
+    const distToEntrance = Math.hypot(
+      s.x - map.entranceCenter.x,
+      s.y - map.entranceCenter.y,
+    );
+    score -= distToEntrance * 0.25;
     if (score > bestScore) {
       bestScore = score;
       gateIndex = i;
     }
   }
-  if (gateIndex < 0) gateIndex = 0;
 
   let placed = 0;
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i];
+    const existing = map.getTile(s.x, s.y)?.edges[s.edge];
+    if (existing?.isPerimeterWall) continue; // Keep Zoo Perimeter Wall intact!
+
     const isGate = i === gateIndex;
     const targetId: FenceId = isGate
       ? cfg.isTankWall
@@ -344,6 +379,121 @@ export function placeFenceRect(
   return placed;
 }
 
+/**
+ * Automatically places an arched Exhibit Gate (or Tank Portal) on a newly closed enclosure
+ * if it does not yet have one, choosing the non-perimeter edge closest to a guest path / entrance.
+ */
+export function autoPlaceExhibitGate(map: TileMap, exhibit: ExhibitInfo): boolean {
+  if (exhibit.hasGate || exhibit.tiles.length === 0) return false;
+  const gateId: 'exhibit_gate' | 'tank_portal' = exhibit.isTank ? 'tank_portal' : 'exhibit_gate';
+
+  let best: { x: number; y: number; edge: CardinalEdge; seg: FenceSegment; score: number } | null =
+    null;
+
+  for (const tc of exhibit.tiles) {
+    const tile = map.getTile(tc.x, tc.y);
+    if (!tile) continue;
+    for (const dir of EDGE_DIRS) {
+      const seg = tile.edges[dir.edge];
+      if (!seg || seg.isGate || seg.isPerimeterWall) continue;
+      const outside = map.getTile(tc.x + dir.dx, tc.y + dir.dy);
+      if (!outside || outside.isExterior || exhibit.tileKeys.has(`${outside.x},${outside.y}`)) {
+        continue;
+      }
+      let score = 0;
+      if (outside.path) score += 120;
+      if (!outside.exhibitId) score += 35;
+      score -= Math.hypot(tc.x - map.entranceCenter.x, tc.y - map.entranceCenter.y) * 0.4;
+      if (!best || score > best.score) {
+        best = { x: tc.x, y: tc.y, edge: dir.edge, seg, score };
+      }
+    }
+  }
+
+  if (!best) return false;
+  setSymmetricFence(map, best.x, best.y, best.edge, {
+    fenceId: gateId,
+    health: 100,
+    isGate: true,
+    isPowered: best.seg.isPowered,
+    isTankWall: gateId === 'tank_portal' || best.seg.isTankWall,
+  });
+  return true;
+}
+
+/**
+ * Relocates an exhibit's existing gate to `(x, y, edge)` (restoring the old gate edge with the
+ * exhibit's fence style so there's never a gap), or places a new gate if the exhibit had none.
+ */
+export function relocateOrPlaceGateOnEdge(
+  map: TileMap,
+  x: number,
+  y: number,
+  edge: CardinalEdge,
+  gateId: 'exhibit_gate' | 'tank_portal',
+  exhibits: readonly ExhibitInfo[],
+): { ok: boolean; relocated: boolean; exhibitName?: string; reason?: string } {
+  const tile = map.getTile(x, y);
+  if (!tile) return { ok: false, relocated: false, reason: 'Out of park bounds.' };
+  const seg = tile.edges[edge];
+  if (!seg) {
+    return { ok: false, relocated: false, reason: 'Tap directly on an existing fence or tank wall.' };
+  }
+  if (seg.isPerimeterWall) {
+    return {
+      ok: false,
+      relocated: false,
+      reason: 'Cannot place an exhibit gate in the outer Zoo Perimeter Wall.',
+    };
+  }
+  if (seg.isGate) {
+    return { ok: false, relocated: false, reason: 'A gate is already placed on this section.' };
+  }
+
+  const dir = EDGE_DIRS.find((d) => d.edge === edge)!;
+  const neighbor = map.getTile(x + dir.dx, y + dir.dy);
+  const targetExhibitId = tile.exhibitId ?? neighbor?.exhibitId ?? null;
+  const exhibit = targetExhibitId
+    ? exhibits.find((e) => e.id === targetExhibitId) ?? null
+    : null;
+
+  let relocated = false;
+  if (exhibit) {
+    // Determine the exhibit's primary non-gate fence style to restore any previous gate location
+    const restoreFenceId = seg.fenceId;
+    const restorePowered = seg.isPowered;
+    const restoreTankWall = seg.isTankWall;
+
+    for (const tc of exhibit.tiles) {
+      const et = map.getTile(tc.x, tc.y);
+      if (!et) continue;
+      for (const d of EDGE_DIRS) {
+        const es = et.edges[d.edge];
+        if (es?.isGate) {
+          setSymmetricFence(map, tc.x, tc.y, d.edge, {
+            fenceId: restoreFenceId,
+            health: 100,
+            isGate: false,
+            isPowered: restorePowered,
+            isTankWall: restoreTankWall,
+          });
+          relocated = true;
+        }
+      }
+    }
+  }
+
+  setSymmetricFence(map, x, y, edge, {
+    fenceId: gateId,
+    health: 100,
+    isGate: true,
+    isPowered: seg.isPowered,
+    isTankWall: gateId === 'tank_portal' || seg.isTankWall,
+  });
+
+  return { ok: true, relocated, exhibitName: exhibit?.name };
+}
+
 export function placeGateOnTile(
   map: TileMap,
   x: number,
@@ -354,7 +504,7 @@ export function placeGateOnTile(
   if (!tile) return false;
   for (const dir of EDGE_DIRS) {
     const seg = tile.edges[dir.edge];
-    if (seg && !seg.isGate) {
+    if (seg && !seg.isGate && !seg.isPerimeterWall) {
       setSymmetricFence(map, x, y, dir.edge, {
         fenceId: gateId,
         health: 100,
@@ -366,6 +516,67 @@ export function placeGateOnTile(
     }
   }
   return false;
+}
+
+export interface FenceRemovalImpact {
+  mergePair: { exhibitA: ExhibitInfo; exhibitB: ExhibitInfo } | null;
+  escapeExhibits: ExhibitInfo[];
+  escapeAnimalCount: number;
+}
+
+/**
+ * Checks whether removing a set of fence edges would merge two adjacent shared-fence exhibits
+ * or open an occupied exhibit to the park (escape risk!).
+ */
+export function analyzeFenceRemovalImpact(
+  map: TileMap,
+  edgesToRemove: readonly { x: number; y: number; edge: CardinalEdge }[],
+  exhibits: readonly ExhibitInfo[],
+  animals: readonly AnimalEntity[],
+): FenceRemovalImpact {
+  let mergePair: { exhibitA: ExhibitInfo; exhibitB: ExhibitInfo } | null = null;
+  const escapeExhibitSet = new Map<string, ExhibitInfo>();
+
+  for (const item of edgesToRemove) {
+    const tile = map.getTile(item.x, item.y);
+    if (!tile) continue;
+    const seg = tile.edges[item.edge];
+    if (!seg || seg.isPerimeterWall) continue;
+
+    const dir = EDGE_DIRS.find((d) => d.edge === item.edge)!;
+    const neighbor = map.getTile(item.x + dir.dx, item.y + dir.dy);
+    const idA = tile.exhibitId;
+    const idB = neighbor?.exhibitId ?? null;
+
+    if (idA && idB && idA !== idB) {
+      if (!mergePair) {
+        const exA = exhibits.find((e) => e.id === idA);
+        const exB = exhibits.find((e) => e.id === idB);
+        if (exA && exB) {
+          mergePair = { exhibitA: exA, exhibitB: exB };
+        }
+      }
+    } else if (idA && !idB) {
+      const exA = exhibits.find((e) => e.id === idA);
+      if (exA && exA.animalIds.length > 0) {
+        escapeExhibitSet.set(exA.id, exA);
+      }
+    } else if (!idA && idB) {
+      const exB = exhibits.find((e) => e.id === idB);
+      if (exB && exB.animalIds.length > 0) {
+        escapeExhibitSet.set(exB.id, exB);
+      }
+    }
+  }
+
+  const escapeExhibits = Array.from(escapeExhibitSet.values());
+  const escapeAnimalCount = escapeExhibits.reduce(
+    (sum, ex) =>
+      sum + animals.filter((a) => a.exhibitId === ex.id && !a.isEscaped && !a.isEgg).length,
+    0,
+  );
+
+  return { mergePair, escapeExhibits, escapeAnimalCount };
 }
 
 export function adjustTankWaterDepth(map: TileMap, exhibit: ExhibitInfo, delta: number): boolean {
@@ -454,6 +665,9 @@ export function detectAndEvaluateExhibits(
 
   for (const tile of map.getAllTiles()) {
     tile.exhibitId = null;
+    if (tile.isExterior) {
+      outside[tile.y * w + tile.x] = 1;
+    }
   }
 
   let head = 0;
@@ -518,6 +732,7 @@ export function detectAndEvaluateExhibits(
       const foliageById: ExhibitInfo['foliageById'] = {};
       const rockById: ExhibitInfo['rockById'] = {};
       const shelters: ExhibitInfo['shelters'] = [];
+      let shelterCapacity = 0;
       let foliageCount = 0;
       let rockCount = 0;
       let filterCount = 0;
@@ -565,6 +780,7 @@ export function detectAndEvaluateExhibits(
         if (items) {
           for (const item of items) {
             const cfg = SCENERY_CATALOG[item.sceneryId];
+            if (!cfg) continue;
             if (cfg.kind === 'foliage') {
               foliageCount++;
               foliageById[item.sceneryId] = (foliageById[item.sceneryId] ?? 0) + 1;
@@ -573,7 +789,13 @@ export function detectAndEvaluateExhibits(
               rockById[item.sceneryId] = (rockById[item.sceneryId] ?? 0) + 1;
             } else if (cfg.kind === 'shelter') {
               shelters.push(item.sceneryId);
-              if (item.sceneryId === 'egg_incubator') incubatorCount++;
+              if (item.sceneryId === 'egg_incubator') {
+                incubatorCount++;
+              } else {
+                shelterCapacity += cfg.capacity ?? 2;
+              }
+            } else if (cfg.kind === 'toy') {
+              toyCount++;
             } else if (cfg.kind === 'marine_item') {
               if (item.sceneryId === 'water_filter') filterCount++;
               else if (item.sceneryId === 'marine_buoy') toyCount++;
@@ -590,13 +812,15 @@ export function detectAndEvaluateExhibits(
           const seg = tile.edges[dir.edge];
           if (seg && seg.health > 0) {
             const fCfg = FENCE_CATALOG[seg.fenceId as FenceId];
-            fenceHealthSum += seg.health;
-            fenceSegmentCount++;
+            if (!seg.isPerimeterWall) {
+              fenceHealthSum += seg.health;
+              fenceSegmentCount++;
+            }
             if (seg.isGate) {
               hasGate = true;
               if (!gateCoord) gateCoord = { x: cx, y: cy };
             } else {
-              const str = getFenceStrength(seg.fenceId);
+              const str = seg.isPerimeterWall ? 5 : getFenceStrength(seg.fenceId);
               if (str < minFenceStrength) minFenceStrength = str;
             }
             if (fCfg?.isElectrified) {
@@ -606,7 +830,7 @@ export function detectAndEvaluateExhibits(
             if (fCfg?.isTankWall || seg.isTankWall) {
               tankWallSegments++;
             }
-            if (seg.health < 75) damagedFenceCount++;
+            if (!seg.isPerimeterWall && seg.health < 75) damagedFenceCount++;
             continue;
           }
           const nx = cx + dir.dx;
@@ -644,7 +868,7 @@ export function detectAndEvaluateExhibits(
           tiles.some((tc) => Math.hypot(gs.x - tc.x, gs.y - tc.y) <= 4.5),
         );
 
-      const defaultName = isTank ? `Marine Tank #${exhibitNum}` : `Exhibit #${exhibitNum}`;
+      const defaultName = isTank ? `Marine Tank ${exhibitNum}` : `Exhibit ${exhibitNum}`;
       const customName = prevMatch?.customName;
 
       exhibits.push({
@@ -677,6 +901,7 @@ export function detectAndEvaluateExhibits(
         rockCount,
         rockById,
         shelters,
+        shelterCapacity,
         animalIds: [],
         suitabilityBySpecies: {},
         overallSuitability: 0,

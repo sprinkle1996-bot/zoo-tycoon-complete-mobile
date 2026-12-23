@@ -33,7 +33,7 @@ import type {
   StaffEntity,
   StaffRole,
 } from '../types/entities';
-import type { GameState, MapRotation } from '../types/game';
+import type { GameState, LiveCostTooltip, MapRotation } from '../types/game';
 import type { CardinalEdge, FenceSegment, TileCoord, TileData } from '../types/grid';
 import { SpriteCache } from './SpriteCache';
 
@@ -348,6 +348,14 @@ export class IsoRenderer {
       }
     }
 
+    if (store.floatingFeedback.length > 0) {
+      this.drawFloatingFeedback(ctx, map, store, rot);
+    }
+
+    if (state.liveCostTooltip && !state.pendingPlacement) {
+      this.drawLiveCostTooltip(ctx, map, state.liveCostTooltip, rot);
+    }
+
     ctx.restore();
 
     return {
@@ -624,6 +632,48 @@ export class IsoRenderer {
     ctx.moveTo(x1 + 2, y1 + 1.5);
     ctx.lineTo(x2 + 2, y2 + 1.5);
     ctx.stroke();
+
+    if (seg.isPerimeterWall) {
+      // Classic 2003 Zoo Tycoon stone/concrete Zoo Perimeter Wall with top coping & corner pillars
+      const wallH = 22;
+      const isLit = edge === 'n' || edge === 'w';
+      ctx.fillStyle = isLit ? '#c2b59b' : '#9c8f76';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x2, y2 - wallH);
+      ctx.lineTo(x1, y1 - wallH);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#5c5240';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Subtle masonry course line
+      ctx.strokeStyle = 'rgba(72, 62, 46, 0.35)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1 - wallH * 0.5);
+      ctx.lineTo(x2, y2 - wallH * 0.5);
+      ctx.stroke();
+
+      // Sunlit carved stone coping cap along the wall top
+      ctx.strokeStyle = '#dfd4be';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1 - wallH);
+      ctx.lineTo(x2, y2 - wallH);
+      ctx.stroke();
+
+      // Periodic stone pillar cap at vertex
+      ctx.fillStyle = '#d6c8ad';
+      ctx.fillRect(x1 - 2.6, y1 - wallH - 3, 5.2, 5.2);
+      ctx.strokeStyle = '#5c5240';
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(x1 - 2.6, y1 - wallH - 3, 5.2, 5.2);
+      ctx.restore();
+      return;
+    }
 
     if (seg.fenceId === 'tank_portal') {
       ctx.fillStyle = 'rgba(62, 181, 201, 0.86)';
@@ -1054,6 +1104,19 @@ export class IsoRenderer {
         ctx.arc(x2, y2, 3.2, 0, Math.PI * 2);
         ctx.fill();
       }
+      const lastSeg = p.segments[p.segments.length - 1];
+      const lastTile = lastSeg ? map.getTile(lastSeg.x, lastSeg.y) : null;
+      if (lastTile) {
+        const lv = mapToViewTile(lastTile.x, lastTile.y, map.width, map.height, rot);
+        const lpos = tileToWorld(lv.x, lv.y, lastTile.elevation);
+        this.drawWorldPill(
+          ctx,
+          lpos.x,
+          lpos.y - 26,
+          p.valid ? (p.cost > 0 ? `-$${p.cost.toLocaleString()}` : 'Remove') : 'Blocked',
+          p.valid ? (p.cost > 0 ? 'cost' : 'refund') : 'invalid',
+        );
+      }
       ctx.restore();
       return;
     }
@@ -1108,7 +1171,54 @@ export class IsoRenderer {
           timeMs,
         );
       }
+      ctx.globalAlpha = 1;
+      const midX = Math.floor((minX + maxX) * 0.5);
+      const midY = Math.floor((minY + maxY) * 0.5);
+      const midTile = map.getTile(midX, midY);
+      if (midTile) {
+        const mv = mapToViewTile(midX, midY, map.width, map.height, rot);
+        const mpos = tileToWorld(mv.x, mv.y, midTile.elevation);
+        this.drawWorldPill(
+          ctx,
+          mpos.x,
+          mpos.y - 12,
+          p.valid ? `-$${p.cost.toLocaleString()}` : 'Blocked',
+          p.valid ? 'cost' : 'invalid',
+        );
+      }
       ctx.restore();
+      return;
+    }
+
+    if (p.kind === 'fence_gate' && p.edge) {
+      const tile = map.getTile(p.coord.x, p.coord.y);
+      if (tile) {
+        const vTile = mapToViewTile(tile.x, tile.y, map.width, map.height, rot);
+        const pos = tileToWorld(vTile.x, vTile.y, tile.elevation);
+        const visualEdge = mapEdgeToViewEdge(p.edge, rot);
+        ctx.save();
+        ctx.globalAlpha = 0.86 + 0.12 * Math.sin(timeMs * 0.01);
+        this.drawFenceEdge(
+          ctx,
+          pos,
+          visualEdge,
+          {
+            fenceId: p.itemId,
+            health: p.valid ? 100 : 40,
+            isGate: true,
+            isTankWall: p.itemId === 'tank_portal',
+          },
+          timeMs,
+        );
+        this.drawWorldPill(
+          ctx,
+          pos.x,
+          pos.y - 26,
+          p.valid ? `-$${p.cost}` : 'Invalid',
+          p.valid ? 'cost' : 'invalid',
+        );
+        ctx.restore();
+      }
       return;
     }
 
@@ -1160,6 +1270,16 @@ export class IsoRenderer {
       );
     }
     ctx.restore();
+
+    if (p.cost > 0 || !p.valid) {
+      this.drawWorldPill(
+        ctx,
+        pos.x,
+        pos.y - 18,
+        p.valid ? `-$${p.cost.toLocaleString()}` : 'Blocked',
+        p.valid ? 'cost' : 'invalid',
+      );
+    }
   }
 
   private drawEntranceGate(ctx: CanvasRenderingContext2D, pos: { x: number; y: number }): void {
@@ -1241,6 +1361,118 @@ export class IsoRenderer {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawWorldPill(
+    ctx: CanvasRenderingContext2D,
+    wx: number,
+    wy: number,
+    text: string,
+    tone: 'cost' | 'refund' | 'invalid',
+  ): void {
+    ctx.save();
+    ctx.font = '800 11px system-ui, -apple-system, sans-serif';
+    const textW = ctx.measureText(text).width;
+    const padX = 7;
+    const bw = textW + padX * 2;
+    const bh = 19;
+    const bx = wx - bw * 0.5;
+    const by = wy - bh;
+
+    ctx.fillStyle =
+      tone === 'cost'
+        ? 'rgba(20, 68, 28, 0.92)'
+        : tone === 'refund'
+          ? 'rgba(138, 34, 26, 0.92)'
+          : 'rgba(128, 28, 24, 0.92)';
+    ctx.strokeStyle =
+      tone === 'cost' ? '#95f584' : tone === 'refund' ? '#ffb09e' : '#ff8c7a';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, bh, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = tone === 'cost' ? '#d4ffcb' : '#ffe3dc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, wx, by + bh * 0.5 + 0.5);
+    ctx.restore();
+  }
+
+  private drawLiveCostTooltip(
+    ctx: CanvasRenderingContext2D,
+    map: TileMap,
+    tooltip: LiveCostTooltip,
+    rot: MapRotation,
+  ): void {
+    const tile = map.getTile(Math.floor(tooltip.x), Math.floor(tooltip.y));
+    const elev = tile ? tile.elevation : 0;
+    const v = mapToViewFloat(tooltip.x, tooltip.y, map.width, map.height, rot);
+    const pos = tileToWorld(v.x - 0.5, v.y - 0.5, elev);
+    this.drawWorldPill(ctx, pos.x, pos.y - 16, tooltip.text, tooltip.tone);
+  }
+
+  /**
+   * Classic 2003 animated floating green smiley faces (suitability improved)
+   * and red frown faces (suitability dropped) rising above affected animals.
+   */
+  private drawFloatingFeedback(
+    ctx: CanvasRenderingContext2D,
+    map: TileMap,
+    store: GameStore,
+    rot: MapRotation,
+  ): void {
+    ctx.save();
+    for (const fb of store.floatingFeedback) {
+      const progress = Math.min(1, fb.age / Math.max(0.1, fb.duration));
+      const alpha = progress < 0.7 ? 1 : 1 - (progress - 0.7) / 0.3;
+      const floatY = -28 - progress * 34;
+
+      const tile = map.getTile(Math.floor(fb.x), Math.floor(fb.y));
+      const elev = tile ? tile.elevation : 0;
+      const v = mapToViewFloat(fb.x, fb.y, map.width, map.height, rot);
+      const pos = tileToWorld(v.x - 0.5, v.y - 0.5, elev);
+      const cx = pos.x;
+      const cy = pos.y + HALF_H + floatY;
+      const r = 9.5;
+
+      ctx.globalAlpha = Math.max(0, alpha);
+      // Soft drop glow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.beginPath();
+      ctx.arc(cx + 1, cy + 1.5, r + 1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Face circle (classic bright green smiley vs red frown)
+      ctx.fillStyle = fb.kind === 'happy' ? '#49d652' : '#eb4a3e';
+      ctx.strokeStyle = fb.kind === 'happy' ? '#124a18' : '#5e110c';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Eyes
+      ctx.fillStyle = '#141a14';
+      ctx.beginPath();
+      ctx.arc(cx - 3.2, cy - 2.2, 1.35, 0, Math.PI * 2);
+      ctx.arc(cx + 3.2, cy - 2.2, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Smile or Frown arc
+      ctx.strokeStyle = '#141a14';
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (fb.kind === 'happy') {
+        ctx.arc(cx, cy + 0.5, 4.4, 0.15 * Math.PI, 0.85 * Math.PI);
+      } else {
+        ctx.arc(cx, cy + 5.2, 4.2, 1.18 * Math.PI, 1.82 * Math.PI);
+      }
+      ctx.stroke();
+    }
     ctx.restore();
   }
 }
