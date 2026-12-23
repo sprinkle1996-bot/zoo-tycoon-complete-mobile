@@ -1,43 +1,51 @@
 :root {
-  /* Classic 2003 Zoo Tycoon Complete Collection Warm Safari Palette */
-  --zt-forest-950: #142a1b;
-  --zt-forest-900: #1d3d25;
-  --zt-forest-800: #275231;
-  --zt-forest-700: #356e40;
-  --zt-forest-500: #4c9a55;
+  /* Authentic 2001/2003 Zoo Tycoon Metallic Hunter-Green & Burnished Antique-Gold Palette */
+  --zt-forest-950: #0d1c10;
+  --zt-forest-900: #152b1a;
+  --zt-forest-850: #1c3621;
+  --zt-forest-800: #26472c;
+  --zt-forest-700: #355f3c;
+  --zt-forest-600: #46784e;
+  --zt-forest-500: #5aa832;
 
-  --zt-parchment-50: #fcf7eb;
-  --zt-parchment-100: #f4ead4;
-  --zt-parchment-200: #e7d6b3;
-  --zt-parchment-300: #d4bc8e;
+  /* Classic ZT recessed panel wells & bevels */
+  --zt-well-bg: #102014;
+  --zt-well-border-dark: #071109;
+  --zt-well-border-light: #4f7754;
+  --zt-panel-grad: linear-gradient(180deg, #3a5d3f 0%, #244029 48%, #182f1c 100%);
+  --zt-panel-dark-grad: linear-gradient(180deg, #27442c 0%, #172d1b 100%);
 
-  --zt-wood-900: #332011;
-  --zt-wood-800: #4e331c;
-  --zt-wood-700: #724b29;
-  --zt-wood-600: #916336;
+  /* Burnished antique brass & gold medallions (from original ZT chrome) */
+  --zt-brass-700: #6f5522;
+  --zt-brass-600: #917230;
+  --zt-brass-500: #c6a34c;
+  --zt-brass-400: #e0be68;
+  --zt-brass-300: #f6e19f;
 
-  --zt-brass-500: #d5a344;
-  --zt-brass-400: #ecc066;
-  --zt-brass-300: #f7da92;
+  /* Classic bright ZT lime-green status meter gradient */
+  --zt-meter-green: linear-gradient(180deg, #a7f24b 0%, #58bd24 55%, #2f7d12 100%);
+  --zt-meter-warn: linear-gradient(180deg, #ffd459 0%, #d9941e 60%, #99600c 100%);
+  --zt-meter-danger: linear-gradient(180deg, #ff7a6b 0%, #d43c2e 60%, #8f1d14 100%);
 
-  --zt-danger: #c84438;
-  --zt-danger-soft: #fde8e5;
-  --zt-success: #2f8545;
-  --zt-water: #257ea8;
+  --zt-danger: #c43a2e;
+  --zt-danger-soft: rgba(196, 58, 46, 0.28);
+  --zt-success: #58bd24;
+  --zt-water: #2c80a8;
 
-  --zt-text-dark: #281b10;
-  --zt-text-muted: #67503a;
-  --zt-text-light: #fbf6e8;
+  /* Crisp warm ivory text on dark hunter-green chrome (dark-mode safe) */
+  --zt-text-light: #f4eed8;
+  --zt-text-muted: #b6c7b4;
+  --zt-text-gold: #f5dc8e;
+  --zt-text-dark: #182616;
 
   --zt-font-display: 'Fredoka', system-ui, -apple-system, sans-serif;
   --zt-font-ui: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
 
-  --zt-radius-sm: 10px;
-  --zt-radius-md: 14px;
-  --zt-radius-lg: 18px;
-  --zt-shadow-bar: 0 4px 16px rgba(10, 22, 12, 0.36);
-  --zt-shadow-panel: 0 -4px 22px rgba(14, 24, 15, 0.42);
-  --zt-shadow-pill: 0 3px 12px rgba(12, 22, 14, 0.34);
+  --zt-radius-sm: 8px;
+  --zt-radius-md: 11px;
+  --zt-radius-lg: 14px;
+  --zt-bevel-out: inset 0 1px 0 rgba(164, 212, 166, 0.34), inset 0 -1px 0 rgba(0, 0, 0, 0.55), 0 3px 10px rgba(0, 0, 0, 0.45);
+  --zt-bevel-in: inset 0 2px 5px rgba(0, 0, 0, 0.7), inset 0 -1px 0 rgba(132, 180, 134, 0.22);
 
   /* Minimum accessible mobile tap target */
   --zt-tap-min: 44px;

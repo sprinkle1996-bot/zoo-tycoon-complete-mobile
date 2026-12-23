@@ -1,4 +1,5 @@
 import { ANIMAL_CATALOG, FENCE_CATALOG, STAFF_CATALOG } from '../data/catalog';
+import { PATH_MAP } from '../data/paths';
 import { TERRAIN_MAP } from '../data/terrain';
 import { computeFenceRectSegments } from '../engine/ExhibitManager';
 import type { GameStore } from '../engine/GameStore';
@@ -86,8 +87,8 @@ export class IsoRenderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
     const bg = ctx.createLinearGradient(0, 0, 0, vh);
-    bg.addColorStop(0, state.scenario.pack === 'marineMania' ? '#174059' : '#1c3b24');
-    bg.addColorStop(1, state.scenario.pack === 'marineMania' ? '#0f2b3d' : '#142a1b');
+    bg.addColorStop(0, state.scenario.pack === 'marineMania' ? '#163d52' : '#1b301c');
+    bg.addColorStop(1, state.scenario.pack === 'marineMania' ? '#0e2838' : '#101f12');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, vw, vh);
 
@@ -103,9 +104,7 @@ export class IsoRenderer {
     let visibleTiles = 0;
 
     const exhibitMap = new Map<string, ExhibitInfo>();
-    for (const ex of store.exhibits) {
-      exhibitMap.set(ex.id, ex);
-    }
+    for (const ex of store.exhibits) exhibitMap.set(ex.id, ex);
 
     const sceneryMap = new Map<string, PlacedScenery[]>();
     for (const s of store.scenery) {
@@ -116,9 +115,7 @@ export class IsoRenderer {
     }
 
     const buildingMap = new Map<string, PlacedBuilding>();
-    for (const b of store.buildings) {
-      buildingMap.set(`${b.x},${b.y}`, b);
-    }
+    for (const b of store.buildings) buildingMap.set(`${b.x},${b.y}`, b);
 
     const litterMap = new Map<string, LitterItem[]>();
     for (const l of store.litter) {
@@ -156,7 +153,9 @@ export class IsoRenderer {
       state.inspector?.kind === 'exhibit' ? state.inspector.exhibitId : null;
     const shimmerPhase = timeMs * 0.0024;
     const entrance = map.entranceCenter;
+    const fountainCoord = map.fountainCenter;
     let entranceDrawn = false;
+    let fountainDrawn = false;
 
     for (let sum = bounds.minSum; sum <= bounds.maxSum; sum++) {
       const xFromYMin = sum - bounds.maxY;
@@ -186,18 +185,24 @@ export class IsoRenderer {
           for (const l of litters) this.drawLitter(ctx, pos, l);
         }
 
+        // Centerpiece Stone Park Fountain with animated sparkling water jet (photo-2.png signature!)
+        if (!fountainDrawn && fountainCoord && x === fountainCoord.x && y === fountainCoord.y) {
+          this.drawPlazaFountain(ctx, pos, timeMs);
+          fountainDrawn = true;
+        }
+
         const scList = sceneryMap.get(tileKey);
         if (scList) {
           for (const s of scList) {
             const sp = this.sprites.getScenerySprite(s.sceneryId);
-            ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 6);
+            ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
           }
         }
 
         const bldg = buildingMap.get(tileKey);
         if (bldg) {
           const sp = this.sprites.getBuildingSprite(bldg.buildingId);
-          ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 6);
+          ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
           if (state.inspector?.kind === 'building' && state.inspector.buildingId === bldg.id) {
             this.drawSelectionRing(ctx, pos.x, pos.y + HALF_H, 24, timeMs);
           }
@@ -293,6 +298,41 @@ export class IsoRenderer {
     };
   }
 
+  private drawPlazaFountain(
+    ctx: CanvasRenderingContext2D,
+    pos: { x: number; y: number },
+    timeMs: number,
+  ): void {
+    const sp = this.sprites.plazaFountainSprite;
+    const fx = pos.x;
+    const fy = pos.y + HALF_H;
+    ctx.drawImage(sp, fx - sp.width * 0.5, fy - sp.height + 28);
+
+    // Tall shimmering white water jet rising from center (iconic photo-2.png fountain plume!)
+    const jetH = 44 + Math.sin(timeMs * 0.012) * 3.5;
+    const grad = ctx.createLinearGradient(fx, fy - 18, fx, fy - 18 - jetH);
+    grad.addColorStop(0, 'rgba(235, 250, 255, 0.92)');
+    grad.addColorStop(0.65, 'rgba(255, 255, 255, 0.85)');
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0.15)');
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(fx - 3.5, fy - 18);
+    ctx.quadraticCurveTo(fx - 5, fy - 18 - jetH * 0.7, fx, fy - 18 - jetH);
+    ctx.quadraticCurveTo(fx + 5, fy - 18 - jetH * 0.7, fx + 3.5, fy - 18);
+    ctx.closePath();
+    ctx.fill();
+
+    // Cascading spray droplets
+    ctx.fillStyle = 'rgba(240, 252, 255, 0.85)';
+    for (let i = 0; i < 6; i++) {
+      const p = ((timeMs * 0.002 + i * 0.17) % 1);
+      const dx = (i % 2 === 0 ? 1 : -1) * (3 + p * 12);
+      const dy = -18 - jetH * (1 - p * p) + 4;
+      ctx.fillRect(fx + dx, fy + dy, 2, 2);
+    }
+  }
+
   private drawMapBaseSkirt(ctx: CanvasRenderingContext2D, map: TileMap): void {
     const top = tileToWorld(0, 0, 0);
     const right = tileToWorld(map.width - 1, 0, 0);
@@ -300,7 +340,7 @@ export class IsoRenderer {
     const left = tileToWorld(0, map.height - 1, 0);
     const skirtDepth = 22;
 
-    ctx.fillStyle = '#4e3926';
+    ctx.fillStyle = '#4a3624';
     ctx.beginPath();
     ctx.moveTo(left.x - HALF_W, left.y + HALF_H);
     ctx.lineTo(bottom.x, bottom.y + TILE_H);
@@ -309,7 +349,7 @@ export class IsoRenderer {
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#382819';
+    ctx.fillStyle = '#332518';
     ctx.beginPath();
     ctx.moveTo(bottom.x, bottom.y + TILE_H);
     ctx.lineTo(right.x + HALF_W, right.y + HALF_H);
@@ -318,7 +358,7 @@ export class IsoRenderer {
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(235, 215, 170, 0.22)';
+    ctx.strokeStyle = 'rgba(218, 198, 152, 0.25)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(top.x, top.y);
@@ -370,10 +410,30 @@ export class IsoRenderer {
       }
     }
 
+    // Draw seamless bleed-padded terrain sprite (-1px offset compensates for 1px bleed)
     const terrainSprite = this.sprites.getTerrainSprite(tile.terrain, tile.variant);
-    ctx.drawImage(terrainSprite, pos.x - HALF_W, pos.y);
+    ctx.drawImage(terrainSprite, pos.x - HALF_W - 1, pos.y - 1);
 
-    // Deeper ocean shading for deep Marine Mania tanks (depth 4..6)
+    // Soft feathered biome edge dithering where two different land terrains meet
+    if (!cfg.isWater && !tile.path) {
+      const nTile = map.getTile(tile.x, tile.y - 1);
+      const wTile = map.getTile(tile.x - 1, tile.y);
+      if (nTile && nTile.terrain !== tile.terrain && !TERRAIN_MAP[nTile.terrain].isWater) {
+        ctx.fillStyle = TERRAIN_MAP[nTile.terrain].baseColor;
+        for (let k = 1; k <= 5; k++) {
+          const t = k / 6;
+          ctx.fillRect(pos.x + HALF_W * t - 2, pos.y + HALF_H * t, 3.5, 2);
+        }
+      }
+      if (wTile && wTile.terrain !== tile.terrain && !TERRAIN_MAP[wTile.terrain].isWater) {
+        ctx.fillStyle = TERRAIN_MAP[wTile.terrain].baseColor;
+        for (let k = 1; k <= 5; k++) {
+          const t = k / 6;
+          ctx.fillRect(pos.x - HALF_W * t - 1, pos.y + HALF_H * t, 3.5, 2);
+        }
+      }
+    }
+
     if (cfg.isWater && tile.waterDepth >= 4) {
       const deepAlpha = Math.min(0.32, (tile.waterDepth - 3) * 0.11);
       ctx.fillStyle = `rgba(6, 36, 62, ${deepAlpha.toFixed(2)})`;
@@ -389,18 +449,46 @@ export class IsoRenderer {
     if (cfg.isWater) {
       const wave = Math.sin(shimmerPhase + tile.x * 0.7 + tile.y * 0.9);
       if (wave > 0.45) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
         ctx.fillRect(pos.x - 6 + wave * 4, pos.y + HALF_H - 1, 9, 1.5);
       }
     }
 
+    // Seamless path rendering: only draw stone curb edges where touching non-path tiles!
     if (tile.path) {
       const pathSprite = this.sprites.getPathSprite(tile.path);
-      ctx.drawImage(pathSprite, pos.x - HALF_W, pos.y);
+      ctx.drawImage(pathSprite, pos.x - HALF_W - 1, pos.y - 1);
+
+      const pCfg = PATH_MAP[tile.path];
+      ctx.strokeStyle = pCfg.edgeColor;
+      ctx.lineWidth = 1.6;
+      const nHas = Boolean(map.getTile(tile.x, tile.y - 1)?.path);
+      const eHas = Boolean(map.getTile(tile.x + 1, tile.y)?.path);
+      const sHas = Boolean(map.getTile(tile.x, tile.y + 1)?.path);
+      const wHas = Boolean(map.getTile(tile.x - 1, tile.y)?.path);
+
+      ctx.beginPath();
+      if (!nHas) {
+        ctx.moveTo(pos.x, pos.y + 0.8);
+        ctx.lineTo(pos.x + HALF_W - 0.8, pos.y + HALF_H);
+      }
+      if (!eHas) {
+        ctx.moveTo(pos.x + HALF_W - 0.8, pos.y + HALF_H);
+        ctx.lineTo(pos.x, pos.y + TILE_H - 0.8);
+      }
+      if (!sHas) {
+        ctx.moveTo(pos.x, pos.y + TILE_H - 0.8);
+        ctx.lineTo(pos.x - HALF_W + 0.8, pos.y + HALF_H);
+      }
+      if (!wHas) {
+        ctx.moveTo(pos.x - HALF_W + 0.8, pos.y + HALF_H);
+        ctx.lineTo(pos.x, pos.y + 0.8);
+      }
+      ctx.stroke();
     }
 
     if (inspectedExhibitId && tile.exhibitId === inspectedExhibitId) {
-      ctx.fillStyle = 'rgba(255, 224, 102, 0.16)';
+      ctx.fillStyle = 'rgba(255, 224, 102, 0.14)';
       ctx.beginPath();
       ctx.moveTo(pos.x, pos.y);
       ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H);
@@ -411,7 +499,7 @@ export class IsoRenderer {
     }
 
     if (showGrid) {
-      ctx.strokeStyle = 'rgba(20, 35, 22, 0.24)';
+      ctx.strokeStyle = 'rgba(20, 32, 18, 0.28)';
       ctx.lineWidth = 0.8;
       ctx.beginPath();
       ctx.moveTo(pos.x, pos.y);
@@ -423,6 +511,10 @@ export class IsoRenderer {
     }
   }
 
+  /**
+   * 2003-style detailed iron-bar, chain-link, wooden, concrete, electric, and aquarium fences
+   * with vertical stanchions, crisp rails, arched Zookeeper gates, and ground contact shadows.
+   */
   private drawFenceEdge(
     ctx: CanvasRenderingContext2D,
     pos: { x: number; y: number },
@@ -462,8 +554,15 @@ export class IsoRenderer {
     const damaged = seg.health < 70;
 
     ctx.save();
+    // Subtle ground contact shadow underneath fence base
+    ctx.strokeStyle = 'rgba(15, 20, 12, 0.34)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(x1 + 2, y1 + 1.5);
+    ctx.lineTo(x2 + 2, y2 + 1.5);
+    ctx.stroke();
+
     if (seg.fenceId === 'tank_portal') {
-      // Aqua Marine Mania Tank Portal / Sea Lion Ramp
       ctx.fillStyle = 'rgba(62, 181, 201, 0.86)';
       ctx.beginPath();
       ctx.moveTo(x1, y1);
@@ -476,25 +575,39 @@ export class IsoRenderer {
       ctx.lineWidth = 2.4;
       ctx.stroke();
     } else if (seg.isGate) {
-      ctx.fillStyle = 'rgba(201, 147, 59, 0.85)';
+      // Classic Zoo Tycoon arched blue-steel Zookeeper Gate (just like photo-2.png!)
+      const mx = (x1 + x2) * 0.5;
+      const my = (y1 + y2) * 0.5;
+      ctx.fillStyle = 'rgba(92, 114, 136, 0.42)';
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
       ctx.lineTo(x2, y2 - h);
-      ctx.lineTo(x1, y1 - h);
+      ctx.quadraticCurveTo(mx, my - h - 10, x1, y1 - h);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#4c3217';
-      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#364b61';
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
-      ctx.lineTo(x1, y1 - h - 3);
-      ctx.lineTo(x2, y2 - h - 3);
+      ctx.lineTo(x1, y1 - h);
+      ctx.quadraticCurveTo(mx, my - h - 10, x2, y2 - h);
       ctx.lineTo(x2, y2);
       ctx.stroke();
+      // Vertical gate bars
+      ctx.strokeStyle = '#4e6782';
+      ctx.lineWidth = 1.2;
+      for (const f of [0.25, 0.5, 0.75]) {
+        const bx = x1 + (x2 - x1) * f;
+        const by = y1 + (y2 - y1) * f;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx, by - h - (f === 0.5 ? 4 : 2));
+        ctx.stroke();
+      }
     } else if (cfg.isTankWall) {
       const isGlass = cfg.id === 'tank_plexiglass';
-      ctx.fillStyle = isGlass ? 'rgba(94, 200, 235, 0.56)' : 'rgba(136, 156, 168, 0.94)';
+      ctx.fillStyle = isGlass ? 'rgba(94, 200, 235, 0.52)' : 'rgba(136, 156, 168, 0.94)';
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
@@ -502,7 +615,6 @@ export class IsoRenderer {
       ctx.lineTo(x1, y1 - h);
       ctx.closePath();
       ctx.fill();
-      // Waterline reflection band on plexiglass tank walls
       if (isGlass) {
         ctx.strokeStyle = 'rgba(230, 252, 255, 0.72)';
         ctx.lineWidth = 2;
@@ -516,7 +628,7 @@ export class IsoRenderer {
       ctx.stroke();
     } else if (cfg.isElectrified) {
       const powered = seg.isPowered !== false;
-      ctx.fillStyle = damaged ? 'rgba(214, 72, 60, 0.3)' : 'rgba(42, 50, 58, 0.34)';
+      ctx.fillStyle = damaged ? 'rgba(214, 72, 60, 0.3)' : 'rgba(34, 42, 48, 0.36)';
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
@@ -524,70 +636,6 @@ export class IsoRenderer {
       ctx.lineTo(x1, y1 - h);
       ctx.closePath();
       ctx.fill();
-
-      // Heavy steel stanchions
-      ctx.strokeStyle = cfg.postColor;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x1, y1 - h);
-      ctx.moveTo(x2, y2);
-      ctx.lineTo(x2, y2 - h);
-      ctx.stroke();
-
-      // Electrified high-voltage horizontal cables
-      const pulse = 0.7 + 0.3 * Math.sin(timeMs * 0.012);
-      ctx.strokeStyle = powered
-        ? `rgba(255, 202, 58, ${pulse.toFixed(2)})`
-        : 'rgba(225, 74, 62, 0.9)';
-      ctx.lineWidth = 1.9;
-      for (const frac of [0.35, 0.65, 0.94]) {
-        ctx.beginPath();
-        ctx.moveTo(x1, y1 - h * frac);
-        ctx.lineTo(x2, y2 - h * frac);
-        ctx.stroke();
-      }
-    } else if (cfg.id === 'viewing_glass') {
-      ctx.fillStyle = damaged ? 'rgba(220, 140, 130, 0.45)' : 'rgba(136, 212, 235, 0.48)';
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.lineTo(x2, y2 - h);
-      ctx.lineTo(x1, y1 - h);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = cfg.postColor;
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-    } else if (cfg.id === 'concrete_wall') {
-      ctx.fillStyle = damaged ? '#9e7d78' : cfg.color;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.lineTo(x2, y2 - h * 0.72);
-      ctx.lineTo(x1, y1 - h * 0.72);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = cfg.postColor;
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(x1, y1 - h);
-      ctx.lineTo(x2, y2 - h);
-      ctx.moveTo(x1, y1 - h * 0.72);
-      ctx.lineTo(x1, y1 - h);
-      ctx.moveTo(x2, y2 - h * 0.72);
-      ctx.lineTo(x2, y2 - h);
-      ctx.stroke();
-    } else if (cfg.id === 'wooden_post') {
-      ctx.strokeStyle = damaged ? '#a64d3f' : cfg.color;
-      ctx.lineWidth = 2.2;
-      for (const frac of [0.38, 0.78]) {
-        ctx.beginPath();
-        ctx.moveTo(x1, y1 - h * frac);
-        ctx.lineTo(x2, y2 - h * frac);
-        ctx.stroke();
-      }
       ctx.strokeStyle = cfg.postColor;
       ctx.lineWidth = 2.8;
       ctx.beginPath();
@@ -596,8 +644,19 @@ export class IsoRenderer {
       ctx.moveTo(x2, y2);
       ctx.lineTo(x2, y2 - h);
       ctx.stroke();
-    } else {
-      ctx.fillStyle = damaged ? 'rgba(204, 86, 74, 0.32)' : 'rgba(190, 204, 218, 0.34)';
+      const pulse = 0.72 + 0.28 * Math.sin(timeMs * 0.012);
+      ctx.strokeStyle = powered
+        ? `rgba(255, 202, 58, ${pulse.toFixed(2)})`
+        : 'rgba(225, 74, 62, 0.9)';
+      ctx.lineWidth = 1.9;
+      for (const frac of [0.32, 0.62, 0.94]) {
+        ctx.beginPath();
+        ctx.moveTo(x1, y1 - h * frac);
+        ctx.lineTo(x2, y2 - h * frac);
+        ctx.stroke();
+      }
+    } else if (cfg.id === 'viewing_glass') {
+      ctx.fillStyle = damaged ? 'rgba(220, 140, 130, 0.45)' : 'rgba(148, 212, 232, 0.42)';
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
@@ -605,13 +664,86 @@ export class IsoRenderer {
       ctx.lineTo(x1, y1 - h);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = cfg.postColor;
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#3c4b59';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    } else if (cfg.id === 'concrete_wall') {
+      ctx.fillStyle = damaged ? '#9e7d78' : '#a8a69e';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x2, y2 - h * 0.65);
+      ctx.lineTo(x1, y1 - h * 0.65);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#575752';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      // Iron upper picket bars
+      ctx.strokeStyle = '#33383d';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1 - h);
+      ctx.lineTo(x2, y2 - h);
+      for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+        const bx = x1 + (x2 - x1) * f;
+        const by = y1 + (y2 - y1) * f;
+        ctx.moveTo(bx, by - h * 0.65);
+        ctx.lineTo(bx, by - h);
+      }
+      ctx.stroke();
+    } else if (cfg.id === 'wooden_post') {
+      ctx.strokeStyle = damaged ? '#a64d3f' : '#8f6235';
+      ctx.lineWidth = 2.2;
+      for (const frac of [0.35, 0.76]) {
+        ctx.beginPath();
+        ctx.moveTo(x1, y1 - h * frac);
+        ctx.lineTo(x2, y2 - h * frac);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#543518';
+      ctx.lineWidth = 2.6;
+      for (const f of [0, 0.5, 1]) {
+        const bx = x1 + (x2 - x1) * f;
+        const by = y1 + (y2 - y1) * f;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx, by - h);
+        ctx.stroke();
+      }
+    } else {
+      // Classic 2003 crisp iron/chain-link bar fence (photo-2.png style!)
+      ctx.fillStyle = damaged ? 'rgba(204, 86, 74, 0.3)' : 'rgba(155, 168, 178, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x2, y2 - h);
+      ctx.lineTo(x1, y1 - h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Rhythmic vertical iron bars
+      ctx.strokeStyle = damaged ? '#9e3a30' : '#404850';
+      ctx.lineWidth = 1.15;
+      for (const f of [0.16, 0.33, 0.5, 0.67, 0.84]) {
+        const bx = x1 + (x2 - x1) * f;
+        const by = y1 + (y2 - y1) * f;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx, by - h);
+        ctx.stroke();
+      }
+
+      // Top, mid, and sturdy end posts
+      ctx.strokeStyle = '#2d343b';
+      ctx.lineWidth = 1.9;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x1, y1 - h);
       ctx.lineTo(x2, y2 - h);
       ctx.lineTo(x2, y2);
+      ctx.moveTo(x1, y1 - h * 0.5);
+      ctx.lineTo(x2, y2 - h * 0.5);
       ctx.stroke();
     }
     ctx.restore();
@@ -634,7 +766,6 @@ export class IsoRenderer {
     if (animal.isEgg) {
       const eggSp = this.sprites.dinoEggSprite;
       ctx.drawImage(eggSp, pos.x - eggSp.width * 0.5, pos.y + HALF_H - eggSp.height + 10);
-      // Incubation progress bar
       ctx.fillStyle = 'rgba(20, 32, 22, 0.78)';
       ctx.fillRect(pos.x - 14, pos.y - 12, 28, 5);
       ctx.fillStyle = '#f5c344';
@@ -694,7 +825,7 @@ export class IsoRenderer {
     isSelected: boolean,
   ): void {
     const pos = tileToWorld(gx - 0.5, gy - 0.5, elevation);
-    const walkBob = Math.abs(Math.sin(timeMs * 0.011 + gx * 3 + gy)) * 1.8;
+    const walkBob = Math.abs(Math.sin(timeMs * 0.011 + gx * 3 + gy)) * 1.6;
     const cx = pos.x;
     const cy = pos.y + HALF_H - walkBob;
 
@@ -702,28 +833,35 @@ export class IsoRenderer {
       this.drawSelectionRing(ctx, pos.x, pos.y + HALF_H, 12, timeMs);
     }
 
-    ctx.fillStyle = 'rgba(16, 26, 16, 0.28)';
+    ctx.fillStyle = 'rgba(15, 22, 12, 0.34)';
     ctx.beginPath();
-    ctx.ellipse(cx, pos.y + HALF_H + 1, 5.5, 2.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 1.5, pos.y + HALF_H + 1, 5.5, 2.6, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    // Legs
+    ctx.fillStyle = '#364252';
+    ctx.fillRect(cx - 2.6, cy - 4, 2, 4.5);
+    ctx.fillRect(cx + 0.6, cy - 4, 2, 4.5);
+
+    // Torso
     ctx.fillStyle = shirtColor;
     ctx.beginPath();
-    ctx.roundRect(cx - 4, cy - 13, 8, 10, 3);
+    ctx.roundRect(cx - 3.8, cy - 12.5, 7.6, 9, 2.5);
     ctx.fill();
 
+    // Head
     ctx.fillStyle = '#f2caa0';
     ctx.beginPath();
-    ctx.arc(cx, cy - 16, 3.6, 0, Math.PI * 2);
+    ctx.arc(cx, cy - 15.5, 3.3, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = hatColor;
     if (isStaff) {
-      ctx.fillRect(cx - 5.5, cy - 19, 11, 2);
-      ctx.fillRect(cx - 3.5, cy - 21.5, 7, 3);
+      ctx.fillRect(cx - 5.2, cy - 18.5, 10.4, 2);
+      ctx.fillRect(cx - 3.2, cy - 21, 6.4, 3);
     } else {
       ctx.beginPath();
-      ctx.arc(cx, cy - 17.5, 3.5, Math.PI, 0);
+      ctx.arc(cx, cy - 17, 3.2, Math.PI, 0);
       ctx.fill();
     }
   }
@@ -771,8 +909,8 @@ export class IsoRenderer {
     p: PendingPlacement,
     timeMs: number,
   ): void {
-    const validFill = 'rgba(92, 232, 126, 0.28)';
-    const validStroke = '#88f7a3';
+    const validFill = 'rgba(116, 224, 96, 0.28)';
+    const validStroke = '#9df58c';
     const badFill = 'rgba(235, 76, 62, 0.34)';
     const badStroke = '#ff8578';
 
@@ -791,7 +929,7 @@ export class IsoRenderer {
           ctx.fillStyle = p.valid
             ? isTank
               ? 'rgba(52, 178, 228, 0.34)'
-              : 'rgba(92, 232, 126, 0.18)'
+              : 'rgba(116, 224, 96, 0.18)'
             : badFill;
           ctx.beginPath();
           ctx.moveTo(pos.x, pos.y);
@@ -805,7 +943,7 @@ export class IsoRenderer {
 
       const segs = computeFenceRectSegments(minX, minY, maxX, maxY);
       ctx.save();
-      ctx.globalAlpha = 0.78;
+      ctx.globalAlpha = 0.8;
       for (const s of segs) {
         const t = map.getTile(s.x, s.y);
         if (!t) continue;
@@ -844,7 +982,7 @@ export class IsoRenderer {
     ctx.stroke();
 
     ctx.save();
-    ctx.globalAlpha = 0.75 + 0.15 * Math.sin(timeMs * 0.008);
+    ctx.globalAlpha = 0.78 + 0.14 * Math.sin(timeMs * 0.008);
     if (p.kind === 'animal') {
       const cfg = ANIMAL_CATALOG[p.itemId as keyof typeof ANIMAL_CATALOG];
       const sp = cfg?.hatchedFromEgg
@@ -853,10 +991,10 @@ export class IsoRenderer {
       ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + HALF_H - sp.height + 11);
     } else if (p.kind === 'scenery') {
       const sp = this.sprites.getScenerySprite(p.itemId as SceneryId);
-      ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 6);
+      ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
     } else if (p.kind === 'building') {
       const sp = this.sprites.getBuildingSprite(p.itemId as BuildingId);
-      ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 6);
+      ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
     } else if (p.kind === 'staff') {
       const cfg = STAFF_CATALOG[p.itemId as StaffRole];
       this.drawPerson(
@@ -877,7 +1015,7 @@ export class IsoRenderer {
   private drawEntranceGate(ctx: CanvasRenderingContext2D, centerTile: TileData): void {
     const pos = tileToWorld(centerTile.x, centerTile.y, centerTile.elevation);
     const sprite = this.sprites.entranceGateSprite;
-    ctx.drawImage(sprite, pos.x - sprite.width * 0.5, pos.y - sprite.height + TILE_H + 10);
+    ctx.drawImage(sprite, pos.x - sprite.width * 0.5, pos.y - sprite.height + TILE_H + 12);
   }
 
   private drawToolPreview(
@@ -888,7 +1026,7 @@ export class IsoRenderer {
   ): void {
     const tool = state.activeTool;
     let coords: TileCoord[] = [coord];
-    let fill = 'rgba(255, 232, 130, 0.28)';
+    let fill = 'rgba(255, 232, 130, 0.24)';
     let stroke = '#ffe275';
 
     if (tool.kind === 'terrain' || tool.kind === 'elevation' || tool.kind === 'bulldoze') {
@@ -905,7 +1043,7 @@ export class IsoRenderer {
       stroke = invalid ? '#ff7d6b' : '#8bf5a0';
     } else if (tool.kind === 'pan') {
       fill = 'rgba(255, 255, 255, 0.14)';
-      stroke = 'rgba(255, 245, 210, 0.65)';
+      stroke = 'rgba(255, 245, 210, 0.62)';
     }
 
     for (const c of coords) {

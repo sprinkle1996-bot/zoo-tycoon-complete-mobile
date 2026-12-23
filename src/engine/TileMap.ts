@@ -23,12 +23,14 @@ export class TileMap {
   width: number;
   height: number;
   entranceCenter: TileCoord;
+  fountainCenter: TileCoord | null;
   private tiles: TileData[];
 
   constructor(width = 60, height = 60, layout: MapLayoutType = 'freeform') {
     this.width = width;
     this.height = height;
     this.entranceCenter = { x: Math.floor(width / 2), y: height - 3 };
+    this.fountainCenter = null;
     this.tiles = new Array<TileData>(width * height);
     this.resetLayout(width, height, layout);
   }
@@ -70,6 +72,7 @@ export class TileMap {
     this.width = width;
     this.height = height;
     this.entranceCenter = { ...entranceCenter };
+    this.fountainCenter = { x: entranceCenter.x, y: Math.max(4, entranceCenter.y - 11) };
     this.tiles = new Array<TileData>(width * height);
 
     for (let y = 0; y < height; y++) {
@@ -147,30 +150,38 @@ export class TileMap {
       }
     }
 
-    const promenadeLen = layout === 'small_zoo' ? 9 : 11;
+    // Wide seamless 2003 sandstone concourse promenade leading straight to the central Park Fountain
+    const promenadeLen = layout === 'small_zoo' ? 8 : 10;
     for (let step = 1; step <= promenadeLen; step++) {
       for (let dx = -1; dx <= 1; dx++) {
         const t = this.getTile(ex + dx, ey - step);
         if (!t) continue;
-        t.path = Math.abs(dx) === 0 ? 'cobble_path' : 'brick_path';
+        t.path = 'cobble_path';
       }
     }
 
     const plazaY = ey - promenadeLen - 2;
+    this.fountainCenter = { x: ex, y: plazaY };
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
         if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
         const t = this.getTile(ex + dx, plazaY + dy);
-        if (t) t.path = 'cobble_path';
+        if (t) {
+          t.path = 'cobble_path';
+          if (dx === 0 && dy === 0) t.isLocked = true;
+        }
       }
     }
 
     if (layout === 'small_zoo') {
-      for (let dx = 3; dx <= 9; dx++) {
-        const rightTile = this.getTile(ex + dx, plazaY);
-        const leftTile = this.getTile(ex - dx, plazaY);
-        if (rightTile) rightTile.path = 'brick_path';
-        if (leftTile) leftTile.path = 'brick_path';
+      // Wide 2-tile classic sandstone feeder boulevards branching east & west (photo-2.png style)
+      for (let dx = 3; dx <= 10; dx++) {
+        for (const dy of [0, 1]) {
+          const rightTile = this.getTile(ex + dx, plazaY + dy);
+          const leftTile = this.getTile(ex - dx, plazaY + dy);
+          if (rightTile) rightTile.path = 'cobble_path';
+          if (leftTile) leftTile.path = 'cobble_path';
+        }
       }
       return;
     }

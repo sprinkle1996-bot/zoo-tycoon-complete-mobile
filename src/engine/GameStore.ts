@@ -141,7 +141,68 @@ export class GameStore {
     };
 
     this.state = this.createInitialState(sc);
+    this.seedStarterParkDecorations(sc.id);
     this.recomputeExhibits();
+  }
+
+  private seedStarterParkDecorations(layout: MapLayoutType): void {
+    const ex = this.map.entranceCenter.x;
+    const ey = this.map.entranceCenter.y;
+    const plazaY = this.map.fountainCenter?.y ?? ey - 10;
+
+    const addTree = (x: number, y: number, sceneryId: SceneryId) => {
+      const t = this.map.getTile(x, y);
+      if (!t || t.path || t.isLocked || TERRAIN_MAP[t.terrain].isWater) return;
+      if (this.scenery.some((s) => s.x === x && s.y === y)) return;
+      this.scenery.push({ id: `scenery_${this.entitySeq++}`, sceneryId, x, y });
+    };
+
+    const primaryTree: SceneryId =
+      layout === 'small_dino_zoo'
+        ? 'monkey_puzzle'
+        : layout === 'beach_resort_zoo'
+          ? 'rainforest_palm'
+          : 'deciduous_oak';
+    const secondaryTree: SceneryId =
+      layout === 'small_dino_zoo'
+        ? 'prehistoric_fern'
+        : layout === 'beach_resort_zoo'
+          ? 'acacia_tree'
+          : 'acacia_tree';
+
+    // Frame the welcoming sandstone avenue & fountain plaza with lush park trees
+    addTree(ex - 3, ey - 3, primaryTree);
+    addTree(ex + 3, ey - 3, primaryTree);
+    addTree(ex - 3, ey - 6, secondaryTree);
+    addTree(ex + 3, ey - 6, primaryTree);
+    addTree(ex - 4, plazaY - 3, primaryTree);
+    addTree(ex + 4, plazaY - 3, primaryTree);
+    addTree(ex - 7, plazaY + 3, secondaryTree);
+    addTree(ex + 7, plazaY + 3, primaryTree);
+
+    // Classic starter Burger Stand & Park Benches flanking the central fountain plaza
+    const standTile = this.map.getTile(ex - 3, plazaY + 2);
+    if (standTile && !standTile.path && !TERRAIN_MAP[standTile.terrain].isWater) {
+      this.buildings.push({
+        id: `bldg_${this.entitySeq++}`,
+        buildingId: 'burger_stand',
+        x: ex - 3,
+        y: plazaY + 2,
+        totalVisits: 0,
+        totalRevenue: 0,
+      });
+    }
+    const benchTile = this.map.getTile(ex + 2, plazaY + 2);
+    if (benchTile && !benchTile.path && !TERRAIN_MAP[benchTile.terrain].isWater) {
+      this.buildings.push({
+        id: `bldg_${this.entitySeq++}`,
+        buildingId: 'park_bench',
+        x: ex + 2,
+        y: plazaY + 2,
+        totalVisits: 0,
+        totalRevenue: 0,
+      });
+    }
   }
 
   private createInitialState(sc: ScenarioDefinition): GameState {
@@ -247,6 +308,7 @@ export class GameStore {
     this.state.isMuted = preservedMute;
     this.state.showGrid = preservedGrid;
 
+    this.seedStarterParkDecorations(sc.id);
     this.centerOnEntrance();
     this.recomputeExhibits();
     this.notify(`Loaded scenario: ${sc.title}`, 'success');
@@ -287,6 +349,7 @@ export class GameStore {
       this.state.exhibitTab = 'tanks';
     }
 
+    this.seedStarterParkDecorations(opts.theme);
     this.centerOnEntrance();
     this.recomputeExhibits();
     this.notify(`Started Sandbox: ${this.state.zooName}!`, 'success');
