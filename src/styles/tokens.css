@@ -1,26 +1,33 @@
 :root {
-  /* Authentic 2001/2003 Zoo Tycoon Metallic Hunter-Green & Burnished Antique-Gold Palette */
-  --zt-forest-950: #0d1c10;
-  --zt-forest-900: #152b1a;
-  --zt-forest-850: #1c3621;
-  --zt-forest-800: #26472c;
-  --zt-forest-700: #355f3c;
-  --zt-forest-600: #46784e;
+  /* Authentic 2003 Zoo Tycoon Deep Forest-Green, Muted Olive-Gold & Warm Parchment Palette */
+  --zt-forest-950: #162314;
+  --zt-forest-900: #1f311c;
+  --zt-forest-850: #273b23;
+  --zt-forest-800: #2c4227;
+  --zt-forest-700: #3e5735;
+  --zt-forest-600: #4d6b41;
   --zt-forest-500: #5aa832;
 
-  /* Classic ZT recessed panel wells & bevels */
-  --zt-well-bg: #102014;
-  --zt-well-border-dark: #071109;
-  --zt-well-border-light: #4f7754;
-  --zt-panel-grad: linear-gradient(180deg, #3a5d3f 0%, #244029 48%, #182f1c 100%);
-  --zt-panel-dark-grad: linear-gradient(180deg, #27442c 0%, #172d1b 100%);
+  /* Classic 2003 beveled panels & muted olive-gold borders */
+  --zt-olive-border: #7b8c58;
+  --zt-well-bg: #1c2c19;
+  --zt-well-border-dark: #101b0e;
+  --zt-well-border-light: #7b8c58;
+  --zt-panel-grad: linear-gradient(180deg, #3e5735 0%, #2c4227 54%, #21341d 100%);
+  --zt-panel-dark-grad: linear-gradient(180deg, #324a2b 0%, #22351e 100%);
 
-  /* Burnished antique brass & gold medallions (from original ZT chrome) */
-  --zt-brass-700: #6f5522;
-  --zt-brass-600: #917230;
-  --zt-brass-500: #c6a34c;
-  --zt-brass-400: #e0be68;
-  --zt-brass-300: #f6e19f;
+  /* Cream-parchment tokens for Zookeeper Recommendations & classic plaques */
+  --zt-parchment-bg: linear-gradient(180deg, #f8f1dc 0%, #efe3c2 100%);
+  --zt-parchment-border: #8b7b4e;
+  --zt-parchment-ink: #24331d;
+  --zt-parchment-muted: #525e42;
+
+  /* Burnished antique brass & olive-gold accents */
+  --zt-brass-700: #6b6e42;
+  --zt-brass-600: #7b8c58;
+  --zt-brass-500: #b7a258;
+  --zt-brass-400: #d9be6c;
+  --zt-brass-300: #f5e2a4;
 
   /* Classic bright ZT lime-green status meter gradient */
   --zt-meter-green: linear-gradient(180deg, #a7f24b 0%, #58bd24 55%, #2f7d12 100%);
@@ -30,13 +37,13 @@
   --zt-danger: #c43a2e;
   --zt-danger-soft: rgba(196, 58, 46, 0.28);
   --zt-success: #58bd24;
-  --zt-water: #2c80a8;
+  --zt-water: #2b94a8;
 
-  /* Crisp warm ivory text on dark hunter-green chrome (dark-mode safe) */
-  --zt-text-light: #f4eed8;
-  --zt-text-muted: #b6c7b4;
+  /* Crisp warm ivory text on forest-green chrome */
+  --zt-text-light: #f5f0dc;
+  --zt-text-muted: #c2cfb8;
   --zt-text-gold: #f5dc8e;
-  --zt-text-dark: #182616;
+  --zt-text-dark: #1b2817;
 
   --zt-font-display: 'Fredoka', system-ui, -apple-system, sans-serif;
   --zt-font-ui: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
@@ -44,8 +51,8 @@
   --zt-radius-sm: 8px;
   --zt-radius-md: 11px;
   --zt-radius-lg: 14px;
-  --zt-bevel-out: inset 0 1px 0 rgba(164, 212, 166, 0.34), inset 0 -1px 0 rgba(0, 0, 0, 0.55), 0 3px 10px rgba(0, 0, 0, 0.45);
-  --zt-bevel-in: inset 0 2px 5px rgba(0, 0, 0, 0.7), inset 0 -1px 0 rgba(132, 180, 134, 0.22);
+  --zt-bevel-out: inset 0 1px 0 rgba(188, 214, 158, 0.32), inset 0 -1px 0 rgba(0, 0, 0, 0.55), 0 3px 10px rgba(0, 0, 0, 0.45);
+  --zt-bevel-in: inset 0 2px 5px rgba(0, 0, 0, 0.62), inset 0 -1px 0 rgba(154, 182, 126, 0.24);
 
   /* Minimum accessible mobile tap target */
   --zt-tap-min: 44px;

@@ -203,57 +203,90 @@ export class SpriteCache {
     ctx.fillRect(-2, -2, TILE_W + 4, TILE_H + 4);
 
     if (cfg.isWater) {
-      // Soft organic ripples
-      for (let i = 0; i < 16; i++) {
+      // Translucent turquoise water depth wash + baked organic caustic rings
+      const wGrad = ctx.createLinearGradient(0, 0, TILE_W, TILE_H);
+      wGrad.addColorStop(0, cfg.lightColor);
+      wGrad.addColorStop(0.5, cfg.baseColor);
+      wGrad.addColorStop(1, cfg.darkColor);
+      ctx.globalAlpha = 0.42;
+      ctx.fillStyle = wGrad;
+      ctx.fillRect(-2, -2, TILE_W + 4, TILE_H + 4);
+
+      for (let i = 0; i < 20; i++) {
         const rx = 4 + rand() * (TILE_W - 14);
         const ry = 3 + rand() * (TILE_H - 6);
-        const rw = 4 + rand() * 8;
+        const rw = 4 + rand() * 9;
         ctx.fillStyle = i % 3 === 0 ? cfg.lightColor : cfg.darkColor;
-        ctx.globalAlpha = i % 3 === 0 ? 0.36 : 0.32;
+        ctx.globalAlpha = i % 3 === 0 ? 0.34 : 0.28;
         ctx.fillRect(Math.round(rx), Math.round(ry), Math.round(rw), 1.5);
       }
       ctx.fillStyle = cfg.accentColor;
-      ctx.globalAlpha = 0.28;
-      for (let i = 0; i < 6; i++) {
-        ctx.fillRect(Math.round(8 + rand() * 46), Math.round(5 + rand() * 22), 4, 1);
+      ctx.globalAlpha = 0.32;
+      for (let i = 0; i < 8; i++) {
+        ctx.fillRect(Math.round(6 + rand() * 50), Math.round(4 + rand() * 24), 4.5, 1.2);
       }
     } else if (cfg.id === 'concrete' || cfg.id === 'asphalt') {
       // Fine architectural mineral noise
-      for (let i = 0; i < 85; i++) {
+      for (let i = 0; i < 110; i++) {
         const px = Math.round(rand() * TILE_W);
         const py = Math.round(rand() * TILE_H);
         ctx.fillStyle = i % 2 === 0 ? cfg.lightColor : cfg.darkColor;
-        ctx.globalAlpha = 0.28;
+        ctx.globalAlpha = 0.26;
         ctx.fillRect(px, py, 1.5, 1.5);
       }
     } else {
-      // Dense 2003-style organic pixel dithering (grass blades, dry savannah straw, forest moss)
-      const count = cfg.id === 'savannah' || cfg.id === 'grass' ? 115 : 95;
+      // Soft mottled soil/moss under-patches (gives warm 2003 organic depth without tile edges)
+      for (let i = 0; i < 7; i++) {
+        ctx.fillStyle = i % 2 === 0 ? cfg.darkColor : cfg.lightColor;
+        ctx.globalAlpha = 0.16;
+        ctx.beginPath();
+        ctx.ellipse(
+          6 + rand() * 52,
+          4 + rand() * 24,
+          5 + rand() * 6,
+          2 + rand() * 2.8,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
+      // Fine procedural noise grain + organic grass blades / sand speckles / fallen leaves
+      const count = cfg.id === 'savannah' || cfg.id === 'grass' ? 145 : 115;
       for (let i = 0; i < count; i++) {
         const px = Math.round(rand() * TILE_W);
         const py = Math.round(rand() * TILE_H);
         const r = rand();
-        if (r < 0.42) {
+        if (r < 0.44) {
           ctx.fillStyle = cfg.darkColor;
-          ctx.globalAlpha = 0.45;
-          ctx.fillRect(px, py, 2, 1.5);
-        } else if (r < 0.82) {
+          ctx.globalAlpha = 0.42;
+          ctx.fillRect(px, py, 1.8, 1.4);
+        } else if (r < 0.84) {
           ctx.fillStyle = cfg.lightColor;
-          ctx.globalAlpha = 0.48;
-          ctx.fillRect(px, py, 2, 1.5);
+          ctx.globalAlpha = 0.44;
+          ctx.fillRect(px, py, 1.8, 1.4);
         } else {
           ctx.fillStyle = cfg.accentColor;
-          ctx.globalAlpha = cfg.id === 'deciduous' ? 0.58 : 0.36;
+          ctx.globalAlpha = cfg.id === 'deciduous' ? 0.56 : 0.34;
           ctx.fillRect(px, py, 1.5, 1.5);
         }
       }
-      // Subtle micro-patches for natural mottled turf variation
-      for (let i = 0; i < 5; i++) {
-        ctx.fillStyle = i % 2 === 0 ? cfg.darkColor : cfg.lightColor;
-        ctx.globalAlpha = 0.14;
-        ctx.beginPath();
-        ctx.ellipse(8 + rand() * 48, 5 + rand() * 22, 5 + rand() * 5, 2 + rand() * 2.5, 0, 0, Math.PI * 2);
-        ctx.fill();
+      // Subtle micro-blade tufts on grass/savannah/forest or wind ripples on sand/snow
+      if (cfg.id === 'sand' || cfg.id === 'snow') {
+        ctx.fillStyle = cfg.lightColor;
+        ctx.globalAlpha = 0.28;
+        for (let i = 0; i < 6; i++) {
+          ctx.fillRect(Math.round(8 + rand() * 44), Math.round(5 + rand() * 22), 6 + rand() * 5, 1);
+        }
+      } else {
+        ctx.fillStyle = cfg.darkColor;
+        ctx.globalAlpha = 0.32;
+        for (let i = 0; i < 10; i++) {
+          const tx = Math.round(6 + rand() * 52);
+          const ty = Math.round(4 + rand() * 24);
+          ctx.fillRect(tx, ty, 1, 2.5);
+          ctx.fillRect(tx + 2, ty + 0.5, 1, 2);
+        }
       }
     }
 

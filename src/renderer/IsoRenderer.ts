@@ -1,4 +1,4 @@
-import { ANIMAL_CATALOG, FENCE_CATALOG, STAFF_CATALOG } from '../data/catalog';
+import { ANIMAL_CATALOG, FENCE_CATALOG, SCENERY_CATALOG, STAFF_CATALOG } from '../data/catalog';
 import { PATH_MAP } from '../data/paths';
 import { TERRAIN_MAP } from '../data/terrain';
 import { computeFenceRectSegments } from '../engine/ExhibitManager';
@@ -42,6 +42,20 @@ export interface RenderStats {
   totalTiles: number;
 }
 
+interface AmbientBird {
+  /** Normalized map-space start coordinates (0..1) */
+  u0: number;
+  v0: number;
+  /** Drift velocity in map tiles/sec */
+  du: number;
+  dv: number;
+  altitude: number;
+  wingPhase: number;
+  wingSpeed: number;
+  size: number;
+  tint: string;
+}
+
 export class IsoRenderer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -49,6 +63,14 @@ export class IsoRenderer {
   private dpr = 1;
   private viewportW = 1;
   private viewportH = 1;
+  private readonly ambientBirds: readonly AmbientBird[] = [
+    { u0: 0.15, v0: 0.22, du: 1.35, dv: 0.65, altitude: 64, wingPhase: 0.2, wingSpeed: 0.0085, size: 1.0, tint: '#f4efe2' },
+    { u0: 0.18, v0: 0.25, du: 1.35, dv: 0.65, altitude: 58, wingPhase: 1.9, wingSpeed: 0.0091, size: 0.88, tint: '#e8e0cf' },
+    { u0: 0.62, v0: 0.14, du: -1.1, dv: 0.95, altitude: 72, wingPhase: 3.1, wingSpeed: 0.0078, size: 1.05, tint: '#faf6eb' },
+    { u0: 0.78, v0: 0.52, du: -1.45, dv: -0.55, altitude: 68, wingPhase: 4.5, wingSpeed: 0.0088, size: 0.92, tint: '#dcd3be' },
+    { u0: 0.35, v0: 0.75, du: 1.15, dv: -0.82, altitude: 62, wingPhase: 2.4, wingSpeed: 0.0082, size: 0.95, tint: '#f3ede0' },
+    { u0: 0.52, v0: 0.42, du: 0.9, dv: 0.78, altitude: 76, wingPhase: 5.2, wingSpeed: 0.0074, size: 1.08, tint: '#ebe4d2' },
+  ];
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -194,6 +216,8 @@ export class IsoRenderer {
     const backWMapEdge = viewEdgeToMapEdge('w', rot);
     const frontSMapEdge = viewEdgeToMapEdge('s', rot);
     const frontEMapEdge = viewEdgeToMapEdge('e', rot);
+    // Show isometric tile gridlines ONLY while actively in Build/Terrain/Edit mode (or explicit grid toggle)
+    const showTileGrid = state.showGrid || state.activeTool.kind !== 'pan';
 
     for (let sum = bounds.minSum; sum <= bounds.maxSum; sum++) {
       const xFromYMin = sum - bounds.maxY;
@@ -217,7 +241,7 @@ export class IsoRenderer {
           tile,
           pos,
           rot,
-          state.showGrid,
+          showTileGrid,
           shimmerPhase,
           highlightedExhibitIds,
         );
@@ -244,6 +268,12 @@ export class IsoRenderer {
         const scList = sceneryMap.get(tileKey);
         if (scList) {
           for (const s of scList) {
+            const scCfg = SCENERY_CATALOG[s.sceneryId];
+            if (scCfg && scCfg.kind !== 'marine_item') {
+              const rx = scCfg.kind === 'shelter' ? 22 : scCfg.kind === 'foliage' ? 17 : 12;
+              const ry = scCfg.kind === 'shelter' ? 10.5 : scCfg.kind === 'foliage' ? 8 : 5.5;
+              this.drawIsoDropShadow(ctx, pos.x + 8, pos.y + HALF_H + 3, rx, ry, 0.25);
+            }
             const sp = this.sprites.getScenerySprite(s.sceneryId);
             ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
           }
@@ -251,6 +281,7 @@ export class IsoRenderer {
 
         const bldg = buildingMap.get(tileKey);
         if (bldg) {
+          this.drawIsoDropShadow(ctx, pos.x + 10, pos.y + HALF_H + 3.5, 24, 11.5, 0.28);
           const sp = this.sprites.getBuildingSprite(bldg.buildingId);
           ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
           if (state.inspector?.kind === 'building' && state.inspector.buildingId === bldg.id) {
@@ -351,6 +382,9 @@ export class IsoRenderer {
     if (store.floatingFeedback.length > 0) {
       this.drawFloatingFeedback(ctx, map, store, rot);
     }
+
+    // Lightweight ambient birds gliding across the zoo sky
+    this.drawAmbientBirds(ctx, map, rot, timeMs);
 
     if (state.liveCostTooltip && !state.pendingPlacement) {
       this.drawLiveCostTooltip(ctx, map, state.liveCostTooltip, rot);
@@ -485,43 +519,118 @@ export class IsoRenderer {
     const terrainSprite = this.sprites.getTerrainSprite(tile.terrain, tile.variant);
     ctx.drawImage(terrainSprite, pos.x - HALF_W - 1, pos.y - 1);
 
-    // Soft feathered biome edge dithering where two different land terrains meet
+    // Smooth feathered biome blending where two different land terrains meet
     if (!cfg.isWater && !tile.path) {
       const nTile = map.getTile(tile.x + nDir.x, tile.y + nDir.y);
       const wTile = map.getTile(tile.x + wDir.x, tile.y + wDir.y);
-      if (nTile && nTile.terrain !== tile.terrain && !TERRAIN_MAP[nTile.terrain].isWater) {
-        ctx.fillStyle = TERRAIN_MAP[nTile.terrain].baseColor;
-        for (let k = 1; k <= 5; k++) {
-          const t = k / 6;
-          ctx.fillRect(pos.x + HALF_W * t - 2, pos.y + HALF_H * t, 3.5, 2);
-        }
-      }
-      if (wTile && wTile.terrain !== tile.terrain && !TERRAIN_MAP[wTile.terrain].isWater) {
-        ctx.fillStyle = TERRAIN_MAP[wTile.terrain].baseColor;
-        for (let k = 1; k <= 5; k++) {
-          const t = k / 6;
-          ctx.fillRect(pos.x - HALF_W * t - 1, pos.y + HALF_H * t, 3.5, 2);
-        }
-      }
-    }
+      const eTile = map.getTile(tile.x + eDir.x, tile.y + eDir.y);
+      const sTile = map.getTile(tile.x + sDir.x, tile.y + sDir.y);
 
-    if (cfg.isWater && tile.waterDepth >= 4) {
-      const deepAlpha = Math.min(0.32, (tile.waterDepth - 3) * 0.11);
-      ctx.fillStyle = `rgba(6, 36, 62, ${deepAlpha.toFixed(2)})`;
-      ctx.beginPath();
-      ctx.moveTo(pos.x, pos.y);
-      ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H);
-      ctx.lineTo(pos.x, pos.y + TILE_H);
-      ctx.lineTo(pos.x - HALF_W, pos.y + HALF_H);
-      ctx.closePath();
-      ctx.fill();
+      const featherEdge = (
+        neighbor: TileData | null,
+        ax: number,
+        ay: number,
+        bx: number,
+        by: number,
+        inwardX: number,
+        inwardY: number,
+      ) => {
+        if (!neighbor || neighbor.terrain === tile.terrain) return;
+        const nCfg = TERRAIN_MAP[neighbor.terrain];
+        if (nCfg.isWater) return;
+        ctx.save();
+        // Soft translucent feathered band along seam
+        ctx.globalAlpha = 0.34;
+        ctx.fillStyle = nCfg.baseColor;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.lineTo(bx + inwardX * 5.2, by + inwardY * 3.2);
+        ctx.lineTo(ax + inwardX * 5.2, ay + inwardY * 3.2);
+        ctx.closePath();
+        ctx.fill();
+        // Organic stipple tufts breaking up the geometric diamond edge
+        ctx.globalAlpha = 0.56;
+        for (let k = 1; k <= 6; k++) {
+          const t = k / 7;
+          const jitter = ((tile.variant + k) % 3) * 1.4;
+          const px = ax + (bx - ax) * t + inwardX * (1.2 + jitter);
+          const py = ay + (by - ay) * t + inwardY * (0.8 + jitter * 0.6);
+          ctx.fillRect(px - 1.8, py - 1, 3.6, 2.2);
+        }
+        ctx.restore();
+      };
+
+      featherEdge(nTile, pos.x, pos.y, pos.x + HALF_W, pos.y + HALF_H, -0.6, 0.7);
+      featherEdge(wTile, pos.x - HALF_W, pos.y + HALF_H, pos.x, pos.y, 0.6, 0.7);
+      featherEdge(eTile, pos.x + HALF_W, pos.y + HALF_H, pos.x, pos.y + TILE_H, -0.6, -0.7);
+      featherEdge(sTile, pos.x, pos.y + TILE_H, pos.x - HALF_W, pos.y + HALF_H, 0.6, -0.7);
     }
 
     if (cfg.isWater) {
+      if (tile.waterDepth >= 4) {
+        const deepAlpha = Math.min(0.32, (tile.waterDepth - 3) * 0.11);
+        ctx.fillStyle = `rgba(6, 36, 62, ${deepAlpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.moveTo(pos.x, pos.y);
+        ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H);
+        ctx.lineTo(pos.x, pos.y + TILE_H);
+        ctx.lineTo(pos.x - HALF_W, pos.y + HALF_H);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Crisp 2003 sandy shoreline banks + gentle turquoise foam where water meets land
+      const nTile = map.getTile(tile.x + nDir.x, tile.y + nDir.y);
+      const eTile = map.getTile(tile.x + eDir.x, tile.y + eDir.y);
+      const sTile = map.getTile(tile.x + sDir.x, tile.y + sDir.y);
+      const wTile = map.getTile(tile.x + wDir.x, tile.y + wDir.y);
+      const foamPulse = 0.42 + 0.18 * Math.sin(shimmerPhase * 1.4 + tile.x + tile.y);
+
+      const drawShoreEdge = (
+        neighbor: TileData | null,
+        ax: number,
+        ay: number,
+        bx: number,
+        by: number,
+        inwardX: number,
+        inwardY: number,
+      ) => {
+        if (!neighbor || TERRAIN_MAP[neighbor.terrain].isWater) return;
+        const bankColor =
+          neighbor.terrain === 'snow'
+            ? '#c7dce8'
+            : neighbor.terrain === 'sand'
+              ? '#c99c62'
+              : '#9a8458';
+        ctx.save();
+        // Wet shoreline bank
+        ctx.strokeStyle = bankColor;
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+        // Subtle foam/shallow aqua rim inside the water edge
+        ctx.strokeStyle = `rgba(218, 250, 255, ${foamPulse.toFixed(2)})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(ax + inwardX * 3.2, ay + inwardY * 2.1);
+        ctx.lineTo(bx + inwardX * 3.2, by + inwardY * 2.1);
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      drawShoreEdge(nTile, pos.x, pos.y, pos.x + HALF_W, pos.y + HALF_H, -0.7, 0.8);
+      drawShoreEdge(eTile, pos.x + HALF_W, pos.y + HALF_H, pos.x, pos.y + TILE_H, -0.7, -0.8);
+      drawShoreEdge(sTile, pos.x, pos.y + TILE_H, pos.x - HALF_W, pos.y + HALF_H, 0.7, -0.8);
+      drawShoreEdge(wTile, pos.x - HALF_W, pos.y + HALF_H, pos.x, pos.y, 0.7, 0.8);
+
       const wave = Math.sin(shimmerPhase + tile.x * 0.7 + tile.y * 0.9);
-      if (wave > 0.45) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
-        ctx.fillRect(pos.x - 6 + wave * 4, pos.y + HALF_H - 1, 9, 1.5);
+      if (wave > 0.42) {
+        ctx.fillStyle = 'rgba(232, 253, 255, 0.36)';
+        ctx.fillRect(pos.x - 6 + wave * 4, pos.y + HALF_H - 1, 9.5, 1.5);
       }
     }
 
@@ -570,7 +679,7 @@ export class IsoRenderer {
     }
 
     if (showGrid) {
-      ctx.strokeStyle = 'rgba(20, 32, 18, 0.28)';
+      ctx.strokeStyle = 'rgba(18, 30, 14, 0.24)';
       ctx.lineWidth = 0.8;
       ctx.beginPath();
       ctx.moveTo(pos.x, pos.y);
@@ -584,7 +693,7 @@ export class IsoRenderer {
 
   /**
    * 2003-style detailed iron-bar, chain-link, wooden, concrete, electric, and aquarium fences
-   * with vertical stanchions, crisp rails, arched Zookeeper gates, and ground contact shadows.
+   * with vertical stanchions, crisp rails, arched Zookeeper gates, and consistent angled cast shadows.
    */
   private drawFenceEdge(
     ctx: CanvasRenderingContext2D,
@@ -621,17 +730,25 @@ export class IsoRenderer {
       y2 = pos.y;
     }
 
-    const h = cfg.heightPx;
+    const h = seg.isPerimeterWall ? 22 : cfg.heightPx;
     const damaged = seg.health < 70;
 
     ctx.save();
-    // Subtle ground contact shadow underneath fence base
-    ctx.strokeStyle = 'rgba(15, 20, 12, 0.34)';
-    ctx.lineWidth = 3.2;
+    // Consistent isometric angled cast drop shadow projected toward east-southeast
+    const shDx = h * 0.42;
+    const shDy = h * 0.16;
+    ctx.fillStyle = seg.isPerimeterWall
+      ? 'rgba(12, 22, 10, 0.28)'
+      : cfg.id === 'viewing_glass' || cfg.id === 'tank_plexiglass'
+        ? 'rgba(12, 22, 10, 0.14)'
+        : 'rgba(12, 22, 10, 0.22)';
     ctx.beginPath();
-    ctx.moveTo(x1 + 2, y1 + 1.5);
-    ctx.lineTo(x2 + 2, y2 + 1.5);
-    ctx.stroke();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.lineTo(x2 + shDx, y2 + shDy);
+    ctx.lineTo(x1 + shDx, y1 + shDy);
+    ctx.closePath();
+    ctx.fill();
 
     if (seg.isPerimeterWall) {
       // Classic 2003 Zoo Tycoon stone/concrete Zoo Perimeter Wall with top coping & corner pillars
@@ -880,6 +997,7 @@ export class IsoRenderer {
     }
 
     if (animal.isEgg) {
+      this.drawIsoDropShadow(ctx, pos.x + 5, pos.y + HALF_H + 1.5, 9, 4.2, 0.28);
       const eggSp = this.sprites.dinoEggSprite;
       ctx.drawImage(eggSp, pos.x - eggSp.width * 0.5, pos.y + HALF_H - eggSp.height + 10);
       ctx.fillStyle = 'rgba(20, 32, 22, 0.78)';
@@ -893,6 +1011,17 @@ export class IsoRenderer {
     const scale = animal.isBaby ? 0.68 : 1.0;
     const leap = inLiveShow ? Math.abs(Math.sin(timeMs * 0.009 + animal.x)) * 18 : 0;
     const bob = inLiveShow ? -leap : Math.sin(timeMs * 0.006 + animal.x * 2) * 1.1;
+
+    // Consistent angled drop shadow underneath every animal (shrinks slightly when leaping)
+    const leapFactor = Math.max(0.55, 1 - leap / 38);
+    this.drawIsoDropShadow(
+      ctx,
+      pos.x + 6.5 * scale,
+      pos.y + HALF_H + 2,
+      14 * scale * leapFactor,
+      6.2 * scale * leapFactor,
+      0.26 * leapFactor,
+    );
 
     ctx.save();
     ctx.translate(pos.x, pos.y + HALF_H + bob);
@@ -952,10 +1081,7 @@ export class IsoRenderer {
       this.drawSelectionRing(ctx, pos.x, pos.y + HALF_H, 12, timeMs);
     }
 
-    ctx.fillStyle = 'rgba(15, 22, 12, 0.34)';
-    ctx.beginPath();
-    ctx.ellipse(cx + 1.5, pos.y + HALF_H + 1, 5.5, 2.6, 0, 0, Math.PI * 2);
-    ctx.fill();
+    this.drawIsoDropShadow(ctx, cx + 4.5, pos.y + HALF_H + 1.4, 6.2, 2.8, 0.3);
 
     // Legs
     ctx.fillStyle = '#364252';
@@ -1471,6 +1597,93 @@ export class IsoRenderer {
       } else {
         ctx.arc(cx, cy + 5.2, 4.2, 1.18 * Math.PI, 1.82 * Math.PI);
       }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Consistent angled soft isometric drop shadow (sunlight from top-left -> shadow cast east-southeast).
+   */
+  private drawIsoDropShadow(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    alpha = 0.25,
+  ): void {
+    ctx.save();
+    ctx.fillStyle = `rgba(10, 20, 8, ${alpha.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /**
+   * Lightweight ambient birds gliding gracefully across the zoo sky with matching ground shadows.
+   */
+  private drawAmbientBirds(
+    ctx: CanvasRenderingContext2D,
+    map: TileMap,
+    rot: MapRotation,
+    timeMs: number,
+  ): void {
+    const tSec = timeMs * 0.001;
+    const spanX = map.width + 12;
+    const spanY = map.height + 12;
+
+    ctx.save();
+    for (const bird of this.ambientBirds) {
+      // Smooth continuous wrap in map tile space
+      const rawX = ((bird.u0 * spanX + bird.du * tSec) % spanX + spanX) % spanX - 6;
+      const rawY = ((bird.v0 * spanY + bird.dv * tSec) % spanY + spanY) % spanY - 6;
+
+      // Soft edge fade near exterior map perimeter
+      const edgeDist = Math.min(rawX + 3, map.width + 3 - rawX, rawY + 3, map.height + 3 - rawY);
+      if (edgeDist <= 0) continue;
+      const edgeAlpha = Math.min(1, edgeDist / 4);
+
+      const v = mapToViewFloat(rawX, rawY, map.width, map.height, rot);
+      const ground = tileToWorld(v.x - 0.5, v.y - 0.5, 0);
+
+      // Wingbeat animation (gentle gliding flap)
+      const flap = Math.sin(timeMs * bird.wingSpeed + bird.wingPhase);
+      const wingTipY = flap * 3.8 * bird.size;
+      const wingSpan = 6.5 * bird.size;
+
+      // Ground shadow projected consistently east-southeast beneath bird
+      ctx.globalAlpha = 0.16 * edgeAlpha;
+      ctx.strokeStyle = '#0c180a';
+      ctx.lineWidth = 2.0 * bird.size;
+      ctx.lineCap = 'round';
+      const shx = ground.x + 26;
+      const shy = ground.y + HALF_H + 14;
+      ctx.beginPath();
+      ctx.moveTo(shx - wingSpan * 0.85, shy + wingTipY * 0.45);
+      ctx.quadraticCurveTo(shx, shy - 1.5, shx + wingSpan * 0.85, shy + wingTipY * 0.45);
+      ctx.stroke();
+
+      // Gliding bird silhouette high in sky
+      const bx = ground.x;
+      const by = ground.y - bird.altitude + Math.sin(tSec * 1.1 + bird.wingPhase) * 3.5;
+      ctx.globalAlpha = 0.88 * edgeAlpha;
+      ctx.strokeStyle = '#2d3328';
+      ctx.lineWidth = 2.1 * bird.size;
+      ctx.beginPath();
+      ctx.moveTo(bx - wingSpan, by + wingTipY);
+      ctx.quadraticCurveTo(bx - wingSpan * 0.35, by - 2.6 * bird.size, bx, by);
+      ctx.quadraticCurveTo(bx + wingSpan * 0.35, by - 2.6 * bird.size, bx + wingSpan, by + wingTipY);
+      ctx.stroke();
+
+      // Sunlit wing highlight
+      ctx.strokeStyle = bird.tint;
+      ctx.lineWidth = 1.2 * bird.size;
+      ctx.beginPath();
+      ctx.moveTo(bx - wingSpan * 0.9, by + wingTipY - 0.6);
+      ctx.quadraticCurveTo(bx - wingSpan * 0.32, by - 3.1 * bird.size, bx, by - 0.5);
+      ctx.quadraticCurveTo(bx + wingSpan * 0.32, by - 3.1 * bird.size, bx + wingSpan * 0.9, by + wingTipY - 0.6);
       ctx.stroke();
     }
     ctx.restore();

@@ -143,6 +143,8 @@ export function serializeZoo(store: GameStore): ZooSaveFile {
     research: {
       ...state.research,
       unlockedIds: [...state.research.unlockedIds],
+      activeCategories: { ...state.research.activeCategories },
+      categoryPoints: { ...state.research.categoryPoints },
     },
     triggeredEasterEggs: [...state.triggeredEasterEggs],
     customExhibitNames,

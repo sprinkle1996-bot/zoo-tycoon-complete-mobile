@@ -214,6 +214,19 @@ export interface ToastMessage {
 
 export type ResearchFundingLevel = 'none' | 'low' | 'medium' | 'high';
 
+export type ResearchCategoryId =
+  | 'fences'
+  | 'shelters_buildings'
+  | 'toys_education'
+  | 'animal_care'
+  | 'dino_care'
+  | 'marine_care';
+
+export type ConservationCategoryId = 'endangered_animals' | 'foliage' | 'scenery';
+
+export type ProgramCategoryId = ResearchCategoryId | ConservationCategoryId;
+export type ProgramGroup = 'research' | 'conservation';
+
 export interface ZooAward {
   id: string;
   title: string;
@@ -225,17 +238,44 @@ export interface ZooAward {
 
 export interface ResearchProject {
   id: string;
+  group: ProgramGroup;
+  category: ProgramCategoryId;
+  categoryLabel: string;
   title: string;
   description: string;
   pointsRequired: number;
   bonusTag: string;
+  cashGrant?: number;
 }
 
 export interface ResearchState {
   fundingLevel: ResearchFundingLevel;
+  researchFunding: ResearchFundingLevel;
+  conservationFunding: ResearchFundingLevel;
   monthlyCost: number;
   points: number;
   unlockedIds: string[];
+  activeCategories: Record<ProgramCategoryId, boolean>;
+  categoryPoints: Record<ProgramCategoryId, number>;
+}
+
+export interface ParkMessage {
+  id: number;
+  text: string;
+  tone: 'success' | 'alert' | 'info';
+  date: string;
+  createdAt: number;
+  target?: InspectorTarget;
+}
+
+export interface ProgramUnlockPopup {
+  id: string;
+  group: ProgramGroup;
+  categoryLabel: string;
+  title: string;
+  description: string;
+  bonusTag: string;
+  cashGrant?: number;
 }
 
 export type MapRotation = 0 | 1 | 2 | 3;
@@ -268,6 +308,9 @@ export interface GameState {
   pendingPlacement: PendingPlacement | null;
   confirmModal: ConfirmModalState | null;
   bannerMessage: TopBannerMessage | null;
+  messages: ParkMessage[];
+  unreadAlertCount: number;
+  unlockPopup: ProgramUnlockPopup | null;
   liveCostTooltip: LiveCostTooltip | null;
   showGrid: boolean;
   showMiniMap: boolean;

@@ -255,3 +255,52 @@ export const CLASSIC_STAT_ICONS = {
     <rect x="7.5" y="19" width="9" height="2.6" rx="1" fill="#704c17" stroke="#e6be57" stroke-width="0.9"/>
   </svg>`,
 } as const;
+
+/** Classic 2003 Zookeeper Advisor portrait for cream-parchment Recommendation cards */
+export const ZOOKEEPER_PORTRAIT_SVG = `<svg viewBox="0 0 56 56" width="46" height="46" aria-hidden="true">
+  <defs>
+    <radialGradient id="zt-zk-bg" cx="45%" cy="35%" r="70%">
+      <stop offset="0%" stop-color="#8cb369"/>
+      <stop offset="100%" stop-color="#355228"/>
+    </radialGradient>
+    <linearGradient id="zt-zk-hat" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f2dfb3"/>
+      <stop offset="100%" stop-color="#c4a668"/>
+    </linearGradient>
+    <linearGradient id="zt-zk-shirt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#d4ba7f"/>
+      <stop offset="100%" stop-color="#9e8249"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.5" y="1.5" width="53" height="53" rx="10" fill="url(#zt-zk-bg)" stroke="#7b8c58" stroke-width="2.5"/>
+  <!-- Soft savannah sunlight halo -->
+  <circle cx="28" cy="24" r="18" fill="#f7e9b5" opacity="0.22"/>
+  <!-- Khaki safari uniform & collar -->
+  <path d="M10 53 C11.5 41 18 37.5 28 37.5 C38 37.5 44.5 41 46 53 Z" fill="url(#zt-zk-shirt)" stroke="#4f3d1d" stroke-width="1.5"/>
+  <path d="M22 38 L28 45 L34 38" fill="#5e4722" stroke="#3d2d14" stroke-width="1"/>
+  <path d="M28 45 L28 53" stroke="#695228" stroke-width="1.2"/>
+  <!-- Pocket flap & tiny brass badge -->
+  <rect x="33" y="44" width="7" height="5" rx="1" fill="#b39557" stroke="#5e4722" stroke-width="0.9"/>
+  <circle cx="19" cy="45" r="2.2" fill="#f0c94f" stroke="#6e4f0e" stroke-width="0.8"/>
+  <!-- Neck & warm smiling face -->
+  <rect x="24.5" y="33" width="7" height="6" rx="2" fill="#e6b385"/>
+  <ellipse cx="28" cy="26.5" rx="10" ry="10.2" fill="#f5c99f" stroke="#6b4423" stroke-width="1.3"/>
+  <!-- Friendly eyes, eyebrows & smile -->
+  <path d="M22.2 23.2 Q24.2 22 26 23.1" fill="none" stroke="#4d3118" stroke-width="1.2" stroke-linecap="round"/>
+  <path d="M30 23.1 Q31.8 22 33.8 23.2" fill="none" stroke="#4d3118" stroke-width="1.2" stroke-linecap="round"/>
+  <circle cx="24.3" cy="26" r="1.45" fill="#1f1710"/>
+  <circle cx="31.7" cy="26" r="1.45" fill="#1f1710"/>
+  <circle cx="24.8" cy="25.5" r="0.45" fill="#fff"/>
+  <circle cx="32.2" cy="25.5" r="0.45" fill="#fff"/>
+  <path d="M24.2 30.8 Q28 33.8 31.8 30.8" fill="none" stroke="#784221" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- Classic safari pith helmet -->
+  <path d="M14.5 21 C15.8 10.2 40.2 10.2 41.5 21 Z" fill="url(#zt-zk-hat)" stroke="#5c4720" stroke-width="1.4"/>
+  <path d="M16.5 18.8 Q28 21.2 39.5 18.8" fill="none" stroke="#6b4822" stroke-width="2.6"/>
+  <ellipse cx="28" cy="21.2" rx="16.5" ry="3.6" fill="#d9bf86" stroke="#5c4720" stroke-width="1.3"/>
+  <!-- Tiny clipboard edge on right -->
+  <rect x="42" y="38" width="9" height="12" rx="1.5" fill="#7d5227" stroke="#3b240d" stroke-width="1"/>
+  <rect x="43.5" y="40" width="6" height="8.5" fill="#f8f1dc"/>
+  <line x1="44.5" y1="42.5" x2="48.5" y2="42.5" stroke="#5c6e4b" stroke-width="1"/>
+  <line x1="44.5" y1="45" x2="48.5" y2="45" stroke="#5c6e4b" stroke-width="1"/>
+</svg>`;
+

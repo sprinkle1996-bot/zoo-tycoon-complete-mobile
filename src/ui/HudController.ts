@@ -15,6 +15,9 @@ import { PATH_LIST, PATH_MAP } from '../data/paths';
 import { SCENARIOS } from '../data/scenarios';
 import { TERRAIN_LIST, TERRAIN_MAP } from '../data/terrain';
 import {
+  CONSERVATION_CATEGORIES,
+  CONSERVATION_FUNDING_COST,
+  RESEARCH_CATEGORIES,
   RESEARCH_FUNDING_COST,
   RESEARCH_PROJECTS,
   type GameStore,
@@ -45,9 +48,11 @@ import type {
   GameSpeed,
   GameState,
   InspectorTarget,
+  ProgramCategoryId,
+  ProgramGroup,
   ResearchFundingLevel,
 } from '../types/game';
-import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS } from './ClassicIcons';
+import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS, ZOOKEEPER_PORTRAIT_SVG } from './ClassicIcons';
 import { ICONS } from './Icons';
 
 function escapeHtml(text: string): string {
@@ -137,7 +142,9 @@ export class HudController {
   private showObjectivesModal = false;
   private showPauseModal = false;
   private showOverviewModal = false;
+  private showMessageList = false;
   private overviewTab: OverviewTabId = 'finances';
+  private programSubTab: ProgramGroup = 'research';
   private directorySubTab: DirectorySubTabId = 'animals';
   private animalSortBy: AnimalSortKey = 'happiness';
   private confirmExitUnsaved = false;
@@ -349,6 +356,7 @@ export class HudController {
       this.canvas.classList.remove('tool-active');
       this.showPauseModal = false;
       this.showOverviewModal = false;
+      this.showMessageList = false;
       this.confirmExitUnsaved = false;
       this.showObjectivesModal = false;
       this.speedBeforePause = null;
@@ -376,17 +384,19 @@ export class HudController {
 
     const modalHtml = state.confirmModal
       ? this.renderConfirmModal(state)
-      : this.showPauseModal
-        ? this.renderPauseModal(state)
-        : this.showOverviewModal
-          ? this.renderOverviewModal(state)
-          : this.showObjectivesModal || autoShowModal
-            ? this.renderObjectivesModal(state)
-            : '';
+      : state.unlockPopup
+        ? this.renderUnlockPopup(state)
+        : this.showPauseModal
+          ? this.renderPauseModal(state)
+          : this.showOverviewModal
+            ? this.renderOverviewModal(state)
+            : this.showObjectivesModal || autoShowModal
+              ? this.renderObjectivesModal(state)
+              : '';
 
     this.root.innerHTML = `
       ${this.renderTopBar(state)}
-      ${this.renderTopBanner(state)}
+      ${this.renderMessageTicker(state)}
       ${this.renderMapControls(state)}
       <div class="zt-bottom-zone">
         ${this.renderOverlapPicker(state)}
@@ -413,22 +423,133 @@ export class HudController {
     }
   }
 
-  private renderTopBanner(state: GameState): string {
-    const b = state.bannerMessage;
-    if (!b) return '';
+  private renderParchmentAdvisorCard(tips: readonly string[], heading = 'Zookeeper Recommendations'): string {
     return `
-      <div class="zt-top-banner-wrap">
+      <div class="zt-parchment-advisor" id="zookeeper-parchment-card">
+        <div class="zt-parchment-portrait" aria-hidden="true">
+          ${ZOOKEEPER_PORTRAIT_SVG}
+        </div>
+        <div class="zt-parchment-content">
+          <div class="zt-parchment-heading">${escapeHtml(heading)}</div>
+          <ul class="zt-parchment-list">
+            ${tips
+              .map(
+                (t) =>
+                  `<li class="${t.includes('loves this habitat') ? 'good' : ''}">${escapeHtml(t)}</li>`,
+              )
+              .join('')}
+          </ul>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderMessageTicker(state: GameState): string {
+    const latest = state.messages[0] ?? null;
+    const activeBanner = state.bannerMessage;
+    const displayText = activeBanner?.text ?? latest?.text ?? 'Zoo Park News — Tap for message log';
+    const displayTone = activeBanner?.tone ?? latest?.tone ?? 'info';
+    const count = state.messages.length;
+    const alertBadge =
+      state.unreadAlertCount > 0
+        ? `<span class="zt-ticker-alert-pip">${state.unreadAlertCount}</span>`
+        : '';
+
+    const listHtml = this.showMessageList
+      ? `
+        <section class="zt-message-list-panel" id="zt-message-list-panel" aria-label="Zoo Message Log">
+          <div class="zt-message-list-head">
+            <span class="zt-pill-header">Park Messages (${count})</span>
+            <div class="zt-message-list-actions">
+              ${count > 0 ? `<button type="button" id="btn-clear-messages" class="zt-mini-btn secondary" data-action="clear-messages">Clear</button>` : ''}
+              <button type="button" id="btn-close-messages" class="zt-mini-btn" data-action="close-message-list">Close</button>
+            </div>
+          </div>
+          <div class="zt-message-list-scroll">
+            ${
+              count > 0
+                ? state.messages
+                    .map((msg) => {
+                      const canJump = Boolean(msg.target && msg.target.kind !== 'tile');
+                      const jumpKind = msg.target?.kind ?? '';
+                      const jumpId =
+                        msg.target?.kind === 'animal'
+                          ? msg.target.animalId
+                          : msg.target?.kind === 'exhibit'
+                            ? msg.target.exhibitId
+                            : msg.target?.kind === 'staff'
+                              ? msg.target.staffId
+                              : '';
+                      return `
+                        <div class="zt-msg-item ${msg.tone}">
+                          <span class="zt-msg-dot ${msg.tone}"></span>
+                          <span class="zt-msg-body">
+                            <span class="zt-msg-text">${escapeHtml(msg.text)}</span>
+                            <span class="zt-msg-meta">${escapeHtml(msg.date)}</span>
+                          </span>
+                          ${
+                            canJump
+                              ? `<button type="button" class="zt-msg-jump-btn" data-action="jump-message-target" data-kind="${jumpKind}" data-id="${jumpId}">View</button>`
+                              : ''
+                          }
+                        </div>
+                      `;
+                    })
+                    .join('')
+                : `<div class="zt-msg-empty">No park messages yet. Births, research unlocks, and alerts appear here.</div>`
+            }
+          </div>
+        </section>
+      `
+      : '';
+
+    return `
+      <div class="zt-ticker-wrap">
         <button
           type="button"
-          id="zt-top-banner"
-          class="zt-top-banner ${b.tone}"
-          data-action="dismiss-banner"
-          role="status"
-          aria-live="polite"
+          id="zt-message-ticker"
+          class="zt-message-ticker ${displayTone} ${this.showMessageList ? 'open' : ''}"
+          data-action="toggle-message-list"
+          aria-expanded="${this.showMessageList ? 'true' : 'false'}"
+          aria-label="Park Message Ticker"
         >
-          <span class="zt-top-banner-text">${escapeHtml(b.text)}</span>
-          <span class="zt-top-banner-close" aria-hidden="true">${ICONS.close}</span>
+          <span class="zt-ticker-dot ${displayTone}"></span>
+          <span class="zt-ticker-text">${escapeHtml(displayText)}</span>
+          <span class="zt-ticker-right">
+            ${alertBadge}
+            <span class="zt-ticker-count">${count}</span>
+            <span class="zt-ticker-caret">${this.showMessageList ? '▴' : '▾'}</span>
+          </span>
         </button>
+        ${listHtml}
+      </div>
+    `;
+  }
+
+  private renderUnlockPopup(state: GameState): string {
+    const u = state.unlockPopup;
+    if (!u) return '';
+    const isCons = u.group === 'conservation';
+    return `
+      <div class="zt-modal-backdrop" data-action="dismiss-unlock-backdrop">
+        <div class="zt-modal zt-unlock-modal ${isCons ? 'conservation' : 'research'}" id="unlock-popup-modal" role="dialog" aria-modal="true" aria-label="Program Unlock Announcement">
+          <div class="zt-modal-head">
+            <span class="zt-pill-header">${isCons ? 'Conservation Milestone' : 'Research Breakthrough'}</span>
+            <button type="button" class="zt-inspector-close" data-action="dismiss-unlock-popup" aria-label="Close Unlock Popup">${ICONS.close}</button>
+          </div>
+          <div class="zt-parchment-unlock-card">
+            <div class="zt-unlock-category">${escapeHtml(u.categoryLabel)}</div>
+            <h3>${escapeHtml(u.title)}</h3>
+            <p>${escapeHtml(u.description)}</p>
+            <div class="zt-unlock-badge-row">
+              <span class="zt-unlock-pill">${escapeHtml(u.bonusTag)}</span>
+              ${u.cashGrant ? `<span class="zt-unlock-pill grant">+$${u.cashGrant.toLocaleString()} Grant</span>` : ''}
+            </div>
+          </div>
+          <div class="zt-btn-row" style="margin-top:12px;">
+            <button type="button" id="btn-dismiss-unlock" class="zt-action-btn" data-action="dismiss-unlock-popup">Awesome!</button>
+          </div>
+        </div>
       </div>
     `;
   }
@@ -860,13 +981,8 @@ export class HudController {
       const bodyHtml =
         tab === 'advisor'
           ? `
-            <div class="zt-advisor-list" id="animal-advisor-list">
-              ${tips
-                .map(
-                  (t) =>
-                    `<div class="zt-advisor-item ${t.includes('loves this habitat') ? 'good' : ''}">${escapeHtml(t)}</div>`,
-                )
-                .join('')}
+            <div id="animal-advisor-list">
+              ${this.renderParchmentAdvisorCard(tips, 'Zookeeper Recommendations')}
             </div>
             ${
               exhibit
@@ -1404,15 +1520,7 @@ export class HudController {
           `
               : ''
           }
-          <div class="zt-advisor-list">
-            ${tips
-              .slice(0, 3)
-              .map(
-                (t) =>
-                  `<div class="zt-advisor-item ${t.includes('loves this habitat') ? 'good' : ''}">${escapeHtml(t)}</div>`,
-              )
-              .join('')}
-          </div>
+          ${this.renderParchmentAdvisorCard(tips.slice(0, 3), 'Zookeeper Recommendations')}
         `;
       }
 
@@ -2219,29 +2327,62 @@ export class HudController {
       `;
     } else if (this.overviewTab === 'research') {
       const r = state.research;
-      const nextProj = RESEARCH_PROJECTS.find((p) => !r.unlockedIds.includes(p.id)) ?? null;
-      const progressPct = nextProj
-        ? Math.min(100, Math.round((r.points / nextProj.pointsRequired) * 100))
-        : 100;
+      const isCons = this.programSubTab === 'conservation';
+      const activeCats = isCons ? CONSERVATION_CATEGORIES : RESEARCH_CATEGORIES;
+      const currentFunding = isCons ? r.conservationFunding : r.researchFunding;
+      const costTable = isCons ? CONSERVATION_FUNDING_COST : RESEARCH_FUNDING_COST;
+      const fundingAction = isCons ? 'set-conservation-funding' : 'set-research-funding';
+
+      const resUnlockedCount = RESEARCH_PROJECTS.filter(
+        (p) => p.group === 'research' && r.unlockedIds.includes(p.id),
+      ).length;
+      const consUnlockedCount = RESEARCH_PROJECTS.filter(
+        (p) => p.group === 'conservation' && r.unlockedIds.includes(p.id),
+      ).length;
+
       const levels: Array<{ id: ResearchFundingLevel; label: string; sub: string }> = [
         { id: 'none', label: 'None', sub: '$0/mo' },
-        { id: 'low', label: 'Low', sub: `$${RESEARCH_FUNDING_COST.low}/mo` },
-        { id: 'medium', label: 'Medium', sub: `$${RESEARCH_FUNDING_COST.medium}/mo` },
-        { id: 'high', label: 'High', sub: `$${RESEARCH_FUNDING_COST.high}/mo` },
+        { id: 'low', label: 'Low', sub: `$${costTable.low}/mo` },
+        { id: 'medium', label: 'Medium', sub: `$${costTable.medium}/mo` },
+        { id: 'high', label: 'High', sub: `$${costTable.high}/mo` },
       ];
 
       bodyHtml = `
+        <div class="zt-program-split-tabs" role="tablist" aria-label="Research or Conservation Programs">
+          <button
+            type="button"
+            id="prog-tab-research"
+            class="zt-dir-subtab ${!isCons ? 'active' : ''}"
+            data-action="set-program-tab"
+            data-group="research"
+          >
+            Research (${resUnlockedCount}/${RESEARCH_CATEGORIES.length})
+          </button>
+          <button
+            type="button"
+            id="prog-tab-conservation"
+            class="zt-dir-subtab ${isCons ? 'active' : ''}"
+            data-action="set-program-tab"
+            data-group="conservation"
+          >
+            Conservation (${consUnlockedCount}/${CONSERVATION_CATEGORIES.length})
+          </button>
+        </div>
+
         <div class="zt-overview-card">
-          <div class="zt-overview-card-title">Monthly Research &amp; Conservation Funding</div>
-          <div class="zt-funding-grid" role="group" aria-label="Research Funding Level">
+          <div class="zt-overview-card-head">
+            <span class="zt-pill-header">${isCons ? 'Conservation Funding' : 'Research Funding'}</span>
+            <span class="zt-badge">Total: $${r.monthlyCost.toLocaleString()}/mo</span>
+          </div>
+          <div class="zt-funding-grid" role="group" aria-label="${isCons ? 'Conservation' : 'Research'} Funding Level">
             ${levels
               .map(
                 (lv) => `
                   <button
                     type="button"
-                    id="btn-funding-${lv.id}"
-                    class="zt-funding-btn ${r.fundingLevel === lv.id ? 'active' : ''}"
-                    data-action="set-research-funding"
+                    id="btn-${isCons ? 'cons' : 'res'}-funding-${lv.id}"
+                    class="zt-funding-btn ${currentFunding === lv.id ? 'active' : ''}"
+                    data-action="${fundingAction}"
                     data-level="${lv.id}"
                   >
                     <strong>${lv.label}</strong>
@@ -2251,31 +2392,48 @@ export class HudController {
               )
               .join('')}
           </div>
-          <div class="zt-meter-row" style="margin-top:10px;">
-            <div class="zt-meter-head">
-              <span>${nextProj ? `Next: ${escapeHtml(nextProj.title)}` : 'All Research Completed!'}</span>
-              <span>${Math.floor(r.points)}${nextProj ? ` / ${nextProj.pointsRequired} pts` : ' pts'}</span>
-            </div>
-            <div class="zt-meter-bar"><div class="zt-meter-fill" style="width:${progressPct}%"></div></div>
-          </div>
         </div>
 
         <div class="zt-overview-card">
-          <div class="zt-overview-card-title">Conservation &amp; Science Milestones (${r.unlockedIds.length}/${RESEARCH_PROJECTS.length})</div>
-          <div class="zt-award-list">
-            ${RESEARCH_PROJECTS.map((proj) => {
-              const done = r.unlockedIds.includes(proj.id);
-              const pct = Math.min(100, Math.round((r.points / proj.pointsRequired) * 100));
-              return `
-                <div class="zt-award-row ${done ? 'unlocked' : ''}">
-                  <div class="zt-award-top">
-                    <strong>${done ? '✓ ' : ''}${escapeHtml(proj.title)}</strong>
-                    <span class="zt-award-grant">${done ? proj.bonusTag : `${pct}% (${proj.pointsRequired} pts)`}</span>
-                  </div>
-                  <div class="zt-award-desc">${escapeHtml(proj.description)}</div>
-                </div>
-              `;
-            }).join('')}
+          <div class="zt-overview-card-head">
+            <span class="zt-pill-header">${isCons ? 'Conservation Programs' : 'Research Programs'}</span>
+            <span class="zt-program-hint">Tap to toggle ON / OFF</span>
+          </div>
+          <div class="zt-program-toggle-list" id="program-toggle-list">
+            ${activeCats
+              .map((cat) => {
+                const proj = RESEARCH_PROJECTS.find((p) => p.category === cat.id);
+                const done = Boolean(proj && r.unlockedIds.includes(proj.id));
+                const isOn = Boolean(r.activeCategories[cat.id]);
+                const pts = r.categoryPoints[cat.id] ?? 0;
+                const req = proj?.pointsRequired ?? 50;
+                const pct = done ? 100 : Math.min(100, Math.round((pts / Math.max(1, req)) * 100));
+                return `
+                  <button
+                    type="button"
+                    id="prog-toggle-${cat.id}"
+                    class="zt-program-row ${done ? 'unlocked' : isOn ? 'on' : ''}"
+                    data-action="toggle-program-category"
+                    data-category="${cat.id}"
+                  >
+                    <div class="zt-program-row-top">
+                      <span class="zt-program-name">
+                        <strong>${done ? '✓ ' : ''}${escapeHtml(cat.label)}</strong>
+                        <small>${escapeHtml(proj?.title ?? cat.shortDesc)}</small>
+                      </span>
+                      <span class="zt-duty-pill ${done ? 'done' : ''}">
+                        ${done ? (proj?.bonusTag ?? 'DONE') : isOn ? 'ON' : 'OFF'}
+                      </span>
+                    </div>
+                    <div class="zt-program-row-desc">${escapeHtml(proj?.description ?? cat.shortDesc)}</div>
+                    <div class="zt-program-progress-row">
+                      <div class="zt-meter-bar" style="flex:1;"><div class="zt-meter-fill" style="width:${pct}%"></div></div>
+                      <span class="zt-program-pct">${done ? '100%' : `${pct}%`}</span>
+                    </div>
+                  </button>
+                `;
+              })
+              .join('')}
           </div>
         </div>
       `;
@@ -2685,9 +2843,49 @@ export class HudController {
       return;
     }
 
+    if (action === 'dismiss-unlock-backdrop') {
+      if (e.target === target) {
+        this.store.dismissUnlockPopup();
+      }
+      return;
+    }
+
     this.sound.playClick();
 
     switch (action) {
+      case 'dismiss-unlock-popup':
+        this.store.dismissUnlockPopup();
+        break;
+      case 'toggle-message-list':
+        this.showMessageList = !this.showMessageList;
+        if (this.showMessageList) {
+          this.store.clearUnreadAlerts();
+        }
+        this.render(this.store.getState());
+        break;
+      case 'close-message-list':
+        this.showMessageList = false;
+        this.render(this.store.getState());
+        break;
+      case 'clear-messages':
+        this.showMessageList = false;
+        this.store.clearMessages();
+        break;
+      case 'jump-message-target': {
+        const kind = target.dataset.kind;
+        const id = target.dataset.id;
+        this.showMessageList = false;
+        if (kind === 'animal' && id) {
+          this.store.jumpToAndInspect({ kind: 'animal', animalId: id });
+        } else if (kind === 'exhibit' && id) {
+          this.store.jumpToAndInspect({ kind: 'exhibit', exhibitId: id });
+        } else if (kind === 'staff' && id) {
+          this.store.jumpToAndInspect({ kind: 'staff', staffId: id });
+        } else {
+          this.render(this.store.getState());
+        }
+        break;
+      }
       case 'dismiss-banner':
         this.store.dismissBanner();
         break;
@@ -2707,6 +2905,7 @@ export class HudController {
         const nextTab = (target.dataset.tab as OverviewTabId) || 'finances';
         this.showPauseModal = false;
         this.showObjectivesModal = false;
+        this.showMessageList = false;
         if (this.showOverviewModal && this.overviewTab === nextTab) {
           this.showOverviewModal = false;
         } else {
@@ -2724,6 +2923,10 @@ export class HudController {
         this.overviewTab = (target.dataset.tab as OverviewTabId) || 'finances';
         this.render(this.store.getState());
         break;
+      case 'set-program-tab':
+        this.programSubTab = target.dataset.group === 'conservation' ? 'conservation' : 'research';
+        this.render(this.store.getState());
+        break;
       case 'set-directory-tab':
         this.directorySubTab = (target.dataset.subtab as DirectorySubTabId) || 'animals';
         this.render(this.store.getState());
@@ -2734,6 +2937,12 @@ export class HudController {
         break;
       case 'set-research-funding':
         this.store.setResearchFunding(target.dataset.level as ResearchFundingLevel);
+        break;
+      case 'set-conservation-funding':
+        this.store.setConservationFunding(target.dataset.level as ResearchFundingLevel);
+        break;
+      case 'toggle-program-category':
+        this.store.toggleProgramCategory(target.dataset.category as ProgramCategoryId);
         break;
       case 'directory-jump': {
         const kind = target.dataset.kind;

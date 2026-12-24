@@ -44,6 +44,9 @@ import type {
   LiveCostTooltip,
   MapRotation,
   OverlapCandidate,
+  ParkMessage,
+  ProgramCategoryId,
+  ProgramGroup,
   ResearchFundingLevel,
   ResearchProject,
   ResearchState,
@@ -124,46 +127,133 @@ function emptyLedger(): MonthlyLedger {
 
 export const RESEARCH_FUNDING_COST: Record<ResearchFundingLevel, number> = {
   none: 0,
-  low: 250,
-  medium: 600,
-  high: 1200,
+  low: 200,
+  medium: 450,
+  high: 900,
 };
+
+export const CONSERVATION_FUNDING_COST: Record<ResearchFundingLevel, number> = {
+  none: 0,
+  low: 150,
+  medium: 350,
+  high: 700,
+};
+
+export interface ProgramCategoryMeta {
+  id: ProgramCategoryId;
+  group: ProgramGroup;
+  label: string;
+  shortDesc: string;
+}
+
+export const RESEARCH_CATEGORIES: readonly ProgramCategoryMeta[] = [
+  { id: 'fences', group: 'research', label: 'Fences', shortDesc: 'Reinforced barriers & durability' },
+  { id: 'shelters_buildings', group: 'research', label: 'Shelters & Buildings', shortDesc: 'Upgraded dens & guest stalls' },
+  { id: 'toys_education', group: 'research', label: 'Toys & Education', shortDesc: 'Enrichment fun & signage appeal' },
+  { id: 'animal_care', group: 'research', label: 'Animal Care', shortDesc: 'Nutrition & veterinary wellness' },
+  { id: 'dino_care', group: 'research', label: 'Dinosaur Care', shortDesc: 'Incubation & electric grid stability' },
+  { id: 'marine_care', group: 'research', label: 'Marine Care', shortDesc: 'Tank filtration & show choreography' },
+];
+
+export const CONSERVATION_CATEGORIES: readonly ProgramCategoryMeta[] = [
+  { id: 'endangered_animals', group: 'conservation', label: 'Endangered Animals', shortDesc: 'Breeding grants & rare wildlife care' },
+  { id: 'foliage', group: 'conservation', label: 'Foliage', shortDesc: 'Botanical habitat restoration' },
+  { id: 'scenery', group: 'conservation', label: 'Scenery', shortDesc: 'Eco-park beautification & cleanliness' },
+];
 
 export const RESEARCH_PROJECTS: readonly ResearchProject[] = [
   {
-    id: 'animal_care_1',
-    title: 'Advanced Animal Nutrition',
-    description: 'Improves enclosure care routines and boosts overall animal wellness.',
+    id: 'res_fences',
+    group: 'research',
+    category: 'fences',
+    categoryLabel: 'Fences',
+    title: 'Reinforced Exhibit Fencing',
+    description: 'Strengthens exhibit fencing across your park and repairs all existing barriers.',
     pointsRequired: 45,
-    bonusTag: '+Animal Care',
-  },
-  {
-    id: 'fence_reinforce',
-    title: 'Reinforced Enclosures & Grids',
-    description: 'Strengthens exhibit fencing and stabilizes Dinosaur Digs power relays.',
-    pointsRequired: 110,
     bonusTag: '+Fence Durability',
   },
   {
-    id: 'conservation_breeding',
-    title: 'Endangered Breeding Program',
-    description: 'Earns a $500 conservation grant every time an animal is born or hatches.',
-    pointsRequired: 190,
-    bonusTag: '+$500/Birth',
+    id: 'res_shelters_buildings',
+    group: 'research',
+    category: 'shelters_buildings',
+    categoryLabel: 'Shelters & Buildings',
+    title: 'Deluxe Shelters & Concessions',
+    description: 'Modernizes animal shelters and boosts guest concession hospitality across the zoo.',
+    pointsRequired: 55,
+    bonusTag: '+Shelter & Shop Bonus',
   },
   {
-    id: 'guest_hospitality',
-    title: 'Park Hospitality & Signage',
-    description: 'Boosts species appeal and guest enthusiasm across the park.',
-    pointsRequired: 290,
-    bonusTag: '+Appeal Bonus',
+    id: 'res_toys_education',
+    group: 'research',
+    category: 'toys_education',
+    categoryLabel: 'Toys & Education',
+    title: 'Interactive Enrichment & Signage',
+    description: 'Raises animal Fun satisfaction and increases park-wide guest appeal.',
+    pointsRequired: 50,
+    bonusTag: '+Fun & Appeal',
   },
   {
-    id: 'complete_mastery',
-    title: 'Complete Collection Endowment',
-    description: 'Prestigious zoological science fellowship granting a $3,000 endowment.',
-    pointsRequired: 420,
-    bonusTag: '+$3,000 Grant',
+    id: 'res_animal_care',
+    group: 'research',
+    category: 'animal_care',
+    categoryLabel: 'Animal Care',
+    title: 'Advanced Veterinary Nutrition',
+    description: 'Improves enclosure care routines and immediately restores +15 Health to all animals.',
+    pointsRequired: 45,
+    bonusTag: '+15 Animal Health',
+  },
+  {
+    id: 'res_dino_care',
+    group: 'research',
+    category: 'dino_care',
+    categoryLabel: 'Dinosaur Care',
+    title: 'Paleo-Genetics & Grid Relays',
+    description: 'Accelerates dinosaur egg incubation and restores power to all electrified fences.',
+    pointsRequired: 65,
+    bonusTag: '+Dino & Power Grid',
+  },
+  {
+    id: 'res_marine_care',
+    group: 'research',
+    category: 'marine_care',
+    categoryLabel: 'Marine Care',
+    title: 'Marine Filtration & Show Training',
+    description: 'Purifies all marine tanks and elevates Marine Mania show choreography ratings.',
+    pointsRequired: 65,
+    bonusTag: '+Marine Tank & Shows',
+  },
+  {
+    id: 'cons_endangered_animals',
+    group: 'conservation',
+    category: 'endangered_animals',
+    categoryLabel: 'Endangered Animals',
+    title: 'Endangered Species Breeding Grant',
+    description: 'Awards a $500 conservation grant every time an animal is born or hatches in your zoo.',
+    pointsRequired: 55,
+    bonusTag: '+$500 / Birth',
+    cashGrant: 1000,
+  },
+  {
+    id: 'cons_foliage',
+    group: 'conservation',
+    category: 'foliage',
+    categoryLabel: 'Foliage',
+    title: 'Botanical Habitat Restoration',
+    description: 'Celebrates native flora preservation with a $1,200 conservation endowment.',
+    pointsRequired: 50,
+    bonusTag: '+$1,200 Grant',
+    cashGrant: 1200,
+  },
+  {
+    id: 'cons_scenery',
+    group: 'conservation',
+    category: 'scenery',
+    categoryLabel: 'Scenery',
+    title: 'Eco-Park Beautification Fellowship',
+    description: 'Lifts guest satisfaction park-wide and awards a $1,500 scenic stewardship grant.',
+    pointsRequired: 60,
+    bonusTag: '+$1,500 & Joy',
+    cashGrant: 1500,
   },
 ];
 
@@ -214,12 +304,52 @@ export function createDefaultAwards(): ZooAward[] {
   ];
 }
 
+function createDefaultActiveCategories(): Record<ProgramCategoryId, boolean> {
+  return {
+    fences: true,
+    shelters_buildings: true,
+    toys_education: true,
+    animal_care: true,
+    dino_care: false,
+    marine_care: false,
+    endangered_animals: true,
+    foliage: true,
+    scenery: false,
+  };
+}
+
+function createDefaultCategoryPoints(): Record<ProgramCategoryId, number> {
+  return {
+    fences: 0,
+    shelters_buildings: 0,
+    toys_education: 0,
+    animal_care: 0,
+    dino_care: 0,
+    marine_care: 0,
+    endangered_animals: 0,
+    foliage: 0,
+    scenery: 0,
+  };
+}
+
+function computeProgramsMonthlyCost(r: ResearchState): number {
+  const anyResActive = RESEARCH_CATEGORIES.some((c) => r.activeCategories[c.id]);
+  const anyConsActive = CONSERVATION_CATEGORIES.some((c) => r.activeCategories[c.id]);
+  const resCost = anyResActive ? (RESEARCH_FUNDING_COST[r.researchFunding] ?? 0) : 0;
+  const consCost = anyConsActive ? (CONSERVATION_FUNDING_COST[r.conservationFunding] ?? 0) : 0;
+  return resCost + consCost;
+}
+
 function createDefaultResearchState(): ResearchState {
   return {
     fundingLevel: 'none',
+    researchFunding: 'none',
+    conservationFunding: 'none',
     monthlyCost: 0,
     points: 0,
     unlockedIds: [],
+    activeCategories: createDefaultActiveCategories(),
+    categoryPoints: createDefaultCategoryPoints(),
   };
 }
 
@@ -482,6 +612,17 @@ export class GameStore {
       pendingPlacement: null,
       confirmModal: null,
       bannerMessage: null,
+      messages: [
+        {
+          id: 1,
+          text: `Welcome to ${sc.title}! Build exhibits, adopt animals, and watch your zoo grow.`,
+          tone: 'info',
+          date: 'Y1·M1',
+          createdAt: performance.now(),
+        },
+      ],
+      unreadAlertCount: 0,
+      unlockPopup: null,
       liveCostTooltip: null,
       showGrid: false,
       showMiniMap: true,
@@ -502,6 +643,7 @@ export class GameStore {
     if (view !== 'PLAYING') {
       this.state.pendingPlacement = null;
       this.state.confirmModal = null;
+      this.state.unlockPopup = null;
       this.state.liveCostTooltip = null;
       this.state.inspector = null;
       this.state.followTarget = null;
@@ -550,6 +692,7 @@ export class GameStore {
     this.seedStarterParkDecorations(sc.id);
     this.centerOnEntrance();
     this.recomputeExhibits();
+    this.pushMessage(`Scenario started: ${sc.title}. Check Goals to track objectives.`, 'success');
     this.notify(`Loaded scenario: ${sc.title}`, 'success');
     this.emit();
   }
@@ -602,6 +745,7 @@ export class GameStore {
     this.seedStarterParkDecorations(opts.biome);
     this.centerOnEntrance();
     this.recomputeExhibits();
+    this.pushMessage(`Grand Opening of ${this.state.zooName}! Guests are arriving at the gate.`, 'success');
     this.notify(`Opened ${this.state.zooName}!`, 'success');
     this.emit();
   }
@@ -691,13 +835,27 @@ export class GameStore {
       return saved ? { ...def, unlocked: Boolean(saved.unlocked), unlockedDate: saved.unlockedDate } : def;
     });
     if (save.research) {
-      const level = save.research.fundingLevel ?? 'none';
-      this.state.research = {
-        fundingLevel: level,
-        monthlyCost: RESEARCH_FUNDING_COST[level] ?? 0,
+      const legacyLevel = save.research.fundingLevel ?? 'none';
+      const resLevel = save.research.researchFunding ?? legacyLevel;
+      const consLevel = save.research.conservationFunding ?? 'none';
+      const hydrated: ResearchState = {
+        fundingLevel: resLevel,
+        researchFunding: resLevel,
+        conservationFunding: consLevel,
+        monthlyCost: 0,
         points: typeof save.research.points === 'number' ? save.research.points : 0,
         unlockedIds: Array.isArray(save.research.unlockedIds) ? [...save.research.unlockedIds] : [],
+        activeCategories: {
+          ...createDefaultActiveCategories(),
+          ...(save.research.activeCategories ?? {}),
+        },
+        categoryPoints: {
+          ...createDefaultCategoryPoints(),
+          ...(save.research.categoryPoints ?? {}),
+        },
       };
+      hydrated.monthlyCost = computeProgramsMonthlyCost(hydrated);
+      this.state.research = hydrated;
     } else {
       this.state.research = createDefaultResearchState();
     }
@@ -708,6 +866,18 @@ export class GameStore {
     this.state.showGrid = Boolean(save.showGrid);
     this.state.activeTool = { kind: 'pan' };
     this.state.pendingPlacement = null;
+    this.state.confirmModal = null;
+    this.state.unlockPopup = null;
+    this.state.messages = [
+      {
+        id: this.bannerSeq++,
+        text: `Loaded "${this.state.zooName}" — welcome back, Zoo Director!`,
+        tone: 'info',
+        date: `Y${this.state.date.year}·M${this.state.date.month}`,
+        createdAt: performance.now(),
+      },
+    ];
+    this.state.unreadAlertCount = 0;
     this.state.inspector = null;
     this.state.followTarget = null;
     this.state.overlapCandidates = [];
@@ -788,13 +958,56 @@ export class GameStore {
     }
   }
 
-  showBanner(text: string, tone: 'success' | 'alert' = 'success'): void {
-    this.state.bannerMessage = {
+  pushMessage(
+    text: string,
+    tone: ParkMessage['tone'] = 'info',
+    target?: InspectorTarget,
+  ): void {
+    const d = this.state.date;
+    const date = `Y${d.year}·M${d.month}`;
+    const entry: ParkMessage = {
       id: this.bannerSeq++,
       text,
       tone,
+      date,
       createdAt: performance.now(),
+      target,
     };
+    this.state.messages = [entry, ...this.state.messages].slice(0, 40);
+    if (tone === 'alert') {
+      this.state.unreadAlertCount += 1;
+    }
+    if (tone === 'success' || tone === 'alert') {
+      this.state.bannerMessage = {
+        id: entry.id,
+        text,
+        tone,
+        createdAt: entry.createdAt,
+      };
+    }
+  }
+
+  clearUnreadAlerts(): void {
+    if (this.state.unreadAlertCount === 0) return;
+    this.state.unreadAlertCount = 0;
+    this.emit();
+  }
+
+  clearMessages(): void {
+    this.state.messages = [];
+    this.state.unreadAlertCount = 0;
+    this.state.bannerMessage = null;
+    this.emit();
+  }
+
+  dismissUnlockPopup(): void {
+    if (!this.state.unlockPopup) return;
+    this.state.unlockPopup = null;
+    this.emit();
+  }
+
+  showBanner(text: string, tone: 'success' | 'alert' = 'success', target?: InspectorTarget): void {
+    this.pushMessage(text, tone, target);
     this.emit();
   }
 
@@ -904,20 +1117,30 @@ export class GameStore {
           this.state.economy.cash += amount;
           this.state.economy.currentMonthLedger[kind] += amount;
         },
-        onNotify: (text, tone) => this.notify(text, tone),
+        onNotify: (text, tone) => {
+          this.notify(text, tone);
+          if (tone === 'error' || tone === 'warning') {
+            this.pushMessage(text, 'alert');
+          } else if (tone === 'success') {
+            this.pushMessage(text, 'success');
+          }
+        },
         onBirth: (speciesId, x, y, exhibitId) => {
           const cfg = ANIMAL_CATALOG[speciesId];
           const isEgg = Boolean(cfg?.hatchedFromEgg);
           const babySex: 'M' | 'F' = Math.random() < 0.5 ? 'M' : 'F';
-          this.spawnAnimal(speciesId, x, y, exhibitId, !isEgg, isEgg, babySex);
+          const baby = this.spawnAnimal(speciesId, x, y, exhibitId, !isEgg, isEgg, babySex);
           let birthMsg = isEgg
             ? `A new ${cfg.name} egg was laid!`
             : `A baby ${cfg.name} was born!`;
-          if (this.state.research.unlockedIds.includes('conservation_breeding')) {
+          if (
+            this.state.research.unlockedIds.includes('cons_endangered_animals') ||
+            this.state.research.unlockedIds.includes('conservation_breeding')
+          ) {
             this.state.economy.cash += 500;
             birthMsg += ' (+$500 Conservation Grant!)';
           }
-          this.showBanner(birthMsg, 'success');
+          this.showBanner(birthMsg, 'success', { kind: 'animal', animalId: baby.id });
           this.notify(birthMsg, 'success');
           this.exhibitsDirty = true;
         },
@@ -927,32 +1150,90 @@ export class GameStore {
       },
     );
 
-    // Advance Conservation & Research points when funding is active
+    // Advance split Research & Conservation program categories independently
     const research = this.state.research;
-    if (research.fundingLevel !== 'none') {
-      const rate =
-        research.fundingLevel === 'high' ? 5.2 : research.fundingLevel === 'medium' ? 2.6 : 1.1;
-      research.points += simDt * rate;
-      for (const proj of RESEARCH_PROJECTS) {
-        if (research.points >= proj.pointsRequired && !research.unlockedIds.includes(proj.id)) {
+    const advanceGroup = (
+      group: ProgramGroup,
+      funding: ResearchFundingLevel,
+      cats: readonly ProgramCategoryMeta[],
+    ) => {
+      if (funding === 'none') return;
+      const activeCats = cats.filter((c) => {
+        if (!research.activeCategories[c.id]) return false;
+        const proj = RESEARCH_PROJECTS.find((p) => p.category === c.id);
+        return Boolean(proj && !research.unlockedIds.includes(proj.id));
+      });
+      if (activeCats.length === 0) return;
+
+      const totalRate = funding === 'high' ? 5.8 : funding === 'medium' ? 3.0 : 1.3;
+      const perCatDelta = (simDt * totalRate) / activeCats.length;
+      research.points += simDt * totalRate;
+
+      for (const cat of activeCats) {
+        research.categoryPoints[cat.id] = (research.categoryPoints[cat.id] ?? 0) + perCatDelta;
+        const proj = RESEARCH_PROJECTS.find((p) => p.category === cat.id);
+        if (!proj) continue;
+        if (
+          research.categoryPoints[cat.id] >= proj.pointsRequired &&
+          !research.unlockedIds.includes(proj.id)
+        ) {
           research.unlockedIds.push(proj.id);
-          if (proj.id === 'complete_mastery') {
-            this.state.economy.cash += 3000;
-          } else if (proj.id === 'animal_care_1') {
+          if (proj.cashGrant && proj.cashGrant > 0) {
+            this.state.economy.cash += proj.cashGrant;
+          }
+          if (proj.id === 'res_animal_care') {
             for (const a of this.animals) {
               a.health = Math.min(100, a.health + 15);
+              a.happiness = Math.min(100, a.happiness + 8);
             }
-          } else if (proj.id === 'fence_reinforce') {
+          } else if (proj.id === 'res_fences') {
             for (const ex of this.exhibits) {
               repairAllExhibitFences(this.map, ex);
             }
             this.exhibitsDirty = true;
+          } else if (proj.id === 'res_dino_care') {
+            for (const ex of this.exhibits) {
+              if (ex.isElectrified && !ex.isPowered) restoreExhibitPower(this.map, ex);
+            }
+            for (const a of this.animals) {
+              if (a.isEgg) a.eggProgress = Math.min(99, a.eggProgress + 35);
+            }
+            this.exhibitsDirty = true;
+          } else if (proj.id === 'res_marine_care') {
+            for (const ex of this.exhibits) {
+              if (ex.isTank) ex.waterCleanliness = 100;
+            }
+          } else if (proj.id === 'res_toys_education') {
+            for (const a of this.animals) {
+              a.fun = Math.min(100, a.fun + 20);
+            }
+          } else if (proj.id === 'cons_scenery') {
+            for (const g of this.guests) {
+              g.happiness = Math.min(100, g.happiness + 12);
+            }
           }
+
+          research.monthlyCost = computeProgramsMonthlyCost(research);
           this.emitSfx('victory');
-          this.notify(`Research Unlocked: ${proj.title} (${proj.bonusTag})!`, 'success');
+          const prefix = group === 'conservation' ? 'Conservation' : 'Research';
+          const msgText = `${prefix} Complete: ${proj.title} (${proj.bonusTag})!`;
+          this.pushMessage(msgText, 'success');
+          this.notify(msgText, 'success');
+          this.state.unlockPopup = {
+            id: proj.id,
+            group: proj.group,
+            categoryLabel: proj.categoryLabel,
+            title: proj.title,
+            description: proj.description,
+            bonusTag: proj.bonusTag,
+            cashGrant: proj.cashGrant,
+          };
         }
       }
-    }
+    };
+
+    advanceGroup('research', research.researchFunding, RESEARCH_CATEGORIES);
+    advanceGroup('conservation', research.conservationFunding, CONSERVATION_CATEGORIES);
 
     date.dayProgress += simDt * DAYS_PER_SECOND_1X;
     let shouldEmit = false;
@@ -1034,12 +1315,19 @@ export class GameStore {
 
     this.refreshMetricsAndObjectives();
 
+    const net = income - totalUpkeep;
+    this.pushMessage(
+      `Month ${this.state.date.month} Report: Net ${net >= 0 ? '+' : '-'}$${Math.abs(Math.round(net)).toLocaleString()} (Rating ${this.state.metrics.zooRating}%).`,
+      'info',
+    );
+
     const sc = this.state.scenario;
     if (sc.status === 'active' && sc.monthLimit !== null && sc.elapsedMonths >= sc.monthLimit) {
       const allDone = sc.objectives.every((o) => o.completed);
       if (!allDone) {
         sc.status = 'failed';
         this.state.speed = 0;
+        this.pushMessage(`Time is up on ${sc.title}!`, 'alert');
         this.notify(`Time is up on ${sc.title}!`, 'error');
       }
     }
@@ -1102,7 +1390,12 @@ export class GameStore {
     }
     const avgAppeal = allSpecies.size > 0 ? appealSum / allSpecies.size : 0;
     const showLift = bestShowRating * 0.04;
-    const researchLift = this.state.research.unlockedIds.includes('guest_hospitality') ? 2 : 0;
+    const researchLift =
+      (this.state.research.unlockedIds.includes('res_toys_education') ||
+      this.state.research.unlockedIds.includes('guest_hospitality')
+        ? 1.5
+        : 0) +
+      (this.state.research.unlockedIds.includes('res_shelters_buildings') ? 1.0 : 0);
     const varietyScore = Math.min(
       15,
       allSpecies.size * 2.6 +
@@ -1152,10 +1445,9 @@ export class GameStore {
         award.unlockedDate = dateStamp;
         this.state.economy.cash += award.cashGrant;
         this.emitSfx('victory');
-        this.notify(
-          `Award Earned: ${award.title}! (+$${award.cashGrant.toLocaleString()} grant)`,
-          'success',
-        );
+        const msg = `Award Earned: ${award.title}! (+$${award.cashGrant.toLocaleString()} grant)`;
+        this.pushMessage(msg, 'success');
+        this.notify(msg, 'success');
       }
     }
 
@@ -1197,7 +1489,9 @@ export class GameStore {
     if (sc.status === 'active' && sc.objectives.length > 0 && sc.objectives.every((o) => o.completed)) {
       sc.status = 'won';
       markScenarioCompleted(sc.id);
-      this.notify(`Scenario Complete: ${sc.title}!`, 'success');
+      const winMsg = `Scenario Complete: ${sc.title}!`;
+      this.pushMessage(winMsg, 'success');
+      this.notify(winMsg, 'success');
     }
   }
 
@@ -2538,13 +2832,13 @@ export class GameStore {
     isBaby: boolean,
     isEgg: boolean,
     forcedSex?: 'M' | 'F',
-  ): void {
+  ): AnimalEntity {
     const id = `animal_${this.entitySeq++}`;
     const cfg = ANIMAL_CATALOG[speciesId];
     const sameSpeciesCount = this.animals.filter((a) => a.speciesId === speciesId).length;
     const name = `${cfg.name} ${sameSpeciesCount + 1}`;
     const sex: 'M' | 'F' = forcedSex ?? (sameSpeciesCount % 2 === 0 ? 'M' : 'F');
-    this.animals.push({
+    const entity: AnimalEntity = {
       id,
       speciesId,
       name,
@@ -2576,7 +2870,9 @@ export class GameStore {
       breedCooldown: 30,
       wanderTimer: 0.8,
       needsCleanCount: 0,
-    });
+    };
+    this.animals.push(entity);
+    return entity;
   }
 
   renameAnimal(animalId: string, rawName: string): void {
@@ -2960,16 +3256,41 @@ export class GameStore {
   }
 
   setResearchFunding(level: ResearchFundingLevel): void {
-    if (this.state.research.fundingLevel === level) return;
-    this.state.research.fundingLevel = level;
-    this.state.research.monthlyCost = RESEARCH_FUNDING_COST[level];
+    const r = this.state.research;
+    if (r.researchFunding === level) return;
+    r.researchFunding = level;
+    r.fundingLevel = level;
+    r.monthlyCost = computeProgramsMonthlyCost(r);
     this.state.hasUnsavedChanges = true;
     this.notify(
       level === 'none'
-        ? 'Research & Conservation funding paused.'
-        : `Research funding set to ${level.toUpperCase()} ($${RESEARCH_FUNDING_COST[level].toLocaleString()}/mo).`,
+        ? 'Research funding paused.'
+        : `Research funding: ${level.toUpperCase()} ($${RESEARCH_FUNDING_COST[level].toLocaleString()}/mo).`,
       'info',
     );
+    this.emit();
+  }
+
+  setConservationFunding(level: ResearchFundingLevel): void {
+    const r = this.state.research;
+    if (r.conservationFunding === level) return;
+    r.conservationFunding = level;
+    r.monthlyCost = computeProgramsMonthlyCost(r);
+    this.state.hasUnsavedChanges = true;
+    this.notify(
+      level === 'none'
+        ? 'Conservation funding paused.'
+        : `Conservation funding: ${level.toUpperCase()} ($${CONSERVATION_FUNDING_COST[level].toLocaleString()}/mo).`,
+      'info',
+    );
+    this.emit();
+  }
+
+  toggleProgramCategory(category: ProgramCategoryId): void {
+    const r = this.state.research;
+    r.activeCategories[category] = !r.activeCategories[category];
+    r.monthlyCost = computeProgramsMonthlyCost(r);
+    this.state.hasUnsavedChanges = true;
     this.emit();
   }
 
