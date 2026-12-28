@@ -63,16 +63,46 @@ function pushGuestThought(
   if (g.thoughts.length > 14) {
     g.thoughts.length = 14;
   }
+
+  // Trigger a brief classic floating emote bubble above the guest's head
+  const lower = text.toLowerCase();
+  if (lower.includes('escaped')) {
+    g.emote = 'escape';
+  } else if (lower.includes('restroom')) {
+    g.emote = 'bathroom';
+  } else if (lower.includes('hungry') || lower.includes('starving')) {
+    g.emote = 'hungry';
+  } else if (lower.includes('thirsty') || lower.includes('parched')) {
+    g.emote = 'thirsty';
+  } else if (tone === 'good') {
+    g.emote = 'happy';
+  } else if (tone === 'bad') {
+    g.emote = 'sad';
+  } else {
+    g.emote = 'neutral';
+  }
+  g.emoteTimer = 3.2;
 }
 
 function moveToward(
-  entity: { x: number; y: number; targetX: number; targetY: number },
+  entity: {
+    x: number;
+    y: number;
+    targetX: number;
+    targetY: number;
+    facingDir?: 'NE' | 'NW' | 'SE' | 'SW';
+  },
   speed: number,
   dt: number,
 ): boolean {
   const dx = entity.targetX - entity.x;
   const dy = entity.targetY - entity.y;
   const dist = Math.hypot(dx, dy);
+  if (dist > 0.01) {
+    const sx = dx - dy;
+    const sy = dx + dy;
+    entity.facingDir = sy >= 0 ? (sx >= 0 ? 'SE' : 'SW') : sx >= 0 ? 'NE' : 'NW';
+  }
   if (dist <= speed * dt + 0.03) {
     entity.x = entity.targetX;
     entity.y = entity.targetY;
@@ -588,13 +618,17 @@ export class SimulationEngine {
       id,
       name,
       ageGroup,
+      gender: seq % 2 === 0 ? 'M' : 'F',
       favoriteAnimal,
       x: ex + 0.5,
       y: ey + 0.5,
       targetX: ex + 0.5,
       targetY: Math.max(2, ey - 3) + 0.5,
+      facingDir: 'NE',
       shirtColor: SHIRT_COLORS[seq % SHIRT_COLORS.length],
       hatColor: HAT_COLORS[seq % HAT_COLORS.length],
+      emote: initialTone === 'good' ? 'happy' : initialTone === 'bad' ? 'sad' : null,
+      emoteTimer: 2.5,
       hunger: 74 + Math.random() * 24,
       thirst: 72 + Math.random() * 24,
       restroom: 78 + Math.random() * 20,
@@ -636,6 +670,10 @@ export class SimulationEngine {
     for (let i = guests.length - 1; i >= 0; i--) {
       const g = guests[i];
       g.timeInPark += dt;
+      if (g.emoteTimer && g.emoteTimer > 0) {
+        g.emoteTimer = Math.max(0, g.emoteTimer - dt);
+        if (g.emoteTimer === 0) g.emote = null;
+      }
       g.hunger = clamp(g.hunger - dt * 0.48, 0, 100);
       g.thirst = clamp(g.thirst - dt * 0.56, 0, 100);
       g.restroom = clamp(g.restroom - dt * 0.42, 0, 100);

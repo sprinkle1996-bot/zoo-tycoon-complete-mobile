@@ -1,11 +1,10 @@
-import { ANIMAL_CATALOG, FENCE_CATALOG, SCENERY_CATALOG, STAFF_CATALOG } from '../data/catalog';
+import { ANIMAL_CATALOG, FENCE_CATALOG, SCENERY_CATALOG } from '../data/catalog';
 import { PATH_MAP } from '../data/paths';
 import { TERRAIN_MAP } from '../data/terrain';
 import { computeFenceRectSegments } from '../engine/ExhibitManager';
 import type { GameStore } from '../engine/GameStore';
 import {
   edgeNeighborDelta,
-  ELEV_STEP,
   getViewDimensions,
   getVisibleTileBounds,
   HALF_H,
@@ -19,6 +18,9 @@ import {
   viewToMapTile,
 } from '../engine/IsoMath';
 import type { TileMap } from '../engine/TileMap';
+import { CharacterSpriteRenderer } from '../render/CharacterSprite';
+import { EnvironmentRenderer } from '../render/EnvironmentRenderer';
+import { SpriteFactory } from '../render/SpriteFactory';
 import type {
   AnimalEntity,
   BuildingId,
@@ -35,6 +37,7 @@ import type {
 } from '../types/entities';
 import type { GameState, LiveCostTooltip, MapRotation } from '../types/game';
 import type { CardinalEdge, FenceSegment, TileCoord, TileData } from '../types/grid';
+import { computeIsoZIndex } from '../world/EnvironmentSystem';
 import { SpriteCache } from './SpriteCache';
 
 export interface RenderStats {
@@ -60,6 +63,9 @@ export class IsoRenderer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private sprites: SpriteCache;
+  private spriteFactory: SpriteFactory;
+  private characterRenderer: CharacterSpriteRenderer;
+  private envRenderer: EnvironmentRenderer;
   private dpr = 1;
   private viewportW = 1;
   private viewportH = 1;
@@ -80,6 +86,9 @@ export class IsoRenderer {
     }
     this.ctx = ctx;
     this.sprites = new SpriteCache();
+    this.spriteFactory = new SpriteFactory();
+    this.characterRenderer = new CharacterSpriteRenderer(this.spriteFactory);
+    this.envRenderer = new EnvironmentRenderer();
     this.resize();
   }
 
@@ -137,7 +146,8 @@ export class IsoRenderer {
     }
     ctx.scale(camera.zoom, camera.zoom);
     ctx.translate(-camera.x, -camera.y);
-    ctx.imageSmoothingEnabled = camera.zoom < 1.35;
+    // Crisp retro pixel-art edges (nearest-neighbor equivalent)
+    ctx.imageSmoothingEnabled = false;
 
     this.drawMapBaseSkirt(ctx, viewW, viewH);
 
@@ -234,6 +244,7 @@ export class IsoRenderer {
         const tile = map.getTile(x, y);
         if (!tile) continue;
 
+        const isMarineTank = Boolean(tile.exhibitId && exhibitMap.get(tile.exhibitId)?.isTank);
         const pos = tileToWorld(vx, vy, tile.elevation);
         this.drawTileGround(
           ctx,
@@ -243,10 +254,13 @@ export class IsoRenderer {
           rot,
           showTileGrid,
           shimmerPhase,
+          timeMs,
+          isMarineTank,
           highlightedExhibitIds,
         );
         visibleTiles++;
 
+        // SubLayer 1: Back fences (N/W)
         const edgeBackN = tile.edges[backNMapEdge];
         if (edgeBackN) this.drawFenceEdge(ctx, pos, 'n', edgeBackN, timeMs);
         const edgeBackW = tile.edges[backWMapEdge];
@@ -254,9 +268,12 @@ export class IsoRenderer {
 
         const tileKey = `${x},${y}`;
 
+        // SubLayer 2: Visible path litter & exhibit animal waste
         const litters = litterMap.get(tileKey);
         if (litters) {
-          for (const l of litters) this.drawLitter(ctx, pos, l);
+          for (const l of litters) {
+            this.envRenderer.drawClutterOrWaste(ctx, pos, l, this.spriteFactory, timeMs);
+          }
         }
 
         // Centerpiece Stone Park Fountain with animated sparkling water jet
@@ -265,6 +282,7 @@ export class IsoRenderer {
           fountainDrawn = true;
         }
 
+        // SubLayer 3: Living foliage (with staggered wind sway), rocks, shelters & buildings
         const scList = sceneryMap.get(tileKey);
         if (scList) {
           for (const s of scList) {
@@ -275,7 +293,15 @@ export class IsoRenderer {
               this.drawIsoDropShadow(ctx, pos.x + 8, pos.y + HALF_H + 3, rx, ry, 0.25);
             }
             const sp = this.sprites.getScenerySprite(s.sceneryId);
-            ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
+            this.envRenderer.drawSceneryWithSway(
+              ctx,
+              sp,
+              pos,
+              x,
+              y,
+              scCfg?.kind === 'foliage',
+              timeMs,
+            );
           }
         }
 
@@ -289,65 +315,91 @@ export class IsoRenderer {
           }
         }
 
+        // SubLayer 5: Characters (Animals, Guests, Staff) strictly sorted by isometric depth zIndex = (vx + vy) * 10 + 5
         const aList = animalMap.get(tileKey);
-        if (aList) {
-          for (const a of aList) {
-            const ex = a.exhibitId ? exhibitMap.get(a.exhibitId) : undefined;
-            const inLiveShow = Boolean(
-              ex && ex.showActiveTimer > 0 && ANIMAL_CATALOG[a.speciesId]?.trainableForShows,
-            );
-            this.drawAnimal(
-              ctx,
-              map,
-              rot,
-              a,
-              tile.elevation,
-              timeMs,
-              state.inspector?.kind === 'animal' && state.inspector.animalId === a.id,
-              inLiveShow,
-            );
-          }
-        }
-
         const gList = guestMap.get(tileKey);
-        if (gList) {
-          for (const g of gList) {
-            this.drawPerson(
-              ctx,
-              map,
-              rot,
-              g.x,
-              g.y,
-              tile.elevation,
-              g.shirtColor,
-              g.hatColor,
-              false,
-              timeMs,
-              state.inspector?.kind === 'guest' && state.inspector.guestId === g.id,
-            );
-          }
-        }
-
         const stList = staffMap.get(tileKey);
-        if (stList) {
-          for (const st of stList) {
-            const cfg = STAFF_CATALOG[st.role];
-            this.drawPerson(
-              ctx,
-              map,
-              rot,
-              st.x,
-              st.y,
-              tile.elevation,
-              cfg.shirtColor,
-              cfg.hatColor,
-              true,
-              timeMs,
-              state.inspector?.kind === 'staff' && state.inspector.staffId === st.id,
-            );
+
+        if (aList || gList || stList) {
+          type CharDrawEntry = { z: number; draw: () => void };
+          const entries: CharDrawEntry[] = [];
+
+          if (aList) {
+            for (const a of aList) {
+              const vf = mapToViewFloat(a.x, a.y, map.width, map.height, rot);
+              const ex = a.exhibitId ? exhibitMap.get(a.exhibitId) : undefined;
+              const inLiveShow = Boolean(
+                ex && ex.showActiveTimer > 0 && ANIMAL_CATALOG[a.speciesId]?.trainableForShows,
+              );
+              const selected = state.inspector?.kind === 'animal' && state.inspector.animalId === a.id;
+              entries.push({
+                z: computeIsoZIndex(vf.x, vf.y, 5),
+                draw: () =>
+                  this.characterRenderer.drawAnimal(
+                    ctx,
+                    map,
+                    rot,
+                    a,
+                    tile.elevation,
+                    timeMs,
+                    selected,
+                    inLiveShow,
+                    this.sprites,
+                    this.drawSelectionRing,
+                  ),
+              });
+            }
           }
+
+          if (gList) {
+            for (const g of gList) {
+              const vf = mapToViewFloat(g.x, g.y, map.width, map.height, rot);
+              const selected = state.inspector?.kind === 'guest' && state.inspector.guestId === g.id;
+              entries.push({
+                z: computeIsoZIndex(vf.x, vf.y, 5),
+                draw: () =>
+                  this.characterRenderer.drawGuest(
+                    ctx,
+                    map,
+                    rot,
+                    g,
+                    tile.elevation,
+                    timeMs,
+                    selected,
+                    this.drawSelectionRing,
+                  ),
+              });
+            }
+          }
+
+          if (stList) {
+            for (const st of stList) {
+              const vf = mapToViewFloat(st.x, st.y, map.width, map.height, rot);
+              const selected = state.inspector?.kind === 'staff' && state.inspector.staffId === st.id;
+              entries.push({
+                z: computeIsoZIndex(vf.x, vf.y, 5),
+                draw: () =>
+                  this.characterRenderer.drawStaff(
+                    ctx,
+                    map,
+                    rot,
+                    st,
+                    tile.elevation,
+                    timeMs,
+                    selected,
+                    this.drawSelectionRing,
+                  ),
+              });
+            }
+          }
+
+          if (entries.length > 1) {
+            entries.sort((u, w) => u.z - w.z);
+          }
+          for (const item of entries) item.draw();
         }
 
+        // SubLayer 8: Front map-boundary fences (S/E)
         if (vy === viewH - 1) {
           const edgeFrontS = tile.edges[frontSMapEdge];
           if (edgeFrontS) this.drawFenceEdge(ctx, pos, 's', edgeFrontS, timeMs);
@@ -477,6 +529,8 @@ export class IsoRenderer {
     rot: MapRotation,
     showGrid: boolean,
     shimmerPhase: number,
+    timeMs: number,
+    isMarineTank: boolean,
     highlightedExhibitIds: ReadonlySet<string>,
   ): void {
     const cfg = TERRAIN_MAP[tile.terrain];
@@ -485,35 +539,8 @@ export class IsoRenderer {
     const sDir = edgeNeighborDelta(viewEdgeToMapEdge('s', rot));
     const wDir = edgeNeighborDelta(viewEdgeToMapEdge('w', rot));
 
-    if (tile.elevation > 0) {
-      const southNeighbor = map.getTile(tile.x + sDir.x, tile.y + sDir.y);
-      const eastNeighbor = map.getTile(tile.x + eDir.x, tile.y + eDir.y);
-      const dropLeft = tile.elevation - (southNeighbor ? southNeighbor.elevation : 0);
-      const dropRight = tile.elevation - (eastNeighbor ? eastNeighbor.elevation : 0);
-
-      if (dropLeft > 0) {
-        const h = dropLeft * ELEV_STEP + 2;
-        ctx.fillStyle = cfg.cliffLeft;
-        ctx.beginPath();
-        ctx.moveTo(pos.x - HALF_W, pos.y + HALF_H);
-        ctx.lineTo(pos.x, pos.y + TILE_H);
-        ctx.lineTo(pos.x, pos.y + TILE_H + h);
-        ctx.lineTo(pos.x - HALF_W, pos.y + HALF_H + h);
-        ctx.closePath();
-        ctx.fill();
-      }
-      if (dropRight > 0) {
-        const h = dropRight * ELEV_STEP + 2;
-        ctx.fillStyle = cfg.cliffRight;
-        ctx.beginPath();
-        ctx.moveTo(pos.x, pos.y + TILE_H);
-        ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H);
-        ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H + h);
-        ctx.lineTo(pos.x, pos.y + TILE_H + h);
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
+    // Shaded angled isometric elevation slopes & cliff strata
+    this.envRenderer.drawElevationSlopes(ctx, map, tile, pos, rot, cfg);
 
     // Draw seamless bleed-padded terrain sprite (-1px offset compensates for 1px bleed)
     const terrainSprite = this.sprites.getTerrainSprite(tile.terrain, tile.variant);
@@ -568,70 +595,16 @@ export class IsoRenderer {
     }
 
     if (cfg.isWater) {
-      if (tile.waterDepth >= 4) {
-        const deepAlpha = Math.min(0.32, (tile.waterDepth - 3) * 0.11);
-        ctx.fillStyle = `rgba(6, 36, 62, ${deepAlpha.toFixed(2)})`;
-        ctx.beginPath();
-        ctx.moveTo(pos.x, pos.y);
-        ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H);
-        ctx.lineTo(pos.x, pos.y + TILE_H);
-        ctx.lineTo(pos.x - HALF_W, pos.y + HALF_H);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // Crisp 2003 sandy shoreline banks + gentle turquoise foam where water meets land
-      const nTile = map.getTile(tile.x + nDir.x, tile.y + nDir.y);
-      const eTile = map.getTile(tile.x + eDir.x, tile.y + eDir.y);
-      const sTile = map.getTile(tile.x + sDir.x, tile.y + sDir.y);
-      const wTile = map.getTile(tile.x + wDir.x, tile.y + wDir.y);
-      const foamPulse = 0.42 + 0.18 * Math.sin(shimmerPhase * 1.4 + tile.x + tile.y);
-
-      const drawShoreEdge = (
-        neighbor: TileData | null,
-        ax: number,
-        ay: number,
-        bx: number,
-        by: number,
-        inwardX: number,
-        inwardY: number,
-      ) => {
-        if (!neighbor || TERRAIN_MAP[neighbor.terrain].isWater) return;
-        const bankColor =
-          neighbor.terrain === 'snow'
-            ? '#c7dce8'
-            : neighbor.terrain === 'sand'
-              ? '#c99c62'
-              : '#9a8458';
-        ctx.save();
-        // Wet shoreline bank
-        ctx.strokeStyle = bankColor;
-        ctx.lineWidth = 3.2;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(ax, ay);
-        ctx.lineTo(bx, by);
-        ctx.stroke();
-        // Subtle foam/shallow aqua rim inside the water edge
-        ctx.strokeStyle = `rgba(218, 250, 255, ${foamPulse.toFixed(2)})`;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(ax + inwardX * 3.2, ay + inwardY * 2.1);
-        ctx.lineTo(bx + inwardX * 3.2, by + inwardY * 2.1);
-        ctx.stroke();
-        ctx.restore();
-      };
-
-      drawShoreEdge(nTile, pos.x, pos.y, pos.x + HALF_W, pos.y + HALF_H, -0.7, 0.8);
-      drawShoreEdge(eTile, pos.x + HALF_W, pos.y + HALF_H, pos.x, pos.y + TILE_H, -0.7, -0.8);
-      drawShoreEdge(sTile, pos.x, pos.y + TILE_H, pos.x - HALF_W, pos.y + HALF_H, 0.7, -0.8);
-      drawShoreEdge(wTile, pos.x - HALF_W, pos.y + HALF_H, pos.x, pos.y, 0.7, 0.8);
-
-      const wave = Math.sin(shimmerPhase + tile.x * 0.7 + tile.y * 0.9);
-      if (wave > 0.42) {
-        ctx.fillStyle = 'rgba(232, 253, 255, 0.36)';
-        ctx.fillRect(pos.x - 6 + wave * 4, pos.y + HALF_H - 1, 9.5, 1.5);
-      }
+      this.envRenderer.drawAnimatedWaterTile(
+        ctx,
+        map,
+        tile,
+        pos,
+        rot,
+        shimmerPhase,
+        timeMs,
+        isMarineTank,
+      );
     }
 
     // Seamless path rendering: only draw stone curb edges where touching non-path tiles!
@@ -837,25 +810,17 @@ export class IsoRenderer {
       }
     } else if (cfg.isTankWall) {
       const isGlass = cfg.id === 'tank_plexiglass';
-      ctx.fillStyle = isGlass ? 'rgba(94, 200, 235, 0.52)' : 'rgba(136, 156, 168, 0.94)';
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.lineTo(x2, y2 - h);
-      ctx.lineTo(x1, y1 - h);
-      ctx.closePath();
-      ctx.fill();
-      if (isGlass) {
-        ctx.strokeStyle = 'rgba(230, 252, 255, 0.72)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1 - h * 0.78);
-        ctx.lineTo(x2, y2 - h * 0.78);
-        ctx.stroke();
-      }
-      ctx.strokeStyle = cfg.postColor;
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
+      this.envRenderer.drawAcrylicTankWall(
+        ctx,
+        x1,
+        y1,
+        x2,
+        y2,
+        h,
+        isGlass,
+        cfg.postColor,
+        timeMs,
+      );
     } else if (cfg.isElectrified) {
       const powered = seg.isPowered !== false;
       ctx.fillStyle = damaged ? 'rgba(214, 72, 60, 0.3)' : 'rgba(34, 42, 48, 0.36)';
@@ -976,168 +941,29 @@ export class IsoRenderer {
       ctx.lineTo(x2, y2 - h * 0.5);
       ctx.stroke();
     }
-    ctx.restore();
-  }
 
-  private drawAnimal(
-    ctx: CanvasRenderingContext2D,
-    map: TileMap,
-    rot: MapRotation,
-    animal: AnimalEntity,
-    elevation: number,
-    timeMs: number,
-    isSelected: boolean,
-    inLiveShow: boolean,
-  ): void {
-    const v = mapToViewFloat(animal.x, animal.y, map.width, map.height, rot);
-    const pos = tileToWorld(v.x - 0.5, v.y - 0.5, elevation);
-
-    if (isSelected) {
-      this.drawSelectionRing(ctx, pos.x, pos.y + HALF_H, 18, timeMs);
-    }
-
-    if (animal.isEgg) {
-      this.drawIsoDropShadow(ctx, pos.x + 5, pos.y + HALF_H + 1.5, 9, 4.2, 0.28);
-      const eggSp = this.sprites.dinoEggSprite;
-      ctx.drawImage(eggSp, pos.x - eggSp.width * 0.5, pos.y + HALF_H - eggSp.height + 10);
-      ctx.fillStyle = 'rgba(20, 32, 22, 0.78)';
-      ctx.fillRect(pos.x - 14, pos.y - 12, 28, 5);
-      ctx.fillStyle = '#f5c344';
-      ctx.fillRect(pos.x - 13, pos.y - 11, (26 * animal.eggProgress) / 100, 3);
-      return;
-    }
-
-    const sprite = this.sprites.getAnimalSprite(animal.speciesId);
-    const scale = animal.isBaby ? 0.68 : 1.0;
-    const leap = inLiveShow ? Math.abs(Math.sin(timeMs * 0.009 + animal.x)) * 18 : 0;
-    const bob = inLiveShow ? -leap : Math.sin(timeMs * 0.006 + animal.x * 2) * 1.1;
-
-    // Consistent angled drop shadow underneath every animal (shrinks slightly when leaping)
-    const leapFactor = Math.max(0.55, 1 - leap / 38);
-    this.drawIsoDropShadow(
+    // 3-state visual integrity (intact / worn / broken) + electric fence spark arcs
+    this.envRenderer.drawFenceIntegrityOverlay(
       ctx,
-      pos.x + 6.5 * scale,
-      pos.y + HALF_H + 2,
-      14 * scale * leapFactor,
-      6.2 * scale * leapFactor,
-      0.26 * leapFactor,
+      x1,
+      y1,
+      x2,
+      y2,
+      h,
+      seg,
+      Boolean(cfg.isElectrified),
+      timeMs,
     );
-
-    ctx.save();
-    ctx.translate(pos.x, pos.y + HALF_H + bob);
-    if (animal.facingLeft) {
-      ctx.scale(-scale, scale);
-    } else {
-      ctx.scale(scale, scale);
-    }
-    ctx.drawImage(sprite, -sprite.width * 0.5, -sprite.height + 11);
     ctx.restore();
-
-    if (inLiveShow && leap > 6) {
-      ctx.strokeStyle = 'rgba(235, 252, 255, 0.85)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(pos.x, pos.y + HALF_H, 14, Math.PI, 0);
-      ctx.stroke();
-    }
-
-    if (animal.isEscaped || animal.isSick || animal.happiness < 45) {
-      const badgeColor = animal.isEscaped ? '#d93829' : animal.isSick ? '#e08b22' : '#d6a42b';
-      ctx.fillStyle = badgeColor;
-      ctx.beginPath();
-      ctx.arc(pos.x, pos.y - 16, 7.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.fillStyle = '#fff';
-      ctx.font = '800 10px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(animal.isEscaped ? '!' : animal.isSick ? '+' : '!', pos.x, pos.y - 15.5);
-    }
   }
 
-  private drawPerson(
-    ctx: CanvasRenderingContext2D,
-    map: TileMap,
-    rot: MapRotation,
-    gx: number,
-    gy: number,
-    elevation: number,
-    shirtColor: string,
-    hatColor: string,
-    isStaff: boolean,
-    timeMs: number,
-    isSelected: boolean,
-  ): void {
-    const v = mapToViewFloat(gx, gy, map.width, map.height, rot);
-    const pos = tileToWorld(v.x - 0.5, v.y - 0.5, elevation);
-    const walkBob = Math.abs(Math.sin(timeMs * 0.011 + gx * 3 + gy)) * 1.6;
-    const cx = pos.x;
-    const cy = pos.y + HALF_H - walkBob;
-
-    if (isSelected) {
-      this.drawSelectionRing(ctx, pos.x, pos.y + HALF_H, 12, timeMs);
-    }
-
-    this.drawIsoDropShadow(ctx, cx + 4.5, pos.y + HALF_H + 1.4, 6.2, 2.8, 0.3);
-
-    // Legs
-    ctx.fillStyle = '#364252';
-    ctx.fillRect(cx - 2.6, cy - 4, 2, 4.5);
-    ctx.fillRect(cx + 0.6, cy - 4, 2, 4.5);
-
-    // Torso
-    ctx.fillStyle = shirtColor;
-    ctx.beginPath();
-    ctx.roundRect(cx - 3.8, cy - 12.5, 7.6, 9, 2.5);
-    ctx.fill();
-
-    // Head
-    ctx.fillStyle = '#f2caa0';
-    ctx.beginPath();
-    ctx.arc(cx, cy - 15.5, 3.3, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = hatColor;
-    if (isStaff) {
-      ctx.fillRect(cx - 5.2, cy - 18.5, 10.4, 2);
-      ctx.fillRect(cx - 3.2, cy - 21, 6.4, 3);
-    } else {
-      ctx.beginPath();
-      ctx.arc(cx, cy - 17, 3.2, Math.PI, 0);
-      ctx.fill();
-    }
-  }
-
-  private drawLitter(
-    ctx: CanvasRenderingContext2D,
-    pos: { x: number; y: number },
-    l: LitterItem,
-  ): void {
-    const cx = pos.x + 6;
-    const cy = pos.y + HALF_H + 3;
-    if (l.isAnimalWaste) {
-      ctx.fillStyle = '#5c3c1e';
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, 4.5, 2.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      ctx.fillStyle = '#f0ebe1';
-      ctx.fillRect(cx - 3, cy - 2, 5, 3.5);
-      ctx.fillStyle = '#d45143';
-      ctx.fillRect(cx - 1, cy - 1.5, 2, 2);
-    }
-  }
-
-  private drawSelectionRing(
+  private drawSelectionRing = (
     ctx: CanvasRenderingContext2D,
     cx: number,
     cy: number,
     radius: number,
     timeMs: number,
-  ): void {
+  ): void => {
     const pulse = 0.65 + 0.35 * Math.sin(timeMs * 0.007);
     ctx.save();
     ctx.strokeStyle = `rgba(255, 224, 102, ${pulse.toFixed(2)})`;
@@ -1146,7 +972,7 @@ export class IsoRenderer {
     ctx.ellipse(cx, cy, radius, radius * 0.5, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
-  }
+  };
 
   private drawPendingPlacement(
     ctx: CanvasRenderingContext2D,
@@ -1380,20 +1206,8 @@ export class IsoRenderer {
       const sp = this.sprites.getBuildingSprite(p.itemId as BuildingId);
       ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
     } else if (p.kind === 'staff') {
-      const cfg = STAFF_CATALOG[p.itemId as StaffRole];
-      this.drawPerson(
-        ctx,
-        map,
-        rot,
-        p.coord.x + 0.5,
-        p.coord.y + 0.5,
-        tile.elevation,
-        cfg.shirtColor,
-        cfg.hatColor,
-        true,
-        timeMs,
-        false,
-      );
+      const sp = this.spriteFactory.getStaffSprite(p.itemId as StaffRole, 'front', 0);
+      ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + HALF_H - sp.height + 4);
     }
     ctx.restore();
 

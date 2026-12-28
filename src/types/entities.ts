@@ -101,6 +101,19 @@ export type AnimalAIState =
   | 'Escaped'
   | 'Incubating';
 
+export type CharacterEmote =
+  | 'happy'
+  | 'neutral'
+  | 'sad'
+  | 'hungry'
+  | 'thirsty'
+  | 'bathroom'
+  | 'escape'
+  | 'sick'
+  | 'zzz';
+
+export type CharacterFacing4 = 'NE' | 'NW' | 'SE' | 'SW';
+
 export interface AnimalEntity {
   id: string;
   speciesId: AnimalId;
@@ -111,6 +124,9 @@ export interface AnimalEntity {
   targetX: number;
   targetY: number;
   facingLeft: boolean;
+  facingDir?: CharacterFacing4;
+  emote?: CharacterEmote | null;
+  emoteTimer?: number;
   exhibitId: string | null;
   hunger: number; // 0..100
   thirst: number; // 0..100
@@ -145,13 +161,19 @@ export interface GuestEntity {
   id: string;
   name: string;
   ageGroup: 'Adult' | 'Child';
+  gender?: 'M' | 'F';
   favoriteAnimal: AnimalId;
   x: number;
   y: number;
   targetX: number;
   targetY: number;
+  facingDir?: CharacterFacing4;
   shirtColor: string;
+  pantsColor?: string;
+  hairColor?: string;
   hatColor: string;
+  emote?: CharacterEmote | null;
+  emoteTimer?: number;
   hunger: number;
   thirst: number;
   restroom: number;
@@ -191,6 +213,7 @@ export interface StaffEntity {
   y: number;
   targetX: number;
   targetY: number;
+  facingDir?: CharacterFacing4;
   status: string;
   actionTimer: number;
   assignedExhibitId: string | null;
