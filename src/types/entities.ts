@@ -45,7 +45,8 @@ export type SceneryId =
   | 'water_filter'
   | 'marine_buoy'
   | 'show_hoop'
-  | 'coral_reef';
+  | 'coral_reef'
+  | 'mermaid_statue';
 
 export type BuildingId =
   | 'burger_stand'
@@ -54,6 +55,7 @@ export type BuildingId =
   | 'restroom'
   | 'park_bench'
   | 'trash_can'
+  | 'donation_box'
   | 'show_grandstand';
 
 export type StaffRole =
@@ -63,27 +65,10 @@ export type StaffRole =
   | 'scientist'
   | 'marine_specialist';
 
-export type BaseAnimalId =
-  | 'african_lion'
-  | 'thomsons_gazelle'
-  | 'african_elephant'
-  | 'bengal_tiger'
-  | 'polar_bear'
-  | 'giant_panda';
-
-export type DinoAnimalId =
-  | 'tyrannosaurus_rex'
-  | 'triceratops'
-  | 'velociraptor'
-  | 'woolly_mammoth';
-
-export type MarineAnimalId =
-  | 'bottlenose_dolphin'
-  | 'orca'
-  | 'great_white_shark'
-  | 'california_sea_lion';
-
-export type AnimalId = BaseAnimalId | DinoAnimalId | MarineAnimalId;
+export type BaseAnimalId = string;
+export type DinoAnimalId = string;
+export type MarineAnimalId = string;
+export type AnimalId = string;
 
 export interface PlacedScenery {
   id: string;

@@ -279,6 +279,7 @@ export interface ProgramUnlockPopup {
 }
 
 export type MapRotation = 0 | 1 | 2 | 3;
+export type AnimalRosterTab = 'base' | 'bonus' | 'dino' | 'marine' | 'secret';
 
 export interface GameState {
   appView: AppView;
@@ -287,6 +288,8 @@ export interface GameState {
   mapHeight: number;
   mapRotation: MapRotation;
   enabledPacks: EnabledPacks;
+  unlockAllSpecies: boolean;
+  unlockedSecretIds: string[];
   hasUnsavedChanges: boolean;
   currentSaveId: string | null;
   speed: GameSpeed;
@@ -302,6 +305,9 @@ export interface GameState {
   constructionTab: ConstructionSubTab;
   exhibitTab: ExhibitSubTab;
   animalPackTab: ExpansionPack;
+  animalRosterTab: AnimalRosterTab;
+  animalBiomeFilter: string;
+  animalSearchQuery: string;
   adoptSex: 'M' | 'F';
   enclosurePreset: EnclosurePreset;
   activeTool: ActiveTool;

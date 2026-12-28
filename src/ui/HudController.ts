@@ -1,4 +1,5 @@
 import type { SoundManager } from '../audio/SoundManager';
+import { getShowStarRating } from '../core/StaffSystem';
 import {
   ALL_ANIMALS,
   ALL_BUILDINGS,
@@ -40,6 +41,7 @@ import type {
   StaffRole,
 } from '../types/entities';
 import type {
+  AnimalRosterTab,
   BrushSize,
   DockCategory,
   ElevationAction,
@@ -210,7 +212,8 @@ export class HudController {
         activeId === 'inspector-name-input' ||
         activeId === 'confirm-exhibit-name-input' ||
         activeId === 'shop-price-slider' ||
-        activeId === 'admission-price-slider'
+        activeId === 'admission-price-slider' ||
+        activeId === 'animal-search-input'
       ) {
         return;
       }
@@ -279,6 +282,20 @@ export class HudController {
   private onInput = (e: Event): void => {
     const el = e.target as HTMLInputElement;
     if (!el) return;
+    if (el.id === 'animal-search-input') {
+      this.suppressSliderRender = true;
+      this.store.setAnimalSearchQuery(el.value);
+      this.suppressSliderRender = false;
+      const strip = document.getElementById('animal-palette-strip');
+      if (strip) {
+        strip.innerHTML = this.renderAnimalCardsHtml(this.store.getState());
+      }
+      const clearBtn = document.getElementById('btn-clear-animal-search');
+      if (clearBtn) {
+        clearBtn.style.display = el.value.trim() ? 'inline-flex' : 'none';
+      }
+      return;
+    }
     if (el.id === 'pause-zoom-slider') {
       const zoom = Number(el.value) / 100;
       this.suppressSliderRender = true;
@@ -1034,7 +1051,15 @@ export class HudController {
                       ${meterBar('Fun', a.fun ?? 80, 'happiness')}
                       ${meterBar('Privacy', a.privacy, 'suitability')}
                       ${meterBar('Energy', a.energy, 'star')}
-                      ${cfg.trainableForShows ? meterBar('Show Training', a.trainingLevel, 'star') : ''}
+                      ${
+                        cfg.trainableForShows
+                          ? meterBar(
+                              `Show Training (${'★'.repeat(getShowStarRating(a.trainingLevel))}${'☆'.repeat(5 - getShowStarRating(a.trainingLevel))})`,
+                              a.trainingLevel,
+                              'star',
+                            )
+                          : ''
+                      }
                     </div>`
               }
             `;
@@ -1614,13 +1639,35 @@ export class HudController {
                     <span class="zt-badge">Lifetime Revenue: $${b.totalRevenue.toLocaleString()}</span>
                   </div>
                 `
-                : `
-                  <div class="zt-inspector-meta">
-                    <span class="zt-badge">Guests Served: ${b.totalVisits}</span>
-                    <span class="zt-badge">Upkeep: $${cfg.monthlyUpkeep}/mo</span>
-                  </div>
-                  <div class="zt-inspector-tip">${cfg.description}</div>
-                `
+                : b.buildingId === 'donation_box'
+                  ? `
+                    <div class="zt-shop-stats-grid">
+                      <div class="zt-breakdown-card">
+                        <span>Donors</span>
+                        <strong>${b.totalVisits}</strong>
+                      </div>
+                      <div class="zt-breakdown-card">
+                        <span>Monthly Donations</span>
+                        <strong class="good">$${monthRev.toLocaleString()}</strong>
+                      </div>
+                      <div class="zt-breakdown-card">
+                        <span>Total Collected</span>
+                        <strong class="good">$${b.totalRevenue.toLocaleString()}</strong>
+                      </div>
+                      <div class="zt-breakdown-card">
+                        <span>Monthly Upkeep</span>
+                        <strong>$${cfg.monthlyUpkeep.toLocaleString()}</strong>
+                      </div>
+                    </div>
+                    <div class="zt-inspector-tip">Place beside exhibits with &gt;80% suitability — happy guests drop $5–$50 (boosted 1.5× near Tour Guides!).</div>
+                  `
+                  : `
+                    <div class="zt-inspector-meta">
+                      <span class="zt-badge">Guests Served: ${b.totalVisits}</span>
+                      <span class="zt-badge">Upkeep: $${cfg.monthlyUpkeep}/mo</span>
+                    </div>
+                    <div class="zt-inspector-tip">${cfg.description}</div>
+                  `
             }
             <div class="zt-inspector-actions">
               <button type="button" id="btn-demolish-building" class="zt-action-btn danger" data-action="demolish-building" data-id="${b.id}">Sell / Demolish (+$${Math.round(cfg.cost * 0.4)})</button>
@@ -1805,56 +1852,61 @@ export class HudController {
       const filterEx = state.animalFilterExhibitId
         ? this.store.exhibits.find((e) => e.id === state.animalFilterExhibitId) ?? null
         : null;
-      const pack: ExpansionPack =
-        state.animalPackTab === 'dinoDigs' && !packs.dinoDigs
+      const tab: AnimalRosterTab =
+        state.animalRosterTab === 'dino' && !packs.dinoDigs
           ? 'base'
-          : state.animalPackTab === 'marineMania' && !packs.marineMania
+          : state.animalRosterTab === 'marine' && !packs.marineMania
             ? 'base'
-            : state.animalPackTab;
+            : state.animalRosterTab;
 
-      let list = ALL_ANIMALS.filter((a) => packs[a.pack]);
-      if (filterEx) {
-        const residents = this.store.animals.filter((a) => a.exhibitId === filterEx.id);
-        const residentSpecies = new Set(residents.map((r) => r.speciesId));
-        list = list.filter((a) => {
-          if (filterEx.isTank ? !a.requiresTank : a.requiresTank) return false;
-          if (residentSpecies.size === 0) return true;
-          for (const rs of residentSpecies) {
-            const rsCfg = ANIMAL_CATALOG[rs];
-            if (!rsCfg.compatibleWith.includes(a.id) && !a.compatibleWith.includes(rs)) {
-              return false;
-            }
-          }
-          return true;
-        });
-      } else {
-        list = list.filter((a) => a.pack === pack);
-      }
+      const baseCount = ALL_ANIMALS.filter((a) => a.sourcePack === 'base').length;
+      const bonusCount = ALL_ANIMALS.filter((a) => a.sourcePack === 'bonus').length;
+      const dinoCount = ALL_ANIMALS.filter((a) => a.sourcePack === 'dino').length;
+      const marineCount = ALL_ANIMALS.filter((a) => a.sourcePack === 'marine').length;
+      const secretCount = ALL_ANIMALS.filter((a) => a.sourcePack === 'secret').length;
+
+      const biomes: Array<{ id: string; label: string }> = [
+        { id: 'all', label: 'All Biomes' },
+        { id: 'Savannah', label: 'Savannah' },
+        { id: 'Rainforest', label: 'Rainforest' },
+        { id: 'Highland', label: 'Highland' },
+        { id: 'Coniferous', label: 'Coniferous' },
+        { id: 'Deciduous', label: 'Deciduous' },
+        { id: 'Tundra', label: 'Tundra' },
+        { id: 'Desert', label: 'Desert' },
+        { id: 'Grassland', label: 'Grassland' },
+        { id: 'Aquatic', label: 'Aquatic' },
+        { id: 'Marine', label: 'Marine Tank' },
+      ];
 
       const filterBanner = filterEx
         ? `
           <div class="zt-filter-banner" id="animal-filter-banner">
-            <span>Compatible with <strong>${escapeHtml(filterEx.name)}</strong> (${list.length})</span>
+            <span>Compatible with <strong>${escapeHtml(filterEx.name)}</strong></span>
             <button type="button" id="btn-clear-animal-filter" class="zt-mini-btn secondary" data-action="clear-animal-filter">Show All</button>
           </div>
         `
         : '';
 
+      const cardsHtml = this.renderAnimalCardsHtml(state);
+
       return `
-        <div class="zt-drawer" id="dock-drawer">
+        <div class="zt-drawer zt-animal-drawer" id="dock-drawer">
           <div class="zt-drawer-header">
-            <div class="zt-subtabs" role="tablist">
-              <button type="button" id="anipack-base" class="zt-subtab ${!filterEx && pack === 'base' ? 'active' : ''}" data-action="set-animal-pack" data-pack="base">Base (6)</button>
+            <div class="zt-subtabs zt-roster-tabs" role="tablist" aria-label="Species Packs">
+              <button type="button" id="anipack-base" class="zt-subtab ${!filterEx && tab === 'base' ? 'active' : ''}" data-action="set-animal-roster-tab" data-tab="base">Base (${baseCount})</button>
+              <button type="button" id="anipack-bonus" class="zt-subtab ${!filterEx && tab === 'bonus' ? 'active' : ''}" data-action="set-animal-roster-tab" data-tab="bonus">Bonus (${bonusCount})</button>
               ${
                 packs.dinoDigs
-                  ? `<button type="button" id="anipack-dinoDigs" class="zt-subtab ${!filterEx && pack === 'dinoDigs' ? 'active' : ''}" data-action="set-animal-pack" data-pack="dinoDigs">Dino (4)</button>`
+                  ? `<button type="button" id="anipack-dinoDigs" class="zt-subtab ${!filterEx && tab === 'dino' ? 'active' : ''}" data-action="set-animal-roster-tab" data-tab="dino">Dinosaurs (${dinoCount})</button>`
                   : ''
               }
               ${
                 packs.marineMania
-                  ? `<button type="button" id="anipack-marineMania" class="zt-subtab ${!filterEx && pack === 'marineMania' ? 'active' : ''}" data-action="set-animal-pack" data-pack="marineMania">Marine (4)</button>`
+                  ? `<button type="button" id="anipack-marineMania" class="zt-subtab ${!filterEx && tab === 'marine' ? 'active' : ''}" data-action="set-animal-roster-tab" data-tab="marine">Marine (${marineCount})</button>`
                   : ''
               }
+              <button type="button" id="anipack-secret" class="zt-subtab ${!filterEx && tab === 'secret' ? 'active' : ''}" data-action="set-animal-roster-tab" data-tab="secret">Secrets (${secretCount})</button>
             </div>
             <div class="zt-drawer-header-right">
               <div class="zt-sex-toggle" role="group" aria-label="Adopt Sex">
@@ -1864,49 +1916,46 @@ export class HudController {
               <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
             </div>
           </div>
+          <div class="zt-animal-filter-bar">
+            <div class="zt-search-wrap">
+              <input
+                type="search"
+                id="animal-search-input"
+                class="zt-animal-search-input"
+                placeholder="Search 120 species..."
+                value="${escapeHtml(state.animalSearchQuery)}"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="Search species"
+              />
+              <button
+                type="button"
+                id="btn-clear-animal-search"
+                class="zt-search-clear"
+                data-action="clear-animal-search"
+                aria-label="Clear search"
+                style="display:${state.animalSearchQuery.trim() ? 'inline-flex' : 'none'};"
+              >×</button>
+            </div>
+            <div class="zt-biome-pills" role="group" aria-label="Filter by Biome">
+              ${biomes
+                .map(
+                  (b) => `
+                <button
+                  type="button"
+                  id="biome-pill-${b.id.toLowerCase()}"
+                  class="zt-biome-pill ${state.animalBiomeFilter === b.id ? 'active' : ''}"
+                  data-action="set-animal-biome"
+                  data-biome="${b.id}"
+                >${b.label}</button>
+              `,
+                )
+                .join('')}
+            </div>
+          </div>
           ${filterBanner}
-          <div class="zt-palette-strip" role="listbox" aria-label="Adoptable Species">
-            ${
-              list.length > 0
-                ? list
-                    .map((a) => {
-                      const active =
-                        state.activeTool.kind === 'animal' && state.activeTool.speciesId === a.id;
-                      const biomeLabel = a.requiresTank
-                        ? `Salt D${a.minWaterDepth}+`
-                        : a.biome.split('/')[0].trim();
-                      const primaryTerrainKey = (Object.keys(a.terrainMix)[0] ??
-                        (a.requiresTank ? 'salt_water' : 'grass')) as keyof typeof TERRAIN_MAP;
-                      const biomeColor = TERRAIN_MAP[primaryTerrainKey]?.baseColor ?? '#6d984c';
-                      const favFolId = a.preferredFoliage[0];
-                      const favFolCfg = favFolId ? SCENERY_CATALOG[favFolId] : null;
-                      const favFolUrl = favFolId ? this.sprites.getSceneryThumbUrl(favFolId) : '';
-                      const thumb = this.sprites.getAnimalThumbUrl(a.id);
-                      return `
-                        <button type="button" id="animal-${a.id}" class="zt-swatch-card zt-animal-card ${active ? 'active' : ''}" data-action="select-animal" data-animal="${a.id}">
-                          <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
-                          <span class="zt-swatch-name">${a.shortName}</span>
-                          <span class="zt-animal-prefs">
-                            <span class="zt-pref-chip" title="Preferred Biome: ${a.biome}">
-                              <span class="zt-pref-dot" style="background:${biomeColor};"></span>
-                              <span>${biomeLabel}</span>
-                            </span>
-                            ${
-                              favFolCfg
-                                ? `<span class="zt-pref-chip" title="Favorite Foliage: ${favFolCfg.name}">
-                                     <img src="${favFolUrl}" alt="" class="zt-pref-foliage-img" />
-                                     <span>${favFolCfg.shortName}</span>
-                                   </span>`
-                                : ''
-                            }
-                          </span>
-                          <span class="zt-swatch-cost">$${a.cost.toLocaleString()}</span>
-                        </button>
-                      `;
-                    })
-                    .join('')
-                : `<div class="zt-phase-banner">No additional species are compatible with the current residents of ${escapeHtml(filterEx?.name ?? 'this exhibit')}.</div>`
-            }
+          <div class="zt-palette-strip" id="animal-palette-strip" role="listbox" aria-label="Adoptable Species">
+            ${cardsHtml}
           </div>
         </div>
       `;
@@ -3150,6 +3199,16 @@ export class HudController {
         this.store.clearAnimalFilter();
         this.store.setAnimalPackTab(target.dataset.pack as ExpansionPack);
         break;
+      case 'set-animal-roster-tab':
+        this.store.clearAnimalFilter();
+        this.store.setAnimalRosterTab(target.dataset.tab as AnimalRosterTab);
+        break;
+      case 'set-animal-biome':
+        this.store.setAnimalBiomeFilter(target.dataset.biome ?? 'all');
+        break;
+      case 'clear-animal-search':
+        this.store.setAnimalSearchQuery('');
+        break;
       case 'clear-animal-filter':
         this.store.clearAnimalFilter();
         break;
@@ -3338,4 +3397,129 @@ export class HudController {
         break;
     }
   };
+
+  private renderAnimalCardsHtml(state: GameState): string {
+    const packs = state.enabledPacks;
+    const filterEx = state.animalFilterExhibitId
+      ? this.store.exhibits.find((e) => e.id === state.animalFilterExhibitId) ?? null
+      : null;
+    const tab: AnimalRosterTab =
+      state.animalRosterTab === 'dino' && !packs.dinoDigs
+        ? 'base'
+        : state.animalRosterTab === 'marine' && !packs.marineMania
+          ? 'base'
+          : state.animalRosterTab;
+    const q = state.animalSearchQuery.trim().toLowerCase();
+    const biomeFilter = state.animalBiomeFilter;
+
+    let list = ALL_ANIMALS.filter((a) => packs[a.pack]);
+
+    if (filterEx) {
+      const residents = this.store.animals.filter((a) => a.exhibitId === filterEx.id);
+      const residentSpecies = new Set(residents.map((r) => r.speciesId));
+      list = list.filter((a) => {
+        if (filterEx.isTank ? !a.requiresTank : a.requiresTank) return false;
+        if (residentSpecies.size === 0) return true;
+        for (const rs of residentSpecies) {
+          const rsCfg = ANIMAL_CATALOG[rs];
+          if (!rsCfg.compatibleWith.includes(a.id) && !a.compatibleWith.includes(rs)) {
+            return false;
+          }
+        }
+        return true;
+      });
+    } else if (!q) {
+      list = list.filter((a) => a.sourcePack === tab);
+    }
+
+    if (biomeFilter !== 'all') {
+      const bf = biomeFilter.toLowerCase();
+      list = list.filter((a) => {
+        if (bf === 'marine') return Boolean(a.requiresTank);
+        return (
+          a.biome.toLowerCase().includes(bf) ||
+          a.rawConfig.biome.toLowerCase().includes(bf)
+        );
+      });
+    }
+
+    if (q) {
+      list = list.filter(
+        (a) =>
+          a.name.toLowerCase().includes(q) ||
+          a.shortName.toLowerCase().includes(q) ||
+          a.biome.toLowerCase().includes(q) ||
+          a.sourcePack.toLowerCase().includes(q),
+      );
+    }
+
+    if (list.length === 0) {
+      return `<div class="zt-phase-banner">No species match "${escapeHtml(q || biomeFilter)}"${filterEx ? ` in ${escapeHtml(filterEx.name)}` : ''}.</div>`;
+    }
+
+    return list
+      .map((a) => {
+        const active =
+          state.activeTool.kind === 'animal' && state.activeTool.speciesId === a.id;
+        const unlock = this.store.getAnimalUnlock(a.id);
+        const lockShort =
+          a.unlockCondition === 'secret'
+            ? 'Secret'
+            : a.unlockCondition === 'research'
+              ? 'Research'
+              : a.unlockCondition === '3_months'
+                ? 'M4'
+                : a.unlockCondition === '6_months'
+                  ? 'M7'
+                  : a.unlockCondition === '9_months'
+                    ? 'M10'
+                    : 'Yr 2';
+        const biomeLabel = a.requiresTank
+          ? `Salt D${a.minWaterDepth}+`
+          : a.biome.split('/')[0].trim();
+        const primaryTerrainKey = (Object.keys(a.terrainMix)[0] ??
+          (a.requiresTank ? 'salt_water' : 'grass')) as keyof typeof TERRAIN_MAP;
+        const biomeColor = TERRAIN_MAP[primaryTerrainKey]?.baseColor ?? '#6d984c';
+        const favFolId = a.preferredFoliage[0];
+        const favFolCfg = favFolId ? SCENERY_CATALOG[favFolId] : null;
+        const favFolUrl = favFolId ? this.sprites.getSceneryThumbUrl(favFolId) : '';
+        const thumb = this.sprites.getAnimalThumbUrl(a.id);
+        return `
+          <button
+            type="button"
+            id="animal-${a.id}"
+            class="zt-swatch-card zt-animal-card ${active ? 'active' : ''} ${unlock.unlocked ? '' : 'locked'}"
+            data-action="select-animal"
+            data-animal="${a.id}"
+            title="${escapeHtml(unlock.unlocked ? a.name : `${a.name} — ${unlock.reason}`)}"
+          >
+            ${
+              !unlock.unlocked
+                ? `<span class="zt-lock-corner">${ICONS.lock} ${lockShort}</span>`
+                : a.trainableForShows
+                  ? `<span class="zt-show-corner">★ Show</span>`
+                  : ''
+            }
+            <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
+            <span class="zt-swatch-name">${a.shortName}</span>
+            <span class="zt-animal-prefs">
+              <span class="zt-pref-chip" title="Preferred Biome: ${a.biome}">
+                <span class="zt-pref-dot" style="background:${biomeColor};"></span>
+                <span>${biomeLabel}</span>
+              </span>
+              ${
+                favFolCfg
+                  ? `<span class="zt-pref-chip" title="Favorite Foliage: ${favFolCfg.name}">
+                       <img src="${favFolUrl}" alt="" class="zt-pref-foliage-img" />
+                       <span>${favFolCfg.shortName}</span>
+                     </span>`
+                  : ''
+              }
+            </span>
+            <span class="zt-swatch-cost">$${a.cost.toLocaleString()}</span>
+          </button>
+        `;
+      })
+      .join('');
+  }
 }

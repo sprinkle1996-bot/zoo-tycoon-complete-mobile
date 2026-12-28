@@ -1,3 +1,4 @@
+import { getAnimalUnlockStatus, type AnimalUnlockStatus } from '../core/ResearchSystem';
 import {
   ANIMAL_CATALOG,
   BUILDING_CATALOG,
@@ -28,6 +29,7 @@ import type {
 } from '../types/entities';
 import type {
   ActiveTool,
+  AnimalRosterTab,
   AppView,
   BiomeTemplate,
   BrushSize,
@@ -97,6 +99,7 @@ export interface SandboxOptions {
   biome: BiomeTemplate;
   startingCash: number;
   unlimitedCash: boolean;
+  unlockAllSpecies?: boolean;
   enabledPacks: EnabledPacks;
 }
 
@@ -538,6 +541,8 @@ export class GameStore {
       mapHeight: sc.mapHeight,
       mapRotation: 0,
       enabledPacks: { ...enabledPacks },
+      unlockAllSpecies: false,
+      unlockedSecretIds: [],
       hasUnsavedChanges: false,
       currentSaveId: null,
       speed: 1,
@@ -606,6 +611,14 @@ export class GameStore {
       constructionTab: 'terrain',
       exhibitTab: sc.pack === 'marineMania' && enabledPacks.marineMania ? 'tanks' : 'fences',
       animalPackTab: defaultPackTab,
+      animalRosterTab:
+        defaultPackTab === 'dinoDigs'
+          ? 'dino'
+          : defaultPackTab === 'marineMania'
+            ? 'marine'
+            : 'base',
+      animalBiomeFilter: 'all',
+      animalSearchQuery: '',
       adoptSex: 'M',
       enclosurePreset: 8,
       activeTool: { kind: 'pan' },
@@ -731,14 +744,17 @@ export class GameStore {
 
     this.state = this.createInitialState(customDef, 'PLAYING', packs);
     this.state.zooName = opts.zooName.trim() || 'My Zoo';
+    this.state.unlockAllSpecies = Boolean(opts.unlockAllSpecies);
     this.state.isMuted = preservedMute;
     this.state.showGrid = preservedGrid;
     this.state.showMiniMap = preservedMiniMap;
 
     if (opts.biome === 'prehistoric_valley' && packs.dinoDigs) {
       this.state.animalPackTab = 'dinoDigs';
+      this.state.animalRosterTab = 'dino';
     } else if (opts.biome === 'coastal_beach' && packs.marineMania) {
       this.state.animalPackTab = 'marineMania';
+      this.state.animalRosterTab = 'marine';
       this.state.exhibitTab = 'tanks';
     }
 
@@ -862,6 +878,12 @@ export class GameStore {
     this.state.triggeredEasterEggs = Array.isArray(save.triggeredEasterEggs)
       ? [...save.triggeredEasterEggs]
       : [];
+    this.state.unlockAllSpecies = Boolean(save.unlockAllSpecies);
+    this.state.unlockedSecretIds = Array.isArray(save.unlockedSecretIds)
+      ? [...save.unlockedSecretIds]
+      : [];
+    this.state.animalBiomeFilter = 'all';
+    this.state.animalSearchQuery = '';
     this.state.animalFilterExhibitId = null;
     this.state.showGrid = Boolean(save.showGrid);
     this.state.activeTool = { kind: 'pan' };
@@ -881,11 +903,13 @@ export class GameStore {
     this.state.inspector = null;
     this.state.followTarget = null;
     this.state.overlapCandidates = [];
-    if (!packs.dinoDigs && this.state.animalPackTab === 'dinoDigs') {
+    if (!packs.dinoDigs && (this.state.animalPackTab === 'dinoDigs' || this.state.animalRosterTab === 'dino')) {
       this.state.animalPackTab = 'base';
+      this.state.animalRosterTab = 'base';
     }
-    if (!packs.marineMania && this.state.animalPackTab === 'marineMania') {
+    if (!packs.marineMania && (this.state.animalPackTab === 'marineMania' || this.state.animalRosterTab === 'marine')) {
       this.state.animalPackTab = 'base';
+      this.state.animalRosterTab = 'base';
     }
     if (!packs.marineMania && this.state.exhibitTab === 'tanks') {
       this.state.exhibitTab = 'fences';
@@ -1537,8 +1561,43 @@ export class GameStore {
 
   setAnimalPackTab(pack: ExpansionPack): void {
     this.state.animalPackTab = pack;
+    this.state.animalRosterTab =
+      pack === 'dinoDigs' ? 'dino' : pack === 'marineMania' ? 'marine' : 'base';
     this.state.activeDock = 'animals';
     this.emit();
+  }
+
+  setAnimalRosterTab(tab: AnimalRosterTab): void {
+    this.state.animalRosterTab = tab;
+    this.state.animalPackTab =
+      tab === 'dino' ? 'dinoDigs' : tab === 'marine' ? 'marineMania' : 'base';
+    this.state.activeDock = 'animals';
+    this.emit();
+  }
+
+  setAnimalBiomeFilter(biome: string): void {
+    if (this.state.animalBiomeFilter === biome) return;
+    this.state.animalBiomeFilter = biome;
+    this.emit();
+  }
+
+  setAnimalSearchQuery(query: string): void {
+    if (this.state.animalSearchQuery === query) return;
+    this.state.animalSearchQuery = query;
+    this.emit();
+  }
+
+  getAnimalUnlock(speciesId: AnimalId): AnimalUnlockStatus {
+    const cfg = ANIMAL_CATALOG[speciesId];
+    if (!cfg) return { unlocked: false, reason: 'Unknown species' };
+    const elapsedMonths =
+      (this.state.date.year - 1) * 12 + (this.state.date.month - 1);
+    return getAnimalUnlockStatus(cfg.rawConfig, {
+      elapsedMonths,
+      research: this.state.research,
+      unlockedSecretIds: this.state.unlockedSecretIds,
+      unlockAllSpecies: this.state.unlockAllSpecies,
+    });
   }
 
   setAdoptSex(sex: 'M' | 'F'): void {
@@ -1634,6 +1693,14 @@ export class GameStore {
   }
 
   setActiveTool(tool: ActiveTool): void {
+    if (tool.kind === 'animal') {
+      const unlock = this.getAnimalUnlock(tool.speciesId);
+      if (!unlock.unlocked) {
+        const name = ANIMAL_CATALOG[tool.speciesId]?.name ?? tool.speciesId;
+        this.notify(`${name} is locked — ${unlock.reason}`, 'warning');
+        return;
+      }
+    }
     this.state.activeTool = tool;
     this.state.pendingPlacement = null;
     this.state.liveCostTooltip = null;
@@ -2730,9 +2797,10 @@ export class GameStore {
         'success',
       );
     } else if (p.kind === 'scenery') {
+      const sceneryId = p.itemId as SceneryId;
       this.scenery.push({
         id: `scenery_${this.entitySeq++}`,
-        sceneryId: p.itemId as SceneryId,
+        sceneryId,
         x: p.coord.x,
         y: p.coord.y,
       });
@@ -2740,6 +2808,42 @@ export class GameStore {
       econ.totalSpentConstruction += p.cost;
       econ.currentMonthLedger.constructionCosts += p.cost;
       this.recomputeExhibitsWithFeedback();
+
+      // Secret Marine Mania Easter Egg: Mermaid Statue placed inside a Saltwater Tank spawns a Mermaid!
+      if (sceneryId === 'mermaid_statue') {
+        const tile = this.map.getTile(p.coord.x, p.coord.y);
+        const ex = tile?.exhibitId
+          ? this.exhibits.find((e) => e.id === tile.exhibitId)
+          : null;
+        const isSaltTank =
+          Boolean(ex?.isTank) ||
+          tile?.terrain === 'salt_water';
+        if (isSaltTank) {
+          if (!this.state.unlockedSecretIds.includes('mermaid')) {
+            this.state.unlockedSecretIds.push('mermaid');
+          }
+          if (!this.state.triggeredEasterEggs.includes('mermaid_statue')) {
+            this.state.triggeredEasterEggs.push('mermaid_statue');
+          }
+          this.spawnAnimal(
+            'mermaid',
+            p.coord.x + 0.5,
+            p.coord.y + 0.5,
+            ex?.id ?? null,
+            false,
+            false,
+            'F',
+          );
+          this.recomputeExhibits();
+          this.emitSfx('victory');
+          this.pushMessage(
+            'Secret Triggered: Placing a Mermaid Statue in a Saltwater Tank awakened a mythical Mermaid!',
+            'success',
+            ex ? { kind: 'exhibit', exhibitId: ex.id } : undefined,
+          );
+          this.notify('Secret Triggered: A mythical Mermaid appeared in your tank!', 'success');
+        }
+      }
     } else if (p.kind === 'building') {
       const bId = p.itemId as BuildingId;
       this.buildings.push({
@@ -3108,6 +3212,9 @@ export class GameStore {
     const eggs = this.state.triggeredEasterEggs;
     if (normalized === 'xanadu' && !eggs.includes('xanadu')) {
       eggs.push('xanadu');
+      if (!this.state.unlockedSecretIds.includes('unicorn')) {
+        this.state.unlockedSecretIds.push('unicorn');
+      }
       this.state.economy.cash += 5000;
       for (const a of this.animals) {
         if (a.exhibitId === exhibitId) {
@@ -3116,14 +3223,27 @@ export class GameStore {
         }
       }
       this.emitSfx('victory');
-      this.notify('Secret Unlocked ("Xanadu"): Mythical Unicorn Conservation Grant (+$5,000 & peak animal joy)!', 'success');
+      this.pushMessage(
+        'Secret Unlocked ("Xanadu"): Mythical Unicorn is now available for adoption (+$5,000)!',
+        'success',
+        { kind: 'exhibit', exhibitId },
+      );
+      this.notify('Secret Unlocked ("Xanadu"): Unicorn unlocked for adoption + $5,000!', 'success');
     } else if (normalized === 'cretaceous corral' && !eggs.includes('cretaceous_corral')) {
       eggs.push('cretaceous_corral');
+      if (!this.state.unlockedSecretIds.includes('triceratops')) {
+        this.state.unlockedSecretIds.push('triceratops');
+      }
       this.state.economy.cash += 3000;
       repairAllExhibitFences(this.map, ex);
       this.recomputeExhibits();
       this.emitSfx('victory');
-      this.notify('Secret Unlocked ("Cretaceous Corral"): Dino Expedition Grant (+$3,000 & reinforced fences)!', 'success');
+      this.pushMessage(
+        'Secret Unlocked ("Cretaceous Corral"): Triceratops unlocked early + $3,000!',
+        'success',
+        { kind: 'exhibit', exhibitId },
+      );
+      this.notify('Secret Unlocked ("Cretaceous Corral"): Triceratops unlocked early + $3,000!', 'success');
     } else if (normalized === 'atlantis' && !eggs.includes('atlantis')) {
       eggs.push('atlantis');
       this.state.economy.cash += 3000;
@@ -3222,10 +3342,13 @@ export class GameStore {
     this.state.followTarget = null;
     if (ex.isTank && this.state.enabledPacks.marineMania) {
       this.state.animalPackTab = 'marineMania';
+      this.state.animalRosterTab = 'marine';
     } else if (ex.isElectrified && this.state.enabledPacks.dinoDigs) {
       this.state.animalPackTab = 'dinoDigs';
+      this.state.animalRosterTab = 'dino';
     } else {
       this.state.animalPackTab = 'base';
+      this.state.animalRosterTab = 'base';
     }
     this.notify(`Showing species compatible with ${ex.name}.`, 'info');
     this.emit();

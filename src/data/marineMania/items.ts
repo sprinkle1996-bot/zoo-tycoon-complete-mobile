@@ -100,6 +100,18 @@ export const MARINE_SCENERY: readonly (SceneryConfig & { pack: 'marineMania' })[
     accentColor: '#47b08e',
     description: 'Colorful underwater coral & kelp formation improving tank suitability.',
   },
+  {
+    id: 'mermaid_statue',
+    name: 'Mermaid Statue',
+    shortName: 'Mermaid Stat.',
+    pack: 'marineMania',
+    kind: 'marine_item',
+    cost: 950,
+    biome: 'Marine Tank',
+    primaryColor: '#7fd1c7',
+    accentColor: '#f2e4c4',
+    description: 'Enchanted sea-jade statue! Place inside a Saltwater Tank to awaken a legendary Mermaid!',
+  },
 ] as const;
 
 export const MARINE_BUILDINGS: readonly (BuildingConfig & { pack: 'marineMania' })[] = [

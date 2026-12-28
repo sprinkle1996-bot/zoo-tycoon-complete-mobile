@@ -3120,6 +3120,176 @@ body,
   }
 }
 
+/* ===== Complete Collection 120-Species Animal Drawer ===== */
+.zt-roster-tabs {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.zt-roster-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.zt-animal-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  min-width: 0;
+}
+
+.zt-search-wrap {
+  position: relative;
+  flex: 0 0 132px;
+  display: flex;
+  align-items: center;
+}
+
+.zt-animal-search-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 24px 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--zt-border-olive);
+  background: rgba(18, 30, 17, 0.92);
+  color: #f4f1e1;
+  font-size: 12px;
+  font-weight: 600;
+  outline: none;
+  -webkit-appearance: none;
+}
+
+.zt-animal-search-input::placeholder {
+  color: rgba(214, 224, 195, 0.56);
+}
+
+.zt-animal-search-input:focus {
+  border-color: #e6c35c;
+  box-shadow: 0 0 0 2px rgba(230, 195, 92, 0.28);
+}
+
+.zt-search-clear {
+  position: absolute;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(123, 140, 88, 0.35);
+  color: #f7f3df;
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.zt-biome-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-bottom: 1px;
+}
+
+.zt-biome-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.zt-biome-pill {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(123, 140, 88, 0.65);
+  background: rgba(34, 54, 30, 0.92);
+  color: #dce6c8;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.zt-biome-pill.active {
+  background: linear-gradient(180deg, #d4aa3d, #a1791d);
+  border-color: #ffe38f;
+  color: #1c1505;
+}
+
+.zt-animal-card {
+  position: relative;
+}
+
+.zt-animal-card.locked {
+  opacity: 0.72;
+  filter: saturate(0.65);
+}
+
+.zt-lock-corner,
+.zt-show-corner {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.zt-lock-corner {
+  background: rgba(24, 20, 14, 0.88);
+  border: 1px solid rgba(224, 184, 78, 0.65);
+  color: #f4d678;
+}
+
+.zt-lock-corner svg {
+  width: 9px;
+  height: 9px;
+}
+
+.zt-show-corner {
+  background: rgba(16, 86, 122, 0.92);
+  border: 1px solid #6ad7ff;
+  color: #e6f9ff;
+}
+
+@media (max-width: 430px) {
+  .zt-search-wrap {
+    flex: 0 0 116px;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .zt-animal-filter-bar {
+    margin-bottom: 4px;
+  }
+
+  .zt-animal-search-input {
+    height: 28px;
+    font-size: 11px;
+  }
+
+  .zt-biome-pill {
+    height: 26px;
+    padding: 0 8px;
+    font-size: 10.5px;
+  }
+}
+
 
 
 

@@ -1,3 +1,5 @@
+import { evaluateGuestLowNeedThought, rollDonationBoxAmount } from '../core/GuestAI';
+import { findDrtCaptureTarget, getTourGuideDonationMultiplier } from '../core/StaffSystem';
 import { ALL_ANIMALS, ANIMAL_CATALOG, BUILDING_CATALOG, FENCE_CATALOG } from '../data/catalog';
 import { TERRAIN_MAP } from '../data/terrain';
 import type {
@@ -15,6 +17,7 @@ import type {
 } from '../types/entities';
 import type { CardinalEdge, TileCoord } from '../types/grid';
 import { restoreExhibitPower, setSymmetricFence } from './ExhibitManager';
+import { evaluateSpeciesRampageRisk } from './SuitabilityEngine';
 import type { TileMap } from './TileMap';
 
 const SHIRT_COLORS = ['#d9534f', '#3b82c4', '#e6a23c', '#53a653', '#c96bb8', '#3da6a6'];
@@ -111,7 +114,18 @@ export class SimulationEngine {
       dateLabel,
       callbacks,
     );
-    this.updateGuests(dt, map, exhibits, animals, guests, buildings, litter, dateLabel, callbacks);
+    this.updateGuests(
+      dt,
+      map,
+      exhibits,
+      animals,
+      guests,
+      staff,
+      buildings,
+      litter,
+      dateLabel,
+      callbacks,
+    );
     this.updateStaff(dt, map, exhibits, animals, guests, staff, buildings, litter, dateLabel, callbacks);
   }
 
@@ -337,13 +351,14 @@ export class SimulationEngine {
         });
       }
 
-      // 7. Fence wear, Dinosaur Digs power flicker & escape risk
+      // 7. Fence wear, Dinosaur Digs power flicker & ExhibitSolver Rampage/Escape risk
       if (exhibit && !animal.isEscaped) {
         const weakFence = exhibit.minFenceStrength < cfg.minFenceStrength;
         const missingElectric = Boolean(
           cfg.requiresElectricFence && (!exhibit.isElectrified || !exhibit.isPowered),
         );
-        const agitated = animal.happiness < 42;
+        const rampage = evaluateSpeciesRampageRisk(animal.speciesId, exhibit, animals);
+        const agitated = animal.happiness < 42 || rampage.rampageRisk;
 
         // Ambient gentle fence wear so Maintenance Workers have meaningful upkeep work
         if (Math.random() < dt * 0.008) {
@@ -361,13 +376,13 @@ export class SimulationEngine {
           this.tripExhibitPower(map, exhibit, callbacks);
         }
 
-        if ((weakFence || missingElectric || agitated) && Math.random() < dt * cfg.escapeRisk * 0.11) {
-          this.damageExhibitFence(
-            map,
-            exhibit,
-            missingElectric ? 28 : weakFence ? 18 : 12,
-            callbacks,
-          );
+        const riskMult = rampage.rampageRisk ? 0.19 : 0.11;
+        if ((weakFence || missingElectric || agitated) && Math.random() < dt * cfg.escapeRisk * riskMult) {
+          const dmg = missingElectric ? 30 : rampage.rampageRisk ? 24 : weakFence ? 18 : 12;
+          this.damageExhibitFence(map, exhibit, dmg, callbacks);
+          if (rampage.rampageRisk && rampage.reason && Math.random() < 0.25) {
+            callbacks.onNotify(`${animal.name}: ${rampage.reason}`, 'warning');
+          }
         }
       } else if (!exhibit && !animal.isEscaped && !cfg.requiresTank) {
         animal.isEscaped = true;
@@ -609,6 +624,7 @@ export class SimulationEngine {
     exhibits: readonly ExhibitInfo[],
     animals: readonly AnimalEntity[],
     guests: GuestEntity[],
+    staff: readonly StaffEntity[],
     buildings: readonly PlacedBuilding[],
     litter: LitterItem[],
     dateLabel: string,
@@ -640,7 +656,7 @@ export class SimulationEngine {
       if (nearbyLitter) {
         g.happiness = clamp(g.happiness - dt * 1.6, 5, 100);
         if (Math.random() < dt * 0.35) {
-          pushGuestThought(g, "There's trash everywhere!", dateLabel, 'bad');
+          pushGuestThought(g, 'This zoo is too dirty!', dateLabel, 'bad');
         }
       } else if (walkwayLitterCount === 0 && g.timeInPark > 25 && Math.random() < dt * 0.03) {
         pushGuestThought(g, 'This zoo is so clean!', dateLabel, 'good');
@@ -658,32 +674,12 @@ export class SimulationEngine {
         g.decisionTimer -= dt;
         if (g.decisionTimer <= 0) {
           g.decisionTimer = 3.5 + Math.random() * 2.5;
-          if (g.restroom < 26) {
-            const hasRR = buildings.some((b) => BUILDING_CATALOG[b.buildingId]?.serviceType === 'restroom');
-            pushGuestThought(
-              g,
-              hasRR ? 'Looking for a restroom.' : "I can't find a restroom!",
-              dateLabel,
-              'bad',
-            );
-          } else if (g.hunger < 26) {
-            const hasFood = buildings.some((b) => BUILDING_CATALOG[b.buildingId]?.serviceType === 'food');
-            pushGuestThought(
-              g,
-              hasFood ? "I'm getting hungry — heading for food." : "I'm really hungry, where is a food stand?",
-              dateLabel,
-              'bad',
-            );
-          } else if (g.thirst < 26) {
-            const hasDrink = buildings.some((b) => BUILDING_CATALOG[b.buildingId]?.serviceType === 'drink');
-            pushGuestThought(
-              g,
-              hasDrink ? 'So thirsty! Looking for a drink.' : "I'm so thirsty — where is a drink stand?",
-              dateLabel,
-              'bad',
-            );
-          } else if (g.energy < 24) {
-            pushGuestThought(g, 'My feet hurt — looking for a bench.', dateLabel, 'neutral');
+          const nearbyTrashCount = litter.filter(
+            (l) => !l.isAnimalWaste && Math.hypot(l.x - g.x, l.y - g.y) < 3.5,
+          ).length;
+          const lowNeed = evaluateGuestLowNeedThought(g, nearbyTrashCount);
+          if (lowNeed.thought) {
+            pushGuestThought(g, lowNeed.thought, dateLabel, lowNeed.tone);
           }
         }
 
@@ -711,7 +707,15 @@ export class SimulationEngine {
           continue;
         }
 
-        this.checkGuestExhibitViewing(g, exhibits, animals, dateLabel);
+        this.checkGuestExhibitViewing(
+          g,
+          exhibits,
+          animals,
+          buildings,
+          staff,
+          dateLabel,
+          callbacks,
+        );
         this.checkGuestBuildingUse(g, buildings, litter, dateLabel, callbacks);
 
         g.moveTimer -= dt;
@@ -729,7 +733,10 @@ export class SimulationEngine {
     g: GuestEntity,
     exhibits: readonly ExhibitInfo[],
     animals: readonly AnimalEntity[],
+    buildings: readonly PlacedBuilding[],
+    staff: readonly StaffEntity[],
     dateLabel: string,
+    callbacks: SimCallbacks,
   ): void {
     for (const ex of exhibits) {
       if (ex.animalIds.length === 0) continue;
@@ -745,7 +752,8 @@ export class SimulationEngine {
       }
 
       const isFav = resident.speciesId === g.favoriteAnimal;
-      if (!g.seenSpecies.includes(resident.speciesId)) {
+      const firstView = !g.seenSpecies.includes(resident.speciesId);
+      if (firstView) {
         g.seenSpecies.push(resident.speciesId);
         const thrill =
           (cfg.guestAppeal / 100) * (isFav ? 22 : 15) * (0.45 + resident.happiness / 140);
@@ -762,6 +770,49 @@ export class SimulationEngine {
       } else {
         g.fun = clamp(g.fun + 2.2, 0, 100);
         g.happiness = clamp(g.happiness + 0.8, 0, 100);
+      }
+
+      // Pathside Donation Box payout ($5-$50) when viewing an exhibit with >80% suitability
+      const exSuitability =
+        ex.suitabilityBySpecies[resident.speciesId]?.score ?? resident.suitability;
+      if (firstView && exSuitability > 80 && g.cash >= 5) {
+        let nearestBox: PlacedBuilding | null = null;
+        let bestDist = 7.5;
+        for (const b of buildings) {
+          if (b.buildingId !== 'donation_box') continue;
+          const dist = Math.hypot(b.x + 0.5 - g.x, b.y + 0.5 - g.y);
+          if (dist < bestDist) {
+            bestDist = dist;
+            nearestBox = b;
+          }
+        }
+        if (nearestBox) {
+          const guideMult = getTourGuideDonationMultiplier(
+            nearestBox.x + 0.5,
+            nearestBox.y + 0.5,
+            staff,
+          );
+          const donation = rollDonationBoxAmount(
+            exSuitability,
+            g.happiness,
+            g.cash,
+            guideMult,
+          );
+          if (donation >= 5) {
+            g.cash -= donation;
+            g.moneySpent += donation;
+            nearestBox.totalVisits++;
+            nearestBox.totalRevenue += donation;
+            nearestBox.monthlyRevenue = (nearestBox.monthlyRevenue ?? 0) + donation;
+            callbacks.onRevenue('gifts', donation);
+            pushGuestThought(
+              g,
+              `Donated $${donation} to support ${resident.name}!`,
+              dateLabel,
+              'good',
+            );
+          }
+        }
       }
       return;
     }
@@ -1114,6 +1165,46 @@ export class SimulationEngine {
         const pool = exhibits.filter((e) => !e.isTank && (!assignedSet || assignedSet.has(e.id)));
         this.wanderStaffNearExhibits(member, map, pool);
       } else if (member.role === 'scientist') {
+        // 0. DRT (Dinosaur Recovery Team) tranquilizer response on escaped dinosaurs
+        const drtTarget = findDrtCaptureTarget(
+          member,
+          animals,
+          (sid) => ANIMAL_CATALOG[sid]?.pack === 'dinoDigs',
+        );
+        if (drtTarget) {
+          const distToEscapee = Math.hypot(drtTarget.x - member.x, drtTarget.y - member.y);
+          if (distToEscapee <= 3.6) {
+            const safeExhibit =
+              exhibits.find((e) => e.id === drtTarget.exhibitId && e.tiles.length > 0) ??
+              exhibits.find((e) => e.isElectrified && !e.isTank && e.tiles.length > 0) ??
+              exhibits.find((e) => !e.isTank && e.tiles.length > 0);
+            if (safeExhibit) {
+              const homeTile = safeExhibit.tiles[Math.floor(safeExhibit.tiles.length / 2)];
+              drtTarget.x = homeTile.x + 0.5;
+              drtTarget.y = homeTile.y + 0.5;
+              drtTarget.targetX = drtTarget.x;
+              drtTarget.targetY = drtTarget.y;
+              drtTarget.exhibitId = safeExhibit.id;
+            }
+            drtTarget.isEscaped = false;
+            drtTarget.aiState = 'Sleeping';
+            drtTarget.energy = 60;
+            callbacks.onNotify(
+              `DRT Tranquilizer: ${member.name} safely recaptured ${drtTarget.name}!`,
+              'success',
+            );
+            callbacks.onExhibitsDirty();
+            member.status = `DRT recaptured ${drtTarget.name}`;
+            member.actionTimer = 1.6;
+            continue;
+          } else {
+            member.targetX = drtTarget.x;
+            member.targetY = drtTarget.y;
+            member.status = `DRT pursuing ${drtTarget.name}!`;
+            continue;
+          }
+        }
+
         // 1. Restore unpowered electrified exhibit
         if (duties.repairFences) {
           const unpoweredNear = exhibits.find(

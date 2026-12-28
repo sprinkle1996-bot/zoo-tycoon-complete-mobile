@@ -93,6 +93,7 @@ export class MenuController {
     biome: 'grassy_plains',
     startingCash: 50000,
     unlimitedCash: false,
+    unlockAllSpecies: false,
     enabledPacks: {
       base: true,
       dinoDigs: true,
@@ -230,6 +231,10 @@ export class MenuController {
         break;
       case 'ff-toggle-unlimited':
         this.draft.unlimitedCash = !this.draft.unlimitedCash;
+        this.render(this.store.getState());
+        break;
+      case 'ff-toggle-unlock-all':
+        this.draft.unlockAllSpecies = !this.draft.unlockAllSpecies;
         this.render(this.store.getState());
         break;
       case 'ff-toggle-pack': {
@@ -538,6 +543,23 @@ export class MenuController {
                   <span class="zt-switch-knob"></span>
                 </button>
               </div>
+
+              <div class="zt-toggle-row">
+                <div class="zt-toggle-copy">
+                  <strong>Start with All Species Unlocked</strong>
+                  <span>Adopt all 118+ Base, Bonus, Dinosaur &amp; Marine species immediately</span>
+                </div>
+                <button
+                  type="button"
+                  id="ff-unlock-all-toggle"
+                  role="switch"
+                  aria-checked="${Boolean(d.unlockAllSpecies)}"
+                  class="zt-switch ${d.unlockAllSpecies ? 'on' : ''}"
+                  data-action="ff-toggle-unlock-all"
+                >
+                  <span class="zt-switch-knob"></span>
+                </button>
+              </div>
             </div>
 
             <div class="zt-setup-panel">
@@ -545,8 +567,8 @@ export class MenuController {
               <div class="zt-packs-list">
                 <div class="zt-toggle-row locked">
                   <div class="zt-toggle-copy">
-                    <strong>Base Game <span class="zt-lock-pill">${ICONS.lock} Core</span></strong>
-                    <span>African Lion, Gazelle, Elephant, Tiger, Polar Bear &amp; Panda</span>
+                    <strong>Base Game + Bonus <span class="zt-lock-pill">${ICONS.lock} Core</span></strong>
+                    <span>45 Base + 19 Endangered/Bonus + 2 Secret species (Unicorn &amp; Mermaid)</span>
                   </div>
                   <span class="zt-switch on locked" aria-label="Base Game Locked On">
                     <span class="zt-switch-knob"></span>
@@ -555,8 +577,8 @@ export class MenuController {
 
                 <div class="zt-toggle-row">
                   <div class="zt-toggle-copy">
-                    <strong>Dinosaur Digs</strong>
-                    <span>T. rex, Triceratops, Velociraptor, Mammoth, Scientists &amp; Electric Fences</span>
+                    <strong>Dinosaur Digs (27 Species)</strong>
+                    <span>T. rex, Spinosaurus, Apatosaurus, Triceratops, Mammoth, DRT Scientists &amp; Electric Fences</span>
                   </div>
                   <button
                     type="button"
@@ -573,8 +595,8 @@ export class MenuController {
 
                 <div class="zt-toggle-row">
                   <div class="zt-toggle-copy">
-                    <strong>Marine Mania</strong>
-                    <span>Dolphin, Orca, Great White Shark, Sea Lion, Tanks &amp; Show Grandstands</span>
+                    <strong>Marine Mania (27 Species)</strong>
+                    <span>Dolphin, Orca, Whale Shark, Giant Squid, Narwhal, Show Tanks &amp; Marine Specialists</span>
                   </div>
                   <button
                     type="button"

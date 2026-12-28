@@ -1,9 +1,9 @@
 import {
-  ALL_ANIMALS,
   ALL_BUILDINGS,
   ALL_FENCES,
   ALL_SCENERY,
   ALL_STAFF,
+  ANIMAL_CATALOG,
 } from '../data/catalog';
 import { PATH_LIST } from '../data/paths';
 import { TERRAIN_LIST } from '../data/terrain';
@@ -121,7 +121,12 @@ export class SpriteCache {
   }
 
   getAnimalSprite(speciesId: string): HTMLCanvasElement {
-    return this.animalSprites.get(speciesId) ?? this.animalSprites.get('african_lion')!;
+    let cached = this.animalSprites.get(speciesId);
+    if (!cached) {
+      cached = this.renderAnimal(speciesId);
+      this.animalSprites.set(speciesId, cached);
+    }
+    return cached;
   }
 
   getScenerySprite(sceneryId: SceneryId): HTMLCanvasElement {
@@ -146,7 +151,7 @@ export class SpriteCache {
   }
 
   getAnimalThumbUrl(id: AnimalId): string {
-    return this.canvasToCachedUrl(`ani_${id}`, this.animalSprites.get(id));
+    return this.canvasToCachedUrl(`ani_${id}`, this.getAnimalSprite(id));
   }
 
   getBuildingThumbUrl(id: BuildingId): string {
@@ -366,8 +371,24 @@ export class SpriteCache {
   }
 
   private buildAnimalSprites(): void {
-    for (const cfg of ALL_ANIMALS) {
-      this.animalSprites.set(cfg.id, this.renderAnimal(cfg.id));
+    const prewarmIds = [
+      'african_lion',
+      'thomsons_gazelle',
+      'african_elephant',
+      'bengal_tiger',
+      'polar_bear',
+      'giant_panda',
+      'tyrannosaurus_rex',
+      'triceratops',
+      'velociraptor',
+      'woolly_mammoth',
+      'bottlenose_dolphin',
+      'orca',
+      'great_white_shark',
+      'california_sea_lion',
+    ];
+    for (const id of prewarmIds) {
+      this.animalSprites.set(id, this.renderAnimal(id));
     }
   }
 
@@ -1236,7 +1257,7 @@ export class SpriteCache {
       }
       ctx.fillStyle = '#12181d';
       ctx.fillRect(47.5, 26, 2.2, 2.2);
-    } else {
+    } else if (id === 'california_sea_lion') {
       // California Sea Lion — glossy chocolate coat, arched chest & flippers
       ctx.fillStyle = bodyGrad(30, 32, 8, '#966d4e', '#6e4c33', '#422c1c');
       ctx.beginPath();
@@ -1263,9 +1284,634 @@ export class SpriteCache {
       ctx.fillStyle = '#1a120c';
       ctx.fillRect(44, 14.5, 2, 2);
       ctx.fillRect(46.8, 16.5, 2, 1.6);
+    } else {
+      this.renderArchetypeAnimal(ctx, id, bodyGrad, drawLeg);
     }
 
     return canvas;
+  }
+
+  private renderArchetypeAnimal(
+    ctx: CanvasRenderingContext2D,
+    id: string,
+    bodyGrad: (x: number, y: number, r: number, light: string, mid: string, dark: string) => CanvasGradient,
+    drawLeg: (x: number, y: number, lw: number, lh: number, color: string, hoofColor?: string) => void,
+  ): void {
+    const cfg = ANIMAL_CATALOG[id];
+    const primary = cfg?.primaryColor ?? '#9a7b52';
+    const accent = cfg?.secondaryColor ?? cfg?.accentColor ?? '#4a3822';
+    const outline = 'rgba(24, 18, 12, 0.76)';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.1;
+
+    const drawRipple = () => {
+      ctx.strokeStyle = 'rgba(205, 244, 255, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(32, 41, 20, 6.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 1.1;
+    };
+
+    if (id === 'mermaid') {
+      drawRipple();
+      // Iridescent teal tail fin
+      ctx.fillStyle = '#1f9aa8';
+      ctx.beginPath();
+      ctx.moveTo(26, 34);
+      ctx.quadraticCurveTo(14, 36, 9, 28);
+      ctx.lineTo(15, 23);
+      ctx.quadraticCurveTo(21, 30, 30, 31);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Shimmering sea-green tail body
+      ctx.fillStyle = bodyGrad(28, 33, 8, '#62e6e0', '#2cb3b8', '#156775');
+      ctx.beginPath();
+      ctx.ellipse(29, 34, 12, 5.5, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Upper torso & golden hair
+      ctx.fillStyle = '#f5c7a3';
+      ctx.beginPath();
+      ctx.ellipse(38, 25, 4.8, 7.2, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#c45ec9';
+      ctx.fillRect(35, 24, 6, 3.2);
+      ctx.fillStyle = '#f5c7a3';
+      ctx.beginPath();
+      ctx.arc(39.5, 16, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f2c14e';
+      ctx.beginPath();
+      ctx.ellipse(36.5, 17, 5.5, 6.5, -0.25, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    if (id === 'unicorn') {
+      drawLeg(21, 31, 3.2, 13.5, '#d5dce3', '#d9b54a');
+      drawLeg(36, 31, 3.2, 13.5, '#d5dce3', '#d9b54a');
+      ctx.fillStyle = bodyGrad(30, 29, 9, '#ffffff', '#f2f5fa', '#c5d0de');
+      ctx.beginPath();
+      ctx.ellipse(30, 29, 13.5, 7.2, -0.05, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Flowing silvery tail
+      ctx.strokeStyle = '#d4e2f7';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(17, 27);
+      ctx.quadraticCurveTo(10, 31, 13, 40);
+      ctx.stroke();
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 1.1;
+      drawLeg(25, 32, 3.3, 13.5, '#ffffff', '#e6c153');
+      drawLeg(39, 32, 3.3, 13.5, '#ffffff', '#e6c153');
+      // Arched neck & head
+      ctx.fillStyle = '#f8faff';
+      ctx.beginPath();
+      ctx.ellipse(41, 21, 4.6, 8.8, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(45.5, 15, 5.6, 3.8, 0.22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Golden spiraling horn
+      ctx.strokeStyle = '#f2c94c';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(46, 12.5);
+      ctx.lineTo(54, 4.5);
+      ctx.stroke();
+      return;
+    }
+
+    if (id === 'giraffe') {
+      drawLeg(22, 30, 3.1, 15.5, accent, '#2d2214');
+      drawLeg(35, 30, 3.1, 15.5, accent, '#2d2214');
+      ctx.fillStyle = bodyGrad(29, 28, 8, '#f0cb75', primary, accent);
+      ctx.beginPath();
+      ctx.ellipse(29, 28.5, 11.5, 6.8, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      drawLeg(25, 31, 3.2, 15, primary, '#2d2214');
+      drawLeg(37, 31, 3.2, 15, primary, '#2d2214');
+      // Tall giraffe neck
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.moveTo(35, 26);
+      ctx.lineTo(42, 7.5);
+      ctx.lineTo(46.5, 8.5);
+      ctx.lineTo(41, 28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Spots
+      ctx.fillStyle = accent;
+      for (const [sx, sy] of [[24, 27], [29, 26], [33, 29], [39, 21], [41.5, 15]]) {
+        ctx.fillRect(sx, sy, 2.6, 2.4);
+      }
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.ellipse(46.5, 8, 5, 3, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      return;
+    }
+
+    if (id === 'greater_flamingo' || id === 'ostrich' || id === 'emperor_penguin') {
+      if (id === 'emperor_penguin') {
+        ctx.fillStyle = '#e8962e';
+        ctx.fillRect(28, 41, 5, 2.6);
+        ctx.fillRect(34, 41, 5, 2.6);
+        ctx.fillStyle = bodyGrad(32, 29, 10, '#363b45', '#1e2229', '#0e1116');
+        ctx.beginPath();
+        ctx.ellipse(32, 29, 8.5, 13.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#f5f8fc';
+        ctx.beginPath();
+        ctx.ellipse(34, 30, 5.2, 10, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f2b830';
+        ctx.beginPath();
+        ctx.ellipse(36.5, 19.5, 2.8, 3.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f0942b';
+        ctx.beginPath();
+        ctx.moveTo(38, 16);
+        ctx.lineTo(44, 18);
+        ctx.lineTo(38, 19.5);
+        ctx.closePath();
+        ctx.fill();
+        return;
+      }
+      // Tall wading/running bird (Flamingo or Ostrich)
+      ctx.strokeStyle = id === 'greater_flamingo' ? '#d96c85' : '#8a735b';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(29, 32);
+      ctx.lineTo(28, 45);
+      ctx.moveTo(35, 32);
+      ctx.lineTo(36, 45);
+      ctx.stroke();
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 1.1;
+      ctx.fillStyle = bodyGrad(31, 28, 8, primary, primary, accent);
+      ctx.beginPath();
+      ctx.ellipse(30, 28, 11.5, 7, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(39, 25);
+      ctx.quadraticCurveTo(44, 17, 42, 11);
+      ctx.stroke();
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.arc(43, 11, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#241d18';
+      ctx.beginPath();
+      ctx.moveTo(46, 10.5);
+      ctx.lineTo(51, 13);
+      ctx.lineTo(46, 13.5);
+      ctx.closePath();
+      ctx.fill();
+      return;
+    }
+
+    if (id === 'manta_ray') {
+      drawRipple();
+      ctx.fillStyle = bodyGrad(32, 29, 14, primary, primary, accent);
+      ctx.beginPath();
+      ctx.moveTo(33, 19);
+      ctx.lineTo(54, 28);
+      ctx.lineTo(34, 37);
+      ctx.lineTo(10, 29);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(14, 30);
+      ctx.lineTo(4, 34);
+      ctx.stroke();
+      return;
+    }
+
+    if (id === 'giant_pacific_octopus' || id === 'giant_squid' || id === 'lions_mane_jelly') {
+      drawRipple();
+      // Trailing tentacles
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 2.4;
+      for (let i = 0; i < 6; i++) {
+        ctx.beginPath();
+        ctx.moveTo(23 + i * 3.6, 29);
+        ctx.quadraticCurveTo(20 + i * 4, 36, 18 + i * 4.5, 42);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 1.1;
+      ctx.fillStyle = bodyGrad(33, 22, 10, accent, primary, primary);
+      ctx.beginPath();
+      if (id === 'lions_mane_jelly') {
+        ctx.arc(33, 25, 12, Math.PI, 0);
+        ctx.closePath();
+      } else {
+        ctx.ellipse(33, 22, id === 'giant_squid' ? 14 : 10, 9.5, -0.15, 0, Math.PI * 2);
+      }
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#161616';
+      ctx.fillRect(36, 22, 2.2, 2.2);
+      return;
+    }
+
+    if (id === 'green_sea_turtle' || id === 'giant_tortoise') {
+      if (id === 'green_sea_turtle') drawRipple();
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.ellipse(42, 34, 6.5, 2.8, 0.3, 0, Math.PI * 2);
+      ctx.ellipse(21, 35, 5.5, 2.6, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = bodyGrad(30, 29, 11, primary, primary, accent);
+      ctx.beginPath();
+      ctx.ellipse(30, 29, 13.5, 9.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(46, 28, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      return;
+    }
+
+    if (id === 'plesiosaurus' || id === 'loch_ness_monster' || id === 'green_moray_eel') {
+      drawRipple();
+      ctx.fillStyle = bodyGrad(28, 32, 10, primary, primary, accent);
+      ctx.beginPath();
+      ctx.ellipse(26, 33, 14, 7, -0.05, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 5.5;
+      ctx.beginPath();
+      ctx.moveTo(35, 31);
+      ctx.quadraticCurveTo(42, 20, 44, 12);
+      ctx.stroke();
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.ellipse(46.5, 11.5, 5.2, 3.2, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      return;
+    }
+
+    if (
+      cfg?.requiresTank ||
+      id.includes('whale') ||
+      id.includes('shark') ||
+      id === 'beluga' ||
+      id === 'narwhal' ||
+      id === 'harbor_porpoise' ||
+      id === 'atlantic_swordfish' ||
+      id === 'bluefin_tuna' ||
+      id === 'barracuda' ||
+      id === 'common_sawfish' ||
+      id === 'west_indian_manatee' ||
+      id === 'elephant_seal' ||
+      id === 'pacific_walrus' ||
+      id === 'southern_sea_otter'
+    ) {
+      drawRipple();
+      const isWhale = id.includes('whale') || id === 'beluga' || id === 'narwhal' || id === 'west_indian_manatee';
+      const isSharkOrFish =
+        id.includes('shark') ||
+        id === 'atlantic_swordfish' ||
+        id === 'bluefin_tuna' ||
+        id === 'barracuda' ||
+        id === 'common_sawfish';
+
+      ctx.fillStyle = bodyGrad(32, 28, 10, primary, primary, accent);
+      ctx.beginPath();
+      ctx.ellipse(32, 28.5, isWhale ? 19 : 16.5, isWhale ? 9.2 : 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Belly highlight
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.ellipse(33, 32, isWhale ? 13 : 11, 3.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Tail fluke / fin
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.moveTo(14, 28.5);
+      ctx.lineTo(5, 20);
+      ctx.lineTo(10, 28.5);
+      ctx.lineTo(6, 36.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      if (isSharkOrFish) {
+        // Dorsal fin
+        ctx.beginPath();
+        ctx.moveTo(28, 22);
+        ctx.lineTo(25, 11);
+        ctx.lineTo(36, 22);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      if (id === 'narwhal' || id === 'atlantic_swordfish' || id === 'common_sawfish') {
+        ctx.strokeStyle = id === 'narwhal' ? '#f4ecd8' : '#3a4b5c';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(47, 27);
+        ctx.lineTo(61, 24.5);
+        ctx.stroke();
+      } else if (id === 'pacific_walrus') {
+        ctx.strokeStyle = '#f7f1dc';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(46, 30);
+        ctx.lineTo(47, 38);
+        ctx.moveTo(49, 30);
+        ctx.lineTo(50, 38);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#15191f';
+      ctx.fillRect(45.5, 26, 2.2, 2.2);
+      return;
+    }
+
+    if (id === 'apatosaurus') {
+      // Iconic long-necked sauropod
+      drawLeg(20, 30, 5.2, 14, accent);
+      drawLeg(35, 30, 5.2, 14, accent);
+      ctx.fillStyle = bodyGrad(28, 28, 12, primary, primary, accent);
+      ctx.beginPath();
+      ctx.ellipse(27, 29, 15, 9.5, -0.08, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Sweeping tail & long neck
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 5.2;
+      ctx.beginPath();
+      ctx.moveTo(15, 29);
+      ctx.quadraticCurveTo(6, 32, 3, 27);
+      ctx.moveTo(37, 25);
+      ctx.quadraticCurveTo(46, 15, 53, 9);
+      ctx.stroke();
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 1.1;
+      drawLeg(24, 31, 5.5, 14, primary);
+      drawLeg(38, 31, 5.5, 14, primary);
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.ellipse(54.5, 9, 4.5, 3, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      return;
+    }
+
+    if (id === 'stegosaurus' || id === 'kentrosaurus' || id === 'ankylosaurus' || id === 'styracosaurus') {
+      drawLeg(19, 32, 4.8, 12, accent);
+      drawLeg(35, 32, 4.8, 12, accent);
+      ctx.fillStyle = bodyGrad(30, 29, 11, primary, primary, accent);
+      ctx.beginPath();
+      ctx.ellipse(29, 29.5, 15, 8.8, -0.05, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (id === 'stegosaurus' || id === 'kentrosaurus') {
+        ctx.fillStyle = accent;
+        for (const [px, py] of [[20, 22], [25, 18], [31, 17], [37, 19]]) {
+          ctx.beginPath();
+          ctx.moveTo(px - 3, py + 5);
+          ctx.lineTo(px, py - 4);
+          ctx.lineTo(px + 3, py + 5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      } else if (id === 'ankylosaurus') {
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(8, 30, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Styracosaurus spiked frill
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.ellipse(42, 23, 6, 8, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      drawLeg(23, 33, 4.8, 11.5, primary);
+      drawLeg(38, 33, 4.8, 11.5, primary);
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.ellipse(47, 27, 5.5, 4.2, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      return;
+    }
+
+    if (
+      cfg?.pack === 'dinoDigs' &&
+      !id.includes('mammoth') &&
+      !id.includes('sloth') &&
+      !id.includes('saber') &&
+      !id.includes('woolly') &&
+      !id.includes('macrauchenia') &&
+      !id.includes('deinosuchus')
+    ) {
+      // Bipedal theropod / ornithopod dinosaur
+      if (id === 'spinosaurus') {
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.ellipse(29, 21, 12, 10, -0.1, Math.PI, 0);
+        ctx.fill();
+        ctx.stroke();
+      }
+      drawLeg(27, 30, 4.8, 14, accent);
+      // Tail
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.moveTo(22, 28);
+      ctx.lineTo(5, 25);
+      ctx.lineTo(20, 34);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Torso
+      ctx.fillStyle = bodyGrad(30, 27, 10, primary, primary, accent);
+      ctx.beginPath();
+      ctx.ellipse(30, 27, 12.5, 7.6, -0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      drawLeg(31, 31, 5, 13.5, primary);
+      // Neck & skull
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.ellipse(42, 19, 4.5, 7, 0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(48.5, 15.5, 7.2, 4.4, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f0d85a';
+      ctx.fillRect(49, 13.8, 2.2, 2.2);
+      return;
+    }
+
+    if (id === 'saltwater_crocodile' || id === 'komodo_dragon' || id === 'deinosuchus') {
+      // Low armored reptile
+      ctx.fillStyle = bodyGrad(30, 35, 12, primary, primary, accent);
+      ctx.beginPath();
+      ctx.ellipse(31, 35, 20, 5.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = accent;
+      ctx.fillRect(18, 37, 4, 5);
+      ctx.fillRect(38, 37, 4, 5);
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.ellipse(51, 34.5, 7.5, 3.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e5cf4a';
+      ctx.fillRect(49, 32.8, 2, 2);
+      return;
+    }
+
+    if (
+      id === 'lowland_gorilla' ||
+      id === 'chimpanzee' ||
+      id === 'orangutan' ||
+      id === 'olive_baboon' ||
+      id === 'mandrill' ||
+      id === 'yeti' ||
+      id === 'bigfoot'
+    ) {
+      // Broad upright primate / cryptid silhouette
+      const tall = id === 'yeti' || id === 'bigfoot' || id === 'lowland_gorilla';
+      drawLeg(24, 31, 5, 13, accent);
+      drawLeg(35, 31, 5, 13, accent);
+      ctx.fillStyle = bodyGrad(31, 25, 11, primary, primary, accent);
+      ctx.beginPath();
+      ctx.ellipse(31, 25, tall ? 11.5 : 9.5, tall ? 11.5 : 9, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(36, 14.5, tall ? 6.2 : 5.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (id === 'mandrill') {
+        ctx.fillStyle = '#d93d3d';
+        ctx.fillRect(37.5, 14, 3.2, 3.8);
+      }
+      ctx.fillStyle = '#181412';
+      ctx.fillRect(38.5, 13.5, 2, 2);
+      return;
+    }
+
+    // Quadruped mammal (Pachyderms, Big Cats, Bears, Canines, Hoofed Herd Animals)
+    const isHeavy =
+      id.includes('rhino') ||
+      id.includes('hippo') ||
+      id.includes('elephant') ||
+      id.includes('buffalo') ||
+      id.includes('bison') ||
+      id.includes('bear') ||
+      id.includes('sloth');
+    const hasAntlers = id === 'moose' || id === 'reindeer' || id.includes('antelope') || id.includes('bighorn') || id === 'ibex' || id === 'markhor' || id === 'gemsbok' || id === 'blackbuck' || id === 'wildebeest';
+    const isStriped = id === 'plains_zebra' || id.includes('tiger') || id === 'okapi';
+    const isSpotted = id.includes('leopard') || id === 'cheetah' || id === 'jaguar' || id === 'spotted_hyena' || id === 'african_wild_dog';
+
+    const legW = isHeavy ? 5.6 : 3.4;
+    const legH = isHeavy ? 12 : 13.5;
+    drawLeg(19, 31, legW, legH, accent);
+    drawLeg(35, 31, legW, legH, accent);
+
+    ctx.fillStyle = bodyGrad(30, 28.5, isHeavy ? 11 : 8.5, primary, primary, accent);
+    ctx.beginPath();
+    ctx.ellipse(30, 29, isHeavy ? 15.5 : 13.5, isHeavy ? 9.5 : 7.4, -0.05, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    if (id === 'dromedary_camel') {
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.arc(30, 21, 6.2, Math.PI, 0);
+      ctx.fill();
+      ctx.stroke();
+    }
+    if (isStriped) {
+      ctx.fillStyle = accent;
+      for (const sx of [21, 25, 29, 33, 37]) {
+        ctx.fillRect(sx, 22.5, 2, 9.5);
+      }
+    } else if (isSpotted) {
+      ctx.fillStyle = accent;
+      for (const [sx, sy] of [[22, 26], [26, 30], [30, 25], [34, 29], [38, 26]]) {
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    drawLeg(23, 32, legW, legH, primary);
+    drawLeg(38, 32, legW, legH, primary);
+
+    // Head
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.ellipse(45, isHeavy ? 25 : 22.5, isHeavy ? 7 : 5.8, isHeavy ? 5.8 : 4.6, 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    if (id.includes('rhino')) {
+      ctx.fillStyle = '#e8dfd0';
+      ctx.beginPath();
+      ctx.moveTo(49, 23);
+      ctx.lineTo(56, 16);
+      ctx.lineTo(52, 25);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (id === 'asian_elephant') {
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.moveTo(50, 27);
+      ctx.quadraticCurveTo(53, 36, 48, 41);
+      ctx.stroke();
+    } else if (hasAntlers) {
+      ctx.strokeStyle = '#473623';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(44, 18);
+      ctx.lineTo(41, 10);
+      ctx.moveTo(46, 18);
+      ctx.lineTo(50, 10);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#181410';
+    ctx.fillRect(47.2, isHeavy ? 23.5 : 21, 2, 2);
   }
 
   private buildScenerySprites(): void {
@@ -1584,6 +2230,35 @@ export class SpriteCache {
       ctx.beginPath();
       ctx.arc(35, 59, 5.5, 0, Math.PI * 2);
       ctx.fill();
+    } else if (id === 'mermaid_statue') {
+      // Classic Marine Mania weathered limestone & verdigris Mermaid Statue
+      ctx.fillStyle = '#73858a';
+      ctx.beginPath();
+      ctx.ellipse(36, 62, 16, 6.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#314247';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = '#9bb0b5';
+      ctx.fillRect(27, 50, 18, 12);
+      ctx.strokeRect(27, 50, 18, 12);
+      // Curved mermaid statue tail + figure with turquoise sea patina
+      ctx.fillStyle = '#6ec2b8';
+      ctx.beginPath();
+      ctx.ellipse(34, 47, 9, 5, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#8ad6cc';
+      ctx.beginPath();
+      ctx.ellipse(37, 36, 5.2, 8.5, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(38, 25, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#d9efeb';
+      ctx.fillRect(35, 22, 2.5, 2.5);
     } else if (id === 'lion_rock') {
       // Sun-warmed tiered Pride Rock perch
       ctx.fillStyle = '#997546';
@@ -1847,6 +2522,34 @@ export class SpriteCache {
       ctx.fillStyle = '#111a12';
       ctx.beginPath();
       ctx.ellipse(cx, 48.5, 4.6, 1.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      return canvas;
+    }
+
+    if (id === 'donation_box') {
+      ctx.fillStyle = 'rgba(14, 20, 10, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(cx + 2, 69, 10.5, 4.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Pedestal post
+      ctx.fillStyle = '#2d4f2e';
+      ctx.fillRect(38, 53, 8, 15);
+      ctx.strokeStyle = '#142916';
+      ctx.lineWidth = 1.1;
+      ctx.strokeRect(38, 53, 8, 15);
+      // Angled wooden & brass donation box chest
+      ctx.fillStyle = '#3c6e3d';
+      ctx.fillRect(31, 41, 22, 14);
+      ctx.strokeRect(31, 41, 22, 14);
+      // Golden coin slot plaque
+      ctx.fillStyle = '#e5bc4c';
+      ctx.fillRect(33, 43, 18, 4.5);
+      ctx.fillStyle = '#2b200a';
+      ctx.fillRect(38, 44.5, 8, 1.8);
+      // Coin emblem ($)
+      ctx.fillStyle = '#f7d86a';
+      ctx.beginPath();
+      ctx.arc(cx, 51, 3.3, 0, Math.PI * 2);
       ctx.fill();
       return canvas;
     }

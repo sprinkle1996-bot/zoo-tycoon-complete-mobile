@@ -6,7 +6,7 @@ export interface BuildingConfig {
   shortName: string;
   cost: number;
   monthlyUpkeep: number;
-  serviceType: 'food' | 'drink' | 'gift' | 'restroom' | 'bench' | 'trash';
+  serviceType: 'food' | 'drink' | 'gift' | 'restroom' | 'bench' | 'trash' | 'donation';
   pricePerUse: number;
   needRestore: number;
   primaryColor: string;
@@ -92,6 +92,19 @@ export const BASE_BUILDINGS: readonly BuildingConfig[] = [
     primaryColor: '#48734d',
     roofColor: '#2e4d32',
     description: 'Reduces guest litter on nearby paths.',
+  },
+  {
+    id: 'donation_box',
+    name: 'Donation Box',
+    shortName: 'Donations',
+    cost: 120,
+    monthlyUpkeep: 5,
+    serviceType: 'donation',
+    pricePerUse: 0,
+    needRestore: 0,
+    primaryColor: '#3d6b38',
+    roofColor: '#d9b54a',
+    description: 'Place along paths by exhibits (>80% suitability) to collect $5–$50 guest donations! Boosted by Tour Guides.',
   },
 ] as const;
 
