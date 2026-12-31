@@ -946,9 +946,9 @@ export class HudController {
   }
 
   private fenceHeightNote(px: number): string {
-    if (px < 14) return 'Goats, wolves and antelope can clear this';
-    if (px < 18) return 'Kangaroos and cats can clear this';
-    if (px < 22) return 'Big cats and apes can climb this';
+    if (px < 14) return 'Unhappy goats, wolves and antelope can clear this';
+    if (px < 18) return 'Unhappy kangaroos and cats can clear this';
+    if (px < 22) return 'Unhappy big cats and apes can climb this';
     if (px < 25) return 'Holds everything but raptors';
     return 'Holds every climber and jumper';
   }
@@ -1198,8 +1198,13 @@ export class HudController {
             'Dinosaur Egg incubating! Hire a Dino Scientist or place an Egg Incubator nearby to hatch it rapidly.',
           ]
         : a.isEscaped
-          ? ['This creature escaped! Repair/upgrade the fence and tap Recapture or Pick Up / Move.']
-          : breakdown?.tips ?? ['Place inside an enclosed Exhibit so Zookeepers can evaluate suitability.'];
+          ? ['This animal got out! Staff will bring it home, or tap Recapture. Then see to its mood and the fence.']
+          : [
+              ...((a.restless ?? 0) >= 40
+                ? [`Restless (${Math.round(a.restless ?? 0)}%): cheer it up or strengthen the fence before it reaches 100% and tries to get out.`]
+                : []),
+              ...(breakdown?.tips ?? ['Place inside an enclosed Exhibit so Zookeepers can evaluate suitability.']),
+            ];
 
       const portraitUrl = this.sprites.getAnimalThumbUrl(a.speciesId);
       const following = this.isFollowing(state, ins);

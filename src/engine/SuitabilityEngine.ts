@@ -60,27 +60,6 @@ export function evaluateSpeciesSuitability(
   };
 }
 
-export function evaluateSpeciesRampageRisk(
-  speciesId: AnimalId,
-  exhibit: ExhibitInfo,
-  allAnimals: readonly AnimalEntity[],
-): { rampageRisk: boolean; reason?: string } {
-  const cfg = ANIMAL_CATALOG[speciesId];
-  if (!cfg) return { rampageRisk: false };
-  const exhibitAnimals = allAnimals.filter(
-    (a) => a.exhibitId === exhibit.id && !a.isEscaped,
-  );
-  const solved = calculateSuitability(exhibit, cfg.rawConfig, {
-    animalsInExhibit: exhibitAnimals,
-    // Pits count as level ground, and tanks have no hills to judge
-    avgElevation: exhibit.isTank ? undefined : Math.max(0, exhibit.avgElevation),
-  });
-  return {
-    rampageRisk: solved.rampageRisk,
-    reason: solved.rampageReason,
-  };
-}
-
 export function getFenceStrength(fenceId: string): number {
   const cfg = FENCE_CATALOG[fenceId as FenceId];
   return cfg ? cfg.strength : 1;

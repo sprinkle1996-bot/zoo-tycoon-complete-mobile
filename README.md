@@ -23,7 +23,8 @@ A faithful, 100% browser-based clone of *Zoo Tycoon: Complete Collection* (2003)
 - **Buildings and decorations:** food, shops, attractions and gardens from 1×1 to 3×3 tiles, modelled in `src/render/buildingModels.ts` and seen from all four sides. They face the nearest path unless turned. Some need research first. Prices and effects are in `src/data/base/amenities.ts`.
 - **Undo** takes back the last 12 building steps, unless animals would lose their home.
 - **Hills and cliffs:** every tile stores its four corner heights (−4 to 12). Raise Hill and Dig Valley form slopes by themselves; Raise Cliff and Dig Pit move a block with sheer sides. Animals and guests stop at cliffs, and fences, paths and shadows follow the land (`src/engine/TileMap.ts`, `src/render/terrainShape.ts`).
-- **Enclosure heights:** fences come in Low, Standard, Tall and Extra tall, tanks in 1 to 6. Unhappy climbers and jumpers get over a fence that is too low for them (`src/world/enclosureHeights.ts`).
+- **Enclosure heights:** fences come in Low, Standard, Tall and Extra tall, tanks in 1 to 6 (`src/world/enclosureHeights.ts`).
+- **Escapes** take real neglect: an animal has to stay unhappy, or sit behind a far too weak fence, for about a month and a half. The player is warned part-way, only that animal gets out, and staff bring it back (`updateRestlessness` in `src/engine/Simulation.ts`).
 - **Older saves** load as before; their stepped ground is smoothed into slopes.
 - **Seamless ground:** terrain texture continues from tile to tile (`src/render/groundTexture.ts`).
 - **Made for thumbs:** a next-step guide, pens that avoid paths and shops, animals and staff lined up for a single confirm, and larger buttons.

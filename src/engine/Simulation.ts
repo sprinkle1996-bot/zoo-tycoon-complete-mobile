@@ -19,7 +19,6 @@ import type {
 } from '../types/entities';
 import type { CardinalEdge, FenceSegment, TileCoord } from '../types/grid';
 import { restoreExhibitPower, setSymmetricFence } from './ExhibitManager';
-import { evaluateSpeciesRampageRisk } from './SuitabilityEngine';
 import type { TileMap } from './TileMap';
 
 const SHIRT_COLORS = ['#d9534f', '#3b82c4', '#e6a23c', '#53a653', '#c96bb8', '#3da6a6'];
@@ -127,6 +126,42 @@ function moveToward(
   entity.x += (dx / dist) * speed * dt;
   entity.y += (dy / dist) * speed * dt;
   return false;
+}
+
+/** Condition below which ordinary wear leaves a fence alone. */
+const WORN_FLOOR = 60;
+/** Condition of a section an animal has just forced its way through. */
+const BATTERED = 12;
+/** A month lasts about 54 seconds, so this takes roughly a month and a half to reach 100. */
+const RESTLESS_PER_SECOND = 1.25;
+const OPEN_GRACE_SECONDS = 40;
+
+/** Its old exhibit if that still stands, otherwise one with its own kind. */
+export function findHomeExhibit(
+  animal: AnimalEntity,
+  exhibits: readonly ExhibitInfo[],
+  animals: readonly AnimalEntity[],
+): ExhibitInfo | undefined {
+  const wantsTank = Boolean(ANIMAL_CATALOG[animal.speciesId]?.requiresTank);
+  const key = `${Math.floor(animal.homeX ?? -1)},${Math.floor(animal.homeY ?? -1)}`;
+  return (
+    exhibits.find((e) => e.isTank === wantsTank && e.tileKeys.has(key)) ??
+    exhibits.find((e) => e.isTank === wantsTank && animals.some((a) => a.exhibitId === e.id && a.speciesId === animal.speciesId)) ??
+    // Saves from before homes were remembered: any empty enclosure will do
+    (animal.homeX === undefined ? exhibits.find((e) => e.isTank === wantsTank && e.animalIds.length === 0) : undefined)
+  );
+}
+
+export function putInExhibit(animal: AnimalEntity, home: ExhibitInfo): void {
+  const spot = home.tiles[Math.floor(home.tiles.length / 2)];
+  animal.x = animal.targetX = spot.x + 0.5;
+  animal.y = animal.targetY = spot.y + 0.5;
+  animal.exhibitId = home.id;
+  animal.isEscaped = false;
+  animal.aiState = home.isTank ? 'Swimming' : 'Walking';
+  animal.restless = 0;
+  animal.looseFor = 0;
+  animal.happiness = Math.max(animal.happiness, 50);
 }
 
 export class SimulationEngine {
@@ -400,58 +435,17 @@ export class SimulationEngine {
         });
       }
 
-      // 7. Fence wear, Dinosaur Digs power flicker & ExhibitSolver Rampage/Escape risk
+      // 7. Fence wear and escapes
       if (exhibit && !animal.isEscaped) {
-        const weakFence = exhibit.minFenceStrength < cfg.minFenceStrength;
-        const missingElectric = Boolean(
-          cfg.requiresElectricFence && (!exhibit.isElectrified || !exhibit.isPowered),
-        );
-        const rampage = evaluateSpeciesRampageRisk(animal.speciesId, exhibit, animals);
-        const agitated = animal.happiness < 42 || rampage.rampageRisk;
-
-        // Ambient gentle fence wear so Maintenance Workers have meaningful upkeep work
-        if (Math.random() < dt * 0.008) {
-          this.damageExhibitFence(map, exhibit, 4, callbacks);
-        }
-
-        // Jumpers and climbers go over a fence that is too low once they are restless
-        if (
-          !animal.isBaby &&
-          !exhibit.isTank &&
-          exhibit.lowestFencePx < fenceHeightNeeded(animal.speciesId) &&
-          animal.happiness < 75 &&
-          Math.random() < dt * 0.012
-        ) {
-          animal.isEscaped = true;
-          animal.exhibitId = null;
-          animal.aiState = 'Escaped';
-          callbacks.onNotify(`${animal.name} got over the fence at ${exhibit.name}! Build it taller.`, 'error');
-          callbacks.onExhibitsDirty();
-        }
-
-        // Rare power surge if dinosaur is unhappy inside an electrified exhibit
-        if (
-          cfg.requiresElectricFence &&
-          exhibit.isElectrified &&
-          exhibit.isPowered &&
-          agitated &&
-          Math.random() < dt * 0.018
-        ) {
-          this.tripExhibitPower(map, exhibit, callbacks);
-        }
-
-        const riskMult = rampage.rampageRisk ? 0.19 : 0.11;
-        if ((weakFence || missingElectric || agitated) && Math.random() < dt * cfg.escapeRisk * riskMult) {
-          const dmg = missingElectric ? 30 : rampage.rampageRisk ? 24 : weakFence ? 18 : 12;
-          this.damageExhibitFence(map, exhibit, dmg, callbacks);
-          if (rampage.rampageRisk && rampage.reason && Math.random() < 0.25) {
-            callbacks.onNotify(`${animal.name}: ${rampage.reason}`, 'warning');
-          }
-        }
-      } else if (!exhibit && !animal.isEscaped && !cfg.requiresTank) {
-        animal.isEscaped = true;
-        animal.aiState = 'Escaped';
-        callbacks.onNotify(`${animal.name} (${cfg.name}) escaped its exhibit!`, 'error');
+        animal.looseFor = 0;
+        // Everyday wear makes a fence shabby but never opens it
+        if (Math.random() < dt * 0.008) this.damageExhibitFence(map, exhibit, 4, callbacks, WORN_FLOOR);
+        this.updateRestlessness(animal, cfg, exhibit, animals, map, dt, callbacks);
+      } else if (!exhibit && !animal.isEscaped && !animal.isEgg && !cfg.requiresTank) {
+        // The enclosure is open, usually because its fence is being rebuilt. Animals take a while to notice
+        if (!animal.looseFor) callbacks.onNotify(`${animal.name}'s exhibit is open. Close the fence!`, 'warning');
+        animal.looseFor = (animal.looseFor ?? 0) + dt;
+        if (animal.looseFor > OPEN_GRACE_SECONDS) this.breakOut(animal, `${animal.name} (${cfg.name}) wandered out of its open exhibit!`, callbacks);
       }
 
       // 8. Pregnancy & Breeding cycle
@@ -535,7 +529,7 @@ export class SimulationEngine {
             animal.targetY = ty;
             break;
           }
-        } else if (!cfg.requiresTank) {
+        } else if (animal.isEscaped && !cfg.requiresTank) {
           const rx = clamp(Math.floor(animal.x + (Math.random() * 8 - 4)), 2, map.width - 3);
           const ry = clamp(Math.floor(animal.y + (Math.random() * 8 - 4)), 2, map.height - 3);
           const tile = map.getTile(rx, ry);
@@ -550,6 +544,77 @@ export class SimulationEngine {
         }
       }
     }
+  }
+
+  private breakOut(animal: AnimalEntity, message: string, callbacks: SimCallbacks): void {
+    animal.homeX = animal.x;
+    animal.homeY = animal.y;
+    animal.isEscaped = true;
+    animal.exhibitId = null;
+    animal.aiState = 'Escaped';
+    animal.restless = 0;
+    animal.looseFor = 0;
+    callbacks.onNotify(message, 'error');
+    callbacks.onExhibitsDirty();
+  }
+
+  /**
+   * Contented animals stay put whatever the fence is like. One that is unhappy for weeks grows restless,
+   * the player is warned, and only then does it start on the fence.
+   */
+  private updateRestlessness(
+    animal: AnimalEntity,
+    cfg: (typeof ANIMAL_CATALOG)[string],
+    exhibit: ExhibitInfo,
+    animals: readonly AnimalEntity[],
+    map: TileMap,
+    dt: number,
+    callbacks: SimCallbacks,
+  ): void {
+    const before = animal.restless ?? 0;
+    const gap = cfg.minFenceStrength - exhibit.minFenceStrength;
+    const tooLow = !exhibit.isTank && exhibit.lowestFencePx < fenceHeightNeeded(animal.speciesId);
+    const noPower = Boolean(cfg.requiresElectricFence && (!exhibit.isElectrified || !exhibit.isPowered));
+    const mood = animal.happiness;
+
+    let reason = '';
+    if (!animal.isBaby && !animal.isEgg && !cfg.requiresTank) {
+      if (mood < 25) reason = 'it is miserable here';
+      else if (gap >= 2 && mood < 65) reason = 'the fence is far too weak for it';
+      else if (noPower && mood < 55) reason = 'the electric fence is off';
+      else if (gap === 1 && mood < 45) reason = 'it is unhappy and the fence is weak';
+      else if (tooLow && mood < 45) reason = 'it is unhappy and could clear this fence';
+    }
+    const now = reason
+      ? Math.min(100, before + dt * RESTLESS_PER_SECOND * (0.6 + cfg.escapeRisk * 0.6))
+      : Math.max(0, before - dt * RESTLESS_PER_SECOND * 2);
+    animal.restless = now;
+    const others = animals.some((a) => a !== animal && a.exhibitId === exhibit.id && (a.restless ?? 0) >= 40);
+    if (reason && before < 40 && now >= 40 && !others) {
+      callbacks.onNotify(`${animal.name} (${cfg.shortName}) is getting restless: ${reason}.`, 'warning');
+    }
+    if (now < 100) return;
+
+    if (cfg.requiresElectricFence && exhibit.isElectrified && exhibit.isPowered && Math.random() < dt * 0.03) {
+      this.tripExhibitPower(map, exhibit, callbacks);
+      return;
+    }
+    if (Math.random() >= dt * 0.14) return;
+    if (tooLow) {
+      this.breakOut(animal, `${animal.name} got over the fence at ${exhibit.name}! Build it taller.`, callbacks);
+    } else if (this.damageExhibitFence(map, exhibit, 12, callbacks)) {
+      this.breakOut(animal, `${animal.name} broke out of ${exhibit.name}!`, callbacks);
+    } else return;
+    // The excitement is over for the others
+    for (const other of animals) if (other.exhibitId === exhibit.id) other.restless = Math.min(other.restless ?? 0, 20);
+  }
+
+  /** Where a caught animal belongs: its old exhibit, or another with its own kind. */
+  private returnHome(animal: AnimalEntity, exhibits: readonly ExhibitInfo[], animals: readonly AnimalEntity[]): boolean {
+    const home = findHomeExhibit(animal, exhibits, animals);
+    if (!home) return false;
+    putInExhibit(animal, home);
+    return true;
   }
 
   private tripExhibitPower(
@@ -576,12 +641,17 @@ export class SimulationEngine {
     }
   }
 
+  /**
+   * Wears a fence section down, to `floor` at most. With no floor an animal is forcing its way out, and the
+   * result says whether it has just got through. The section is left standing, battered, so the rest stay in.
+   */
   private damageExhibitFence(
     map: TileMap,
     exhibit: ExhibitInfo,
     damage: number,
     callbacks: SimCallbacks,
-  ): void {
+    floor = 0,
+  ): boolean {
     const edges: CardinalEdge[] = ['n', 'e', 's', 'w'];
     const standing: { x: number; y: number; edge: CardinalEdge; seg: FenceSegment }[] = [];
     for (const tc of exhibit.tiles) {
@@ -589,21 +659,23 @@ export class SimulationEngine {
       if (!tile) continue;
       for (const edge of edges) {
         const seg = tile.edges[edge];
-        if (seg && !seg.isGate && !seg.isPerimeterWall && seg.health > 0) standing.push({ x: tc.x, y: tc.y, edge, seg });
+        if (seg && !seg.isGate && !seg.isPerimeterWall && seg.health > floor) standing.push({ x: tc.x, y: tc.y, edge, seg });
       }
     }
-    if (standing.length === 0) return;
+    if (standing.length === 0) return false;
     // Wear lands anywhere; an animal that wants out keeps at the weakest spot
     const { x, y, edge, seg } =
-      damage > 6 ? standing.reduce((low, f) => (f.seg.health < low.seg.health ? f : low)) : standing[Math.floor(Math.random() * standing.length)];
-    const health = Math.max(0, seg.health - damage);
-    setSymmetricFence(map, x, y, edge, health <= 0 ? null : { ...seg, health });
-    if (health <= 0) {
-      callbacks.onNotify(`A fence broke in ${exhibit.name}!`, 'error');
-      callbacks.onExhibitsDirty();
-    } else if (health < 55 && seg.health >= 55) {
+      floor > 0
+        ? standing[Math.floor(Math.random() * standing.length)]
+        : standing.reduce((low, f) => (f.seg.health < low.seg.health ? f : low));
+    const through = seg.health - damage <= 0;
+    const health = through ? BATTERED : Math.max(floor, seg.health - damage);
+    setSymmetricFence(map, x, y, edge, { ...seg, health });
+    if (health < 55 && seg.health >= 55) {
+      if (floor === 0) callbacks.onNotify(`The fence at ${exhibit.name} is giving way. Repair it!`, 'warning');
       callbacks.onExhibitsDirty();
     }
+    return through;
   }
 
   private updateGuestSpawning(
@@ -1296,6 +1368,24 @@ export class SimulationEngine {
       };
 
       if (member.role === 'zookeeper') {
+        let loose: AnimalEntity | null = null;
+        for (const a of animals) {
+          if (!a.isEscaped || a.isEgg || ANIMAL_CATALOG[a.speciesId]?.pack !== 'base' || ANIMAL_CATALOG[a.speciesId]?.requiresTank) continue;
+          if (!loose || Math.hypot(a.x - member.x, a.y - member.y) < Math.hypot(loose.x - member.x, loose.y - member.y)) loose = a;
+        }
+        if (loose && findHomeExhibit(loose, exhibits, animals)) {
+          if (Math.hypot(loose.x - member.x, loose.y - member.y) <= 3 && this.returnHome(loose, exhibits, animals)) {
+            callbacks.onNotify(`${member.name} brought ${loose.name} home.`, 'success');
+            callbacks.onExhibitsDirty();
+            member.status = `Returned ${loose.name}`;
+            member.actionTimer = 1.2;
+          } else {
+            member.targetX = loose.x;
+            member.targetY = loose.y;
+            member.status = `Catching ${loose.name}`;
+          }
+          continue;
+        }
         const needyHere = animals.filter(
           (a) =>
             !a.isEscaped &&
@@ -1393,19 +1483,17 @@ export class SimulationEngine {
         if (drtTarget) {
           const distToEscapee = Math.hypot(drtTarget.x - member.x, drtTarget.y - member.y);
           if (distToEscapee <= 3.6) {
-            const safeExhibit =
-              exhibits.find((e) => e.id === drtTarget.exhibitId && e.tiles.length > 0) ??
-              exhibits.find((e) => e.isElectrified && !e.isTank && e.tiles.length > 0) ??
-              exhibits.find((e) => !e.isTank && e.tiles.length > 0);
-            if (safeExhibit) {
-              const homeTile = safeExhibit.tiles[Math.floor(safeExhibit.tiles.length / 2)];
-              drtTarget.x = homeTile.x + 0.5;
-              drtTarget.y = homeTile.y + 0.5;
-              drtTarget.targetX = drtTarget.x;
-              drtTarget.targetY = drtTarget.y;
-              drtTarget.exhibitId = safeExhibit.id;
+            if (!this.returnHome(drtTarget, exhibits, animals)) {
+              const pen =
+                exhibits.find((e) => e.isElectrified && !e.isTank && e.animalIds.length === 0) ??
+                exhibits.find((e) => !e.isTank && e.animalIds.length === 0);
+              if (pen) putInExhibit(drtTarget, pen);
+              else {
+                member.status = `${drtTarget.name} has no exhibit to go back to`;
+                member.actionTimer = 3;
+                continue;
+              }
             }
-            drtTarget.isEscaped = false;
             drtTarget.aiState = 'Sleeping';
             drtTarget.energy = 60;
             callbacks.onNotify(

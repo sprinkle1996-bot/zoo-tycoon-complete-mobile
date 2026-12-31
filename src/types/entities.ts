@@ -111,6 +111,13 @@ export interface AnimalEntity {
   eggProgress: number; // 0..100
   trainingLevel: number; // 0..100 for Marine Mania show animals
   isEscaped: boolean;
+  /** 0..100: grows while it is unhappy enough to want out. At 100 it tries the fence. */
+  restless?: number;
+  /** Seconds its exhibit has stood open. */
+  looseFor?: number;
+  /** Where it was before it got out. */
+  homeX?: number;
+  homeY?: number;
   isSick: boolean;
   breedCooldown: number;
   wanderTimer: number;

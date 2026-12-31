@@ -97,7 +97,7 @@ import {
   type CanonicalFenceEdge,
 } from './IsoMath';
 import { markScenarioCompleted, type ZooSaveFile } from './SaveManager';
-import { createDefaultStaffDuties, SimulationEngine } from './Simulation';
+import { SimulationEngine, createDefaultStaffDuties, findHomeExhibit, putInExhibit } from './Simulation';
 import { TileMap, type MapLayoutType, type MapSnapshot } from './TileMap';
 
 type StateListener = (state: GameState) => void;
@@ -3895,19 +3895,13 @@ export class GameStore {
     if (!a) return;
     const cfg = ANIMAL_CATALOG[a.speciesId];
     const targetEx =
-      this.exhibits.find((e) => (cfg.requiresTank ? e.isTank : !e.isTank)) ?? this.exhibits[0];
+      findHomeExhibit(a, this.exhibits, this.animals) ??
+      this.exhibits.find((e) => e.isTank === Boolean(cfg.requiresTank) && e.animalIds.length === 0);
     if (!targetEx || targetEx.tiles.length === 0) {
-      this.notify('Build a closed exhibit first to house this animal!', 'warning');
+      this.notify(`${a.name} needs an empty exhibit, or one with other ${cfg.shortName}s.`, 'warning');
       return;
     }
-    const tc = targetEx.tiles[Math.floor(targetEx.tiles.length / 2)];
-    a.x = tc.x + 0.5;
-    a.y = tc.y + 0.5;
-    a.targetX = a.x;
-    a.targetY = a.y;
-    a.isEscaped = false;
-    a.aiState = cfg.requiresTank ? 'Swimming' : 'Walking';
-    a.exhibitId = targetEx.id;
+    putInExhibit(a, targetEx);
     this.recomputeExhibits();
     this.notify(`${a.name} safely returned to ${targetEx.name}!`, 'success');
     this.emit();
