@@ -431,9 +431,10 @@ export function getVisibleTileBounds(
   viewH: number,
   visualAngle = 0,
 ): VisibleBounds {
-  const padX = TILE_W * 1.6;
-  const padTop = TILE_H * 2.2;
-  const padBottom = MAX_ELEVATION * ELEV_STEP + TILE_H * 3.2;
+  // Tall trees reach into view from well below the screen
+  const padX = Math.max(TILE_W * 1.6, 110 * camera.zoom);
+  const padTop = TILE_H * 2.2 * Math.max(1, camera.zoom);
+  const padBottom = Math.max(MAX_ELEVATION * ELEV_STEP + TILE_H * 3.2, 300 * camera.zoom);
 
   const tl = screenToWorld(-padX, -padTop, camera, viewportW, viewportH, visualAngle);
   const tr = screenToWorld(viewportW + padX, -padTop, camera, viewportW, viewportH, visualAngle);

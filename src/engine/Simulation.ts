@@ -1,3 +1,4 @@
+import { DIETS, ENRICHMENT, starGiving, starThrill } from '../world/exhibitCare';
 import { distanceTo, frontDoor } from '../world/footprints';
 import { fenceHeightNeeded, maxCliffStep } from '../world/enclosureHeights';
 import { evaluateGuestLowNeedThought, rollDonationBoxAmount } from '../core/GuestAI';
@@ -152,8 +153,25 @@ export function findHomeExhibit(
   );
 }
 
+const hasDrink = (ex: ExhibitInfo): boolean => (ex.terrainCounts.fresh_water ?? 0) > 0 || Boolean(ex.perks.drinker);
+
+/** Whether the straight way from a to b runs into something solid. Where it starts doesn't count. */
+function bumps(ex: ExhibitInfo, ax: number, ay: number, bx: number, by: number): boolean {
+  if (ex.solid.size === 0) return false;
+  const start = `${Math.floor(ax)},${Math.floor(ay)}`;
+  const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 0.35);
+  for (let i = 1; i <= n; i++) {
+    const key = `${Math.floor(ax + ((bx - ax) * i) / n)},${Math.floor(ay + ((by - ay) * i) / n)}`;
+    if (key !== start && ex.solid.has(key)) return true;
+  }
+  return false;
+}
+
 export function putInExhibit(animal: AnimalEntity, home: ExhibitInfo): void {
-  const spot = home.tiles[Math.floor(home.tiles.length / 2)];
+  const walkable = home.tiles.filter((t) => !home.solid.has(`${t.x},${t.y}`));
+  const spot = walkable[Math.floor(walkable.length / 2)] ?? home.tiles[Math.floor(home.tiles.length / 2)];
+  animal.insideOf = undefined;
+  animal.bedtimeIn = undefined;
   animal.x = animal.targetX = spot.x + 0.5;
   animal.y = animal.targetY = spot.y + 0.5;
   animal.exhibitId = home.id;
@@ -325,12 +343,15 @@ export class SimulationEngine {
       }
 
       // 1. Hunger & Thirst decay
-      animal.hunger = clamp(animal.hunger - dt * 0.4, 0, 100);
+      const diet = DIETS[exhibit?.care.diet ?? 0];
+      const play = ENRICHMENT[exhibit?.care.enrichment ?? 0];
+      const perks = exhibit?.perks ?? {};
+      animal.hunger = clamp(animal.hunger - dt * 0.4 * diet.hunger * (perks.feeder ? 0.5 : 1), 0, 100);
       animal.thirst = clamp(animal.thirst - dt * (cfg.requiresTank ? 0.06 : 0.44), 0, 100);
 
       if (cfg.requiresTank) {
         animal.thirst = 100;
-      } else if (exhibit && (exhibit.terrainCounts.fresh_water ?? 0) > 0) {
+      } else if (exhibit && hasDrink(exhibit)) {
         if (animal.thirst < 78) {
           animal.thirst = clamp(animal.thirst + dt * 0.9, 0, 100);
         } else {
@@ -348,28 +369,51 @@ export class SimulationEngine {
       for (const g of guests) {
         if (Math.hypot(g.x - animal.x, g.y - animal.y) <= 5.2) nearbyGuests++;
       }
-      const crowdStress = !hasShelter && nearbyGuests >= 2 ? nearbyGuests * 0.35 : 0;
+      const crowdStress = !hasShelter && nearbyGuests >= 2 ? nearbyGuests * (perks.shade ? 0.15 : 0.35) : 0;
       const privacyDelta = hasShelter ? 0.45 - Math.max(0, nearbyGuests - 5) * 0.08 : -0.18 - crowdStress;
       animal.privacy = clamp(animal.privacy + privacyDelta * dt, 10, 100);
 
       // 3. Energy / Rest cycle
+      // Being fed or grumbling doesn't get it out of its shelter
+      if (animal.insideOf) animal.aiState = 'Sleeping';
       const isSleeping = animal.aiState === 'Sleeping';
       if (isSleeping) {
-        animal.energy = clamp(animal.energy + dt * (hasShelter ? 5.2 : 3.6), 0, 100);
+        animal.energy = clamp(animal.energy + dt * (hasShelter ? 5.2 : 3.6) * (perks.shade ? 1.35 : 1), 0, 100);
+        const den = animal.insideOf ? exhibit?.dens.find((d) => d.id === animal.insideOf) : undefined;
+        if (animal.insideOf && !den) animal.insideOf = undefined;
         if (animal.energy >= 82) {
+          if (den) {
+            animal.x = animal.targetX = den.doorX;
+            animal.y = animal.targetY = den.doorY;
+            animal.insideOf = undefined;
+          }
           animal.aiState = cfg.requiresTank ? 'Swimming' : 'Walking';
         }
       } else {
         animal.energy = clamp(animal.energy - dt * 0.34, 0, 100);
-        if (animal.energy < 26 && !animal.isEscaped) {
+        if (animal.energy < 30 && !animal.isEscaped && !animal.bedtimeIn && exhibit && !cfg.requiresTank) {
+          // Head for a shelter with a free place, if it can walk there
+          const den = exhibit.dens.find(
+            (d) =>
+              animals.reduce((n, a) => n + (a !== animal && (a.insideOf === d.id || a.bedtimeIn === d.id) ? 1 : 0), 0) < d.capacity &&
+              map.isWalkClear(animal.x, animal.y, d.doorX, d.doorY, maxCliffStep(animal.speciesId)),
+          );
+          if (den) {
+            animal.bedtimeIn = den.id;
+            animal.targetX = den.doorX;
+            animal.targetY = den.doorY;
+          }
+        }
+        if (animal.energy < (animal.bedtimeIn ? 16 : 26) && !animal.isEscaped) {
           animal.aiState = 'Sleeping';
+          animal.bedtimeIn = undefined;
         }
       }
 
       // 3b. Animal Fun / Enrichment need (satisfied by Enrichment Toys & Marine Props!)
       const hasToys = Boolean(exhibit && (exhibit.toyCount > 0 || exhibit.hoopCount > 0));
       const toyRecovery = hasToys ? 1.15 + Math.min(1.5, (exhibit?.toyCount ?? 0) * 0.45) : -0.32;
-      animal.fun = clamp((typeof animal.fun === 'number' ? animal.fun : 76) + toyRecovery * dt, 10, 100);
+      animal.fun = clamp((typeof animal.fun === 'number' ? animal.fun : 76) + (toyRecovery + play.fun + (perks.wallow ? 0.3 : 0)) * dt, 10, 100);
 
       // 4. Health logic (starving, dehydrated, dirty waste, or murky water)
       const wasteNearby = litter.filter(
@@ -380,7 +424,11 @@ export class SimulationEngine {
         animal.health = clamp(animal.health - dt * 0.55, 10, 100);
         if (animal.health < 45) animal.isSick = true;
       } else if (!animal.isSick) {
-        animal.health = clamp(animal.health + dt * 0.14, 0, 100);
+        animal.health = clamp(animal.health + dt * 0.14 * diet.healing * (perks.wallow ? 2 : 1), 0, 100);
+      }
+      if (animal.isSick && perks.clinic) {
+        animal.health = clamp(animal.health + dt * 0.9, 0, 100);
+        if (animal.health >= 80) animal.isSick = false;
       }
 
       // 5. Weighted Happiness (Suitability 36%, Hunger 16%, Thirst 12%, Health 13%, Privacy 9%, Energy 7%, Fun 7%)
@@ -392,7 +440,9 @@ export class SimulationEngine {
           animal.health * 0.13 +
           animal.privacy * 0.09 +
           animal.energy * 0.07 +
-          animal.fun * 0.07;
+          animal.fun * 0.07 +
+          diet.mood +
+          play.mood;
       animal.happiness = clamp(
         animal.happiness + (targetHappiness - animal.happiness) * Math.min(1, dt * 0.42),
         0,
@@ -405,7 +455,7 @@ export class SimulationEngine {
       } else if (animal.happiness < 34) {
         animal.aiState = 'Angry';
       } else if (animal.aiState !== 'Sleeping' && animal.aiState !== 'Eating') {
-        if (animal.thirst < 55 && exhibit && (exhibit.terrainCounts.fresh_water ?? 0) > 0 && !cfg.requiresTank) {
+        if (animal.thirst < 55 && exhibit && hasDrink(exhibit) && !cfg.requiresTank) {
           animal.aiState = 'Drinking';
         } else if (animal.happiness >= 72 && animal.energy >= 50 && exhibit && (exhibit.toyCount > 0 || exhibit.animalIds.length >= 2)) {
           animal.aiState = Math.sin(animal.wanderTimer * 2) > 0.25 ? 'Playing' : cfg.requiresTank ? 'Swimming' : 'Walking';
@@ -424,7 +474,7 @@ export class SimulationEngine {
         exhibit &&
         !cfg.requiresTank &&
         !animal.isEscaped &&
-        Math.random() < dt * 0.014 &&
+        Math.random() < dt * (perks.clinic ? 0.007 : 0.014) &&
         litter.length < 44
       ) {
         litter.push({
@@ -462,13 +512,14 @@ export class SimulationEngine {
         }
       } else if (
         exhibit &&
+        exhibit.care.breeding > 0 &&
         animal.sex === 'F' &&
         !animal.isBaby &&
         !animal.isEscaped &&
         animal.breedCooldown <= 0 &&
-        animal.suitability >= 70 &&
-        animal.happiness >= 75 &&
-        Math.random() < dt * 0.014
+        animal.suitability >= (exhibit.care.breeding === 2 ? 62 : 70) &&
+        animal.happiness >= (exhibit.care.breeding === 2 ? 66 : 75) &&
+        Math.random() < dt * (exhibit.care.breeding === 2 ? 0.04 : 0.014)
       ) {
         const peers = animals.filter(
           (a) =>
@@ -487,7 +538,7 @@ export class SimulationEngine {
       }
 
       // 9. Movement & swimming (pauses while Sleeping)
-      if (animal.aiState === 'Sleeping') continue;
+      if (animal.aiState === 'Sleeping' || animal.insideOf) continue;
 
       animal.wanderTimer -= dt;
       const prevX = animal.x;
@@ -502,6 +553,18 @@ export class SimulationEngine {
       if (Math.abs(animal.x - prevX) > 0.002) {
         animal.facingLeft = animal.x < prevX;
       }
+      if (animal.bedtimeIn) {
+        const den = exhibit?.dens.find((d) => d.id === animal.bedtimeIn);
+        if (!den || animal.isEscaped) animal.bedtimeIn = undefined;
+        else if (Math.hypot(animal.x - den.doorX, animal.y - den.doorY) < 0.2) {
+          animal.bedtimeIn = undefined;
+          animal.insideOf = den.id;
+          animal.x = animal.targetX = den.x;
+          animal.y = animal.targetY = den.y;
+          animal.aiState = 'Sleeping';
+        }
+        continue;
+      }
 
       if (arrived && animal.wanderTimer <= 0) {
         if (animal.aiState === 'Eating') {
@@ -515,16 +578,26 @@ export class SimulationEngine {
             const isWater = TERRAIN_MAP[t.terrain].isWater;
             if (cfg.requiresTank && !cfg.isHybrid) return isWater;
             if (cfg.isHybrid || animal.speciesId === 'polar_bear') return true;
-            return !isWater;
+            return !isWater && !exhibit.solid.has(`${tc.x},${tc.y}`);
           });
-          const pool = candidates.length > 0 ? candidates : exhibit.tiles;
+          let pool = candidates.length > 0 ? candidates : exhibit.tiles;
+          // Off to the trough, the feeder or a toy, depending on what it feels like
+          const errand =
+            animal.hunger < 70 && exhibit.spots.feeder.length > 0
+              ? exhibit.spots.feeder
+              : animal.thirst < 70 && exhibit.spots.drinker.length > 0
+                ? exhibit.spots.drinker
+                : exhibit.spots.toy;
+          if (errand.length > 0 && !cfg.requiresTank && Math.random() < 0.4) pool = errand;
           const maxStep = maxCliffStep(animal.speciesId);
           // Look for somewhere it can walk to without going over a cliff; otherwise stay put
-          for (let attempt = 0; attempt < 6; attempt++) {
+          for (let attempt = 0; attempt < 9; attempt++) {
             const pick = pool[Math.floor(Math.random() * pool.length)];
             const tx = pick.x + 0.25 + Math.random() * 0.5;
             const ty = pick.y + 0.25 + Math.random() * 0.5;
             if (!cfg.requiresTank && !map.isWalkClear(animal.x, animal.y, tx, ty, maxStep)) continue;
+            // Round things rather than through them, unless it would be stuck otherwise
+            if (attempt < 7 && !cfg.requiresTank && bumps(exhibit, animal.x, animal.y, tx, ty)) continue;
             animal.targetX = tx;
             animal.targetY = ty;
             break;
@@ -549,6 +622,8 @@ export class SimulationEngine {
   private breakOut(animal: AnimalEntity, message: string, callbacks: SimCallbacks): void {
     animal.homeX = animal.x;
     animal.homeY = animal.y;
+    animal.insideOf = undefined;
+    animal.bedtimeIn = undefined;
     animal.isEscaped = true;
     animal.exhibitId = null;
     animal.aiState = 'Escaped';
@@ -930,7 +1005,7 @@ export class SimulationEngine {
       if (firstView) {
         g.seenSpecies.push(resident.speciesId);
         const thrill =
-          (cfg.guestAppeal / 100) * (isFav ? 22 : 15) * (0.45 + resident.happiness / 140);
+          (cfg.guestAppeal / 100) * (isFav ? 22 : 15) * (0.45 + resident.happiness / 140) * starThrill(ex);
         g.happiness = clamp(g.happiness + thrill, 0, 100);
         g.fun = clamp(g.fun + (isFav ? 32 : 22), 0, 100);
         const viewText = isFav
@@ -971,7 +1046,7 @@ export class SimulationEngine {
             exSuitability,
             g.happiness,
             g.cash,
-            guideMult,
+            guideMult * starGiving(ex),
           );
           if (donation >= 5) {
             g.cash -= donation;

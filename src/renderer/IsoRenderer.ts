@@ -1,4 +1,6 @@
-import { plotOf, plotSize, plotTiles, type PlotRect } from '../world/footprints';
+import { GroundCache, Turntable, type Projector } from '../render/GroundCache';
+import { rgb, type Sprite } from '../render/model3d';
+import { plotOf, plotSize, plotTiles, type PlotRect, sceneryPlot, scenerySize } from '../world/footprints';
 import { PERIOD } from '../render/groundTexture';
 import { LEVEL_LIGHTS, TerrainShaper } from '../render/terrainShape';
 import { fenceHeightPx } from '../world/enclosureHeights';
@@ -40,7 +42,6 @@ import type {
   PendingPlacement,
   PlacedBuilding,
   PlacedScenery,
-  SceneryId,
   StaffEntity,
   StaffRole,
 } from '../types/entities';
@@ -69,7 +70,10 @@ interface AmbientBird {
 }
 
 /** Tank props that sit on the bottom rather than float. */
-const SUBMERGED = new Set(['coral_reef', 'kelp_forest', 'sunken_ship']);
+const SUBMERGED = new Set(['coral_reef', 'kelp_forest', 'sunken_ship', 'sea_arch', 'mermaid_statue']);
+/** Low plants, which never hide much. */
+const BRUSH = new Set(['savannah_grass', 'reed_bed', 'desert_shrub', 'orchid_bush', 'prehistoric_fern', 'fir_sapling']);
+const NOTHING: ReadonlySet<string> = new Set();
 const FACING_EDGE = ['s', 'e', 'n', 'w'] as const;
 
 export class IsoRenderer {
@@ -81,6 +85,17 @@ export class IsoRenderer {
   private envRenderer: EnvironmentRenderer;
   private readonly atmosphere = new ParkAtmosphere();
   private readonly shaper = new TerrainShaper();
+  private readonly ground = new GroundCache();
+  /** Set while the map is between two of its four directions. */
+  private turn: Turntable | null = null;
+  private frames = 0;
+  private zoomSeen = 0;
+  private lastFrameAt = 0;
+  private strain = 16;
+  private strained = false;
+  private cloud = 1;
+  private zoomSteady = 0;
+  private groundDensity = 0;
   private dpr = 1;
   private viewportW = 1;
   private viewportH = 1;
@@ -154,18 +169,26 @@ export class IsoRenderer {
 
     ctx.save();
     ctx.translate(vw * 0.5, vh * 0.5);
-    if (Math.abs(visualAngle) > 1e-5) {
-      ctx.scale(1, 0.5);
-      ctx.rotate(visualAngle);
-      ctx.scale(1, 2);
-    }
+    const turn = Math.abs(visualAngle) > 1e-5 ? new Turntable(map, rot, visualAngle, camera.x, camera.y) : null;
+    this.turn = turn;
+    // A device that can't keep up while turning gets rougher edges rather than a stutter
+    const took = timeMs - this.lastFrameAt;
+    this.lastFrameAt = timeMs;
+    if (turn && took < 500) this.strain += (took - this.strain) * 0.3;
+    this.strained = this.strain > 34;
     ctx.scale(camera.zoom, camera.zoom);
     ctx.translate(-camera.x, -camera.y);
     // Crisp retro pixel-art edges (nearest-neighbor equivalent)
     ctx.imageSmoothingEnabled = false;
 
+    if (++this.frames % 150 === 20) this.foreseeTurns(store);
     modelSprites.beginFrame(timeMs, state.speed, camera.zoom * this.dpr);
+    if (turn) {
+      ctx.save();
+      turn.lay(ctx, 0);
+    }
     this.drawMapBaseSkirt(ctx, viewW, viewH);
+    if (turn) ctx.restore();
 
     const bounds = getVisibleTileBounds(camera, vw, vh, viewW, viewH, visualAngle);
     let visibleTiles = 0;
@@ -175,11 +198,19 @@ export class IsoRenderer {
 
     const sceneryMap = new Map<string, PlacedScenery[]>();
     for (const s of store.scenery) {
-      const k = `${s.x},${s.y}`;
-      const arr = sceneryMap.get(k) ?? [];
-      arr.push(s);
-      sceneryMap.set(k, arr);
+      const { w, h } = scenerySize(s);
+      for (let y = s.y; y < s.y + h; y++) {
+        for (let x = s.x; x < s.x + w; x++) {
+          const k = `${x},${y}`;
+          const arr = sceneryMap.get(k);
+          if (arr) arr.push(s);
+          else sceneryMap.set(k, [s]);
+        }
+      }
     }
+    // Animals asleep in a shelter are out of sight
+    const asleepIn = new Map<string, number>();
+    for (const a of store.animals) if (a.insideOf) asleepIn.set(a.insideOf, (asleepIn.get(a.insideOf) ?? 0) + 1);
 
     const buildingMap = new Map<string, PlacedBuilding>();
     for (const b of store.buildings) for (const t of plotTiles(plotOf(b))) buildingMap.set(`${t.x},${t.y}`, b);
@@ -194,6 +225,7 @@ export class IsoRenderer {
 
     const animalMap = new Map<string, AnimalEntity[]>();
     for (const a of store.animals) {
+      if (a.insideOf) continue;
       const k = `${Math.floor(a.x)},${Math.floor(a.y)}`;
       const arr = animalMap.get(k) ?? [];
       arr.push(a);
@@ -245,6 +277,11 @@ export class IsoRenderer {
     // Show isometric tile gridlines ONLY while actively in Build/Terrain/Edit mode (or explicit grid toggle)
     const showTileGrid = state.showGrid || state.activeTool.kind !== 'pan';
 
+    const halfW = vw / 2 / camera.zoom;
+    const halfH = vh / 2 / camera.zoom;
+    const spots: { tile: TileData; vx: number; vy: number; depth: number }[] = [];
+    /** Those whose own ground is in view. */
+    const inView: { tile: TileData }[] = [];
     for (let sum = bounds.minSum; sum <= bounds.maxSum; sum++) {
       const xFromYMin = sum - bounds.maxY;
       const xFromYMax = sum - bounds.minY;
@@ -259,6 +296,35 @@ export class IsoRenderer {
         const { x, y } = viewToMapTile(vx, vy, map.width, map.height, rot);
         const tile = map.getTile(x, y);
         if (!tile) continue;
+        const wx = (vx - vy) * HALF_W;
+        const wy = (vx + vy) * HALF_H + HALF_H;
+        const p = turn ? turn.spin(wx, wy) : { x: wx, y: wy };
+        const dx = Math.abs(p.x - camera.x);
+        const dy = p.y - camera.y;
+        // A turned screen covers only part of the rows it cuts across
+        if (turn && (dx > halfW + 110 || dy < -halfH - 50 || dy > halfH + 330)) continue;
+        const spot = { tile, vx, vy, depth: p.y };
+        spots.push(spot);
+        if (dx < halfW + 50 && dy > -halfH - 40 && dy < halfH + 40 + tile.elevation * ELEV_STEP) inView.push(spot);
+      }
+    }
+    if (turn) spots.sort((a, b) => a.depth - b.depth);
+
+    // Sheets are made at exactly the size they are shown. While pinching, the ones there are get stretched
+    const scale = Math.min(2, camera.zoom * this.dpr);
+    this.zoomSteady = Math.abs(scale - this.zoomSeen) < 0.001 ? this.zoomSteady + 1 : 0;
+    this.zoomSeen = scale;
+    if (this.zoomSteady >= 10 || this.groundDensity === 0) this.groundDensity = scale;
+    const density = this.groundDensity;
+    // While turning, sheets that are already there do for every angle
+    const isLaid = this.ground.draw(ctx, map, inView, rot, density, turn ? this.strained : density === scale, turn ? 1 : 2, turn ? turn.project : this.straight(map, rot), (g, t, gx, gy, grot) => {
+      const q = tileQuad(gx, gy, viewCorners(t.corners, grot));
+      this.drawTileGround(g, map, t, tileToWorld(gx, gy, t.elevation), q, 0, gx, gy, grot, false, 0, 0, false, NOTHING, 'still');
+    });
+
+    {
+      for (const { tile, vx, vy } of spots) {
+        const { x, y } = tile;
 
         const isMarineTank = Boolean(tile.exhibitId && exhibitMap.get(tile.exhibitId)?.isTank);
         const isTankWater = isMarineTank && TERRAIN_MAP[tile.terrain].isWater;
@@ -266,6 +332,31 @@ export class IsoRenderer {
         const deck = isMarineTank && !isTankWater ? tile.tankLevel : 0;
         const quad = tileQuad(vx, vy, viewCorners(tile.corners, rot), deck);
         const pos = tileToWorld(vx, vy, tile.elevation + deck);
+        const flatCentre = { x: (vx - vy) * HALF_W, y: (vx + vy) * HALF_H + HALF_H };
+        if (turn) {
+          this.drawTurnedCliffs(ctx, map, tile, quad, deck, vx, vy, rot);
+          ctx.save();
+          const c = tile.corners;
+          if (c[0] === c[1] && c[1] === c[2] && c[2] === c[3]) turn.lay(ctx, c[0] + deck);
+          else {
+            const flat = tileQuad(vx, vy, [0, 0, 0, 0]);
+            // A folded tile can't be laid exactly, so back it with plain ground to close the cracks
+            const lights = this.shaper.cornerLights(map, tile, rot);
+            const [cr, cg, cb] = rgb(tile.path ? PATH_MAP[tile.path].baseColor : TERRAIN_MAP[tile.terrain].baseColor);
+            const lit = (lights[0] + lights[1] + lights[2] + lights[3]) / 4;
+            ctx.fillStyle = ctx.strokeStyle = `rgb(${Math.min(255, cr * lit) | 0}, ${Math.min(255, cg * lit) | 0}, ${Math.min(255, cb * lit) | 0})`;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            for (let i = 0; i < 4; i++) {
+              const p = turn.spin(flat[i].x, flat[i].y);
+              ctx.lineTo(p.x, p.y - (flat[i].y - quad[i].y));
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            turn.drape(ctx, quad, flat);
+          }
+        }
         this.drawTileGround(
           ctx,
           map,
@@ -281,7 +372,9 @@ export class IsoRenderer {
           timeMs,
           isMarineTank,
           highlightedExhibitIds,
+          isLaid(tile) ? 'moving' : 'all',
         );
+        if (turn) ctx.restore();
         visibleTiles++;
 
         // SubLayer 1: Back fences (N/W)
@@ -295,14 +388,20 @@ export class IsoRenderer {
         // SubLayer 2: Visible path litter & exhibit animal waste
         const litters = litterMap.get(tileKey);
         if (litters) {
+          ctx.save();
+          turn?.carry(ctx, flatCentre.x, flatCentre.y);
           for (const l of litters) {
             this.envRenderer.drawClutterOrWaste(ctx, pos, l, this.spriteFactory, timeMs);
           }
+          ctx.restore();
         }
 
         // Centerpiece Stone Park Fountain with animated sparkling water jet
         if (!fountainDrawn && fountainCoord && x === fountainCoord.x && y === fountainCoord.y) {
+          ctx.save();
+          turn?.carry(ctx, flatCentre.x, flatCentre.y);
           this.drawPlazaFountain(ctx, pos, timeMs);
+          ctx.restore();
           fountainDrawn = true;
         }
 
@@ -312,27 +411,8 @@ export class IsoRenderer {
           for (const s of scList) {
             // Buoys, hoops and filters float; they are drawn once the water is in
             if (isTankWater && !SUBMERGED.has(s.sceneryId)) continue;
-            const scCfg = SCENERY_CATALOG[s.sceneryId];
-            if (scCfg && scCfg.kind !== 'marine_item') {
-              const rx = scCfg.kind === 'shelter' ? 22 : scCfg.kind === 'foliage' ? 17 : 12;
-              const ry = scCfg.kind === 'shelter' ? 10.5 : scCfg.kind === 'foliage' ? 8 : 5.5;
-              this.drawIsoDropShadow(ctx, pos.x + 8, pos.y + HALF_H + 3, rx, ry, 0.25);
-            }
-            const model = modelSprites.sceneryItem(s.sceneryId);
-            if (model) {
-              this.envRenderer.drawModelScenery(ctx, model, pos, x, y, scCfg?.kind === 'foliage', timeMs);
-              continue;
-            }
-            const sp = this.sprites.getScenerySprite(s.sceneryId);
-            this.envRenderer.drawSceneryWithSway(
-              ctx,
-              sp,
-              pos,
-              x,
-              y,
-              scCfg?.kind === 'foliage',
-              timeMs,
-            );
+            const selected = state.inspector?.kind === 'scenery' && state.inspector.itemId === s.id;
+            this.drawSceneryPart(ctx, map, s, x, y, vx, vy, tile.elevation, rot, timeMs, selected, showTileGrid, asleepIn.get(s.id) ?? 0);
           }
         }
 
@@ -347,6 +427,16 @@ export class IsoRenderer {
         const gList = guestMap.get(tileKey);
         const stList = staffMap.get(tileKey);
 
+        const carry = (mx: number, my: number, draw: () => void) => {
+          if (!turn) return draw;
+          return () => {
+            const v = mapToViewFloat(mx, my, map.width, map.height, rot);
+            ctx.save();
+            turn.carry(ctx, (v.x - v.y) * HALF_W, (v.x + v.y) * HALF_H);
+            draw();
+            ctx.restore();
+          };
+        };
         if (aList || gList || stList) {
           type CharDrawEntry = { z: number; draw: () => void };
           const entries: CharDrawEntry[] = [];
@@ -361,7 +451,7 @@ export class IsoRenderer {
               const selected = state.inspector?.kind === 'animal' && state.inspector.animalId === a.id;
               entries.push({
                 z: computeIsoZIndex(vf.x, vf.y, 5),
-                draw: () =>
+                draw: carry(a.x, a.y, () =>
                   this.characterRenderer.drawAnimal(
                     ctx,
                     map,
@@ -374,7 +464,7 @@ export class IsoRenderer {
                     inLiveShow,
                     this.sprites.dinoEggSprite,
                     this.drawSelectionRing,
-                  ),
+                  )),
               });
             }
           }
@@ -385,7 +475,7 @@ export class IsoRenderer {
               const selected = state.inspector?.kind === 'guest' && state.inspector.guestId === g.id;
               entries.push({
                 z: computeIsoZIndex(vf.x, vf.y, 5),
-                draw: () =>
+                draw: carry(g.x, g.y, () =>
                   this.characterRenderer.drawGuest(
                     ctx,
                     map,
@@ -395,7 +485,7 @@ export class IsoRenderer {
                     timeMs,
                     selected,
                     this.drawSelectionRing,
-                  ),
+                  )),
               });
             }
           }
@@ -406,7 +496,7 @@ export class IsoRenderer {
               const selected = state.inspector?.kind === 'staff' && state.inspector.staffId === st.id;
               entries.push({
                 z: computeIsoZIndex(vf.x, vf.y, 5),
-                draw: () =>
+                draw: carry(st.x, st.y, () =>
                   this.characterRenderer.drawStaff(
                     ctx,
                     map,
@@ -416,7 +506,7 @@ export class IsoRenderer {
                     timeMs,
                     selected,
                     this.drawSelectionRing,
-                  ),
+                  )),
               });
             }
           }
@@ -430,11 +520,14 @@ export class IsoRenderer {
         // The water itself goes over whatever is swimming in it
         if (isTankWater) {
           const surface = quad.map((p) => ({ x: p.x, y: p.y - tile.tankLevel * ELEV_STEP + 4 }));
+          ctx.save();
+          turn?.lay(ctx, tile.elevation + tile.tankLevel);
           this.envRenderer.drawTankSurface(ctx, map, tile, surface, rot, shimmerPhase, timeMs);
+          ctx.restore();
           for (const s of scList ?? []) {
             if (SUBMERGED.has(s.sceneryId)) continue;
-            const sp = this.sprites.getScenerySprite(s.sceneryId);
-            this.envRenderer.drawSceneryWithSway(ctx, sp, surface[0], x, y, false, timeMs);
+            const selected = state.inspector?.kind === 'scenery' && state.inspector.itemId === s.id;
+            this.drawSceneryPart(ctx, map, s, x, y, vx, vy, tile.elevation + tile.tankLevel, rot, timeMs, selected, false, 0);
           }
         }
 
@@ -449,10 +542,19 @@ export class IsoRenderer {
         }
 
         if (!entranceDrawn && x === entrance.x && y === entrance.y) {
+          ctx.save();
+          turn?.carry(ctx, flatCentre.x, flatCentre.y);
           this.drawEntranceGate(ctx, pos);
+          ctx.restore();
           entranceDrawn = true;
         }
       }
+    }
+
+    // Marks and previews lie on the ground, so they simply turn with it
+    if (turn) {
+      ctx.save();
+      turn.lay(ctx, 0);
     }
 
     if (state.hoveredTile && !state.pendingPlacement) {
@@ -476,18 +578,23 @@ export class IsoRenderer {
       this.drawFloatingFeedback(ctx, map, store, rot);
     }
 
-    if (Math.abs(visualAngle) < 1e-5) {
+    // Cloud shadows drift out of sight for a turn
+    this.cloud = Math.max(0, Math.min(1, this.cloud + (turn ? -0.2 : 0.04)));
+    if (!turn && this.cloud > 0) {
       const w = vw / camera.zoom;
       const h = vh / camera.zoom;
       this.atmosphere.drawCloudShadows(
         ctx,
         { left: camera.x - w / 2, top: camera.y - h / 2, width: w, height: h },
         timeMs,
+        this.cloud,
       );
     }
 
+    if (turn) ctx.restore();
+
     // Lightweight ambient birds gliding across the zoo sky
-    this.drawAmbientBirds(ctx, map, rot, timeMs);
+    if (!turn) this.drawAmbientBirds(ctx, map, rot, timeMs);
 
     if (state.liveCostTooltip && !state.pendingPlacement) {
       this.drawLiveCostTooltip(ctx, map, state.liveCostTooltip, rot);
@@ -588,8 +695,15 @@ export class IsoRenderer {
     timeMs: number,
     isMarineTank: boolean,
     highlightedExhibitIds: ReadonlySet<string>,
+    /** 'still' leaves out what changes from frame to frame; 'moving' draws only that. */
+    layer: 'all' | 'still' | 'moving' = 'all',
   ): void {
     const cfg = TERRAIN_MAP[tile.terrain];
+    if (layer === 'moving') {
+      if (cfg.isWater) this.envRenderer.drawAnimatedWaterTile(ctx, map, tile, pos, rot, shimmerPhase);
+      this.drawGroundMarks(ctx, tile, quad, showGrid, highlightedExhibitIds);
+      return;
+    }
     const nDir = edgeNeighborDelta(viewEdgeToMapEdge('n', rot));
     const eDir = edgeNeighborDelta(viewEdgeToMapEdge('e', rot));
     const sDir = edgeNeighborDelta(viewEdgeToMapEdge('s', rot));
@@ -604,7 +718,7 @@ export class IsoRenderer {
     const hasRelief = lights !== LEVEL_LIGHTS || deck > 0;
 
     // Rock faces wherever the ground in front is lower
-    if (hasRelief) {
+    if (hasRelief && !this.turn) {
       const facing = (t: TileData | null): Corners => {
         if (!t) return [0, 0, 0, 0];
         const c = viewCorners(t.corners, rot);
@@ -683,7 +797,7 @@ export class IsoRenderer {
       featherEdge(sTile, pB.x, pB.y, pL.x, pL.y, 0.6, -0.7);
     }
 
-    if (cfg.isWater) {
+    if (cfg.isWater && layer !== 'still') {
       this.envRenderer.drawAnimatedWaterTile(
         ctx,
         map,
@@ -744,6 +858,50 @@ export class IsoRenderer {
       ctx.stroke();
     }
 
+    this.drawGroundMarks(ctx, tile, quad, showGrid, highlightedExhibitIds);
+  }
+
+  /** Rock faces while the map is turning: each swings about its own foot. */
+  private drawTurnedCliffs(
+    ctx: CanvasRenderingContext2D,
+    map: TileMap,
+    tile: TileData,
+    quad: readonly Point2D[],
+    deck: number,
+    vx: number,
+    vy: number,
+    rot: MapRotation,
+  ): void {
+    const turn = this.turn;
+    if (!turn || (this.shaper.cornerLights(map, tile, rot) === LEVEL_LIGHTS && deck === 0)) return;
+    const view = viewCorners(tile.corners, rot);
+    const flat = tileQuad(vx, vy, [0, 0, 0, 0]);
+    const seed = (tile.x * 31 + tile.y * 17) & 255;
+    for (const [edge, i, j, k, l, side] of [
+      ['s', 3, 2, 0, 1, 'left'],
+      ['e', 2, 1, 3, 0, 'right'],
+    ] as const) {
+      const d = edgeNeighborDelta(viewEdgeToMapEdge(edge, rot));
+      const next = map.getTile(tile.x + d.x, tile.y + d.y);
+      const c = next ? viewCorners(next.corners, rot) : ([0, 0, 0, 0] as const);
+      const lift = next && next.tankLevel > 0 && !TERRAIN_MAP[next.terrain].isWater ? next.tankLevel : 0;
+      const da = view[i] + deck - c[k] - lift;
+      const db = view[j] + deck - c[l] - lift;
+      if (da <= 0 && db <= 0) continue;
+      ctx.save();
+      turn.swing(ctx, quad[i], quad[j], flat[i].y - quad[i].y, flat[j].y - quad[j].y);
+      this.shaper.drawCliff(ctx, quad[i], quad[j], da, db, side, TERRAIN_MAP[tile.terrain], side === 'left' ? seed : seed + 1);
+      ctx.restore();
+    }
+  }
+
+  private drawGroundMarks(
+    ctx: CanvasRenderingContext2D,
+    tile: TileData,
+    quad: readonly Point2D[],
+    showGrid: boolean,
+    highlightedExhibitIds: ReadonlySet<string>,
+  ): void {
     if (tile.exhibitId && highlightedExhibitIds.has(tile.exhibitId)) {
       ctx.fillStyle = 'rgba(255, 224, 102, 0.16)';
       ctx.beginPath();
@@ -780,6 +938,23 @@ export class IsoRenderer {
     }
   }
 
+  /** Has the other side of everything in the park drawn in quiet moments, so that turning the map is seamless. */
+  private foreseeTurns(store: GameStore): void {
+    for (const id of new Set(store.buildings.map((b) => b.buildingId))) modelSprites.foresee('b', id);
+    for (const id of new Set(store.scenery.map((s) => s.sceneryId))) {
+      const cfg = SCENERY_CATALOG[id];
+      if (cfg && cfg.kind !== 'foliage' && !(cfg.kind === 'rock' && !cfg.footprint)) modelSprites.foresee('s', id);
+    }
+    for (const id of new Set(store.animals.map((a) => a.speciesId))) modelSprites.foreseeAnimal(id);
+  }
+
+  private straight(map: TileMap, rot: MapRotation): Projector {
+    return (mx, my, height) => {
+      const v = mapToViewFloat(mx, my, map.width, map.height, rot);
+      return tileToWorld(v.x, v.y, height);
+    };
+  }
+
   /** Screen point of the middle of a plot. */
   private plotCentre(map: TileMap, plot: PlotRect, elevation: number, rot: MapRotation): Point2D {
     const v = mapToViewFloat(plot.x + plot.w / 2, plot.y + plot.h / 2, map.width, map.height, rot);
@@ -812,6 +987,11 @@ export class IsoRenderer {
     const openS = !next('s');
     const openE = !next('e');
     const centre = this.plotCentre(map, plot, elevation, rot);
+    if (this.turn) {
+      if (!openS || !openE) return;
+      this.drawTurnedBlock(ctx, centre, elevation, rot, (view) => modelSprites.building(b.buildingId, mapEdgeToViewEdge(FACING_EDGE[b.facing ?? 0], view)));
+      return;
+    }
     if (selectedMs !== null && !next('n') && !next('w')) {
       this.drawSelectionRing(ctx, centre.x, centre.y, 20 + 14 * Math.max(plot.w, plot.h), selectedMs);
     }
@@ -823,14 +1003,148 @@ export class IsoRenderer {
       modelSprites.draw(ctx, sprite, centre.x, centre.y);
       return;
     }
+    this.drawSlice(ctx, sprite, centre, vx, vy, openS, openE, next('w'), next('n'));
+  }
+
+  /** The strip of a sprite that stands on one front tile of its plot. */
+  private drawSlice(
+    ctx: CanvasRenderingContext2D,
+    sprite: Sprite,
+    centre: Point2D,
+    vx: number,
+    vy: number,
+    openS: boolean,
+    openE: boolean,
+    hasW: boolean,
+    hasN: boolean,
+  ): void {
     const mid = (vx - vy) * HALF_W;
-    const left = openS ? (next('w') ? mid - HALF_W : -Infinity) : mid;
-    const right = openE ? (next('n') ? mid + HALF_W : Infinity) : mid;
+    const left = openS ? (hasW ? mid - HALF_W : -Infinity) : mid;
+    const right = openE ? (hasN ? mid + HALF_W : Infinity) : mid;
     const x0 = Math.max(0, left - (centre.x - sprite.ax));
     const x1 = Math.min(sprite.w, right - (centre.x - sprite.ax) + 0.5);
     if (x1 <= x0) return;
     const k = sprite.canvas.width / sprite.w;
     ctx.drawImage(sprite.canvas, x0 * k, 0, (x1 - x0) * k, sprite.canvas.height, centre.x - sprite.ax + x0, centre.y - sprite.ay, x1 - x0, sprite.h);
+  }
+
+  /** A whole building or prop while the map turns, melting from one side view into the next. */
+  private drawTurnedBlock(
+    ctx: CanvasRenderingContext2D,
+    centre: Point2D,
+    elevation: number,
+    rot: MapRotation,
+    spriteFor: (view: MapRotation) => Sprite | null,
+    scale = 1,
+  ): void {
+    const turn = this.turn!;
+    ctx.save();
+    turn.carry(ctx, centre.x, centre.y + elevation * ELEV_STEP);
+    const main = spriteFor(rot);
+    if (main) modelSprites.draw(ctx, main, centre.x, centre.y, scale);
+    const next = spriteFor(((rot + (turn.angle > 0 ? 1 : 3)) % 4) as MapRotation);
+    const t = Math.max(0, (Math.abs(turn.angle) / (Math.PI / 4) - 0.35) / 0.65);
+    if (next && next !== main && t > 0) {
+      ctx.globalAlpha *= t * t * (3 - 2 * t) * 0.5;
+      modelSprites.draw(ctx, next, centre.x, centre.y, scale);
+    }
+    ctx.restore();
+  }
+
+  /** Plants, rocks, shelters, toys and tank props. Large ones are cut up like buildings. */
+  private drawSceneryPart(
+    ctx: CanvasRenderingContext2D,
+    map: TileMap,
+    s: PlacedScenery,
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    elevation: number,
+    rot: MapRotation,
+    timeMs: number,
+    selected: boolean,
+    building: boolean,
+    asleep: number,
+  ): void {
+    const cfg = SCENERY_CATALOG[s.sceneryId];
+    if (!cfg) return;
+    const plot = sceneryPlot(s);
+    const inPlot = (tx: number, ty: number) => tx >= plot.x && tx < plot.x + plot.w && ty >= plot.y && ty < plot.y + plot.h;
+    const next = (edge: CardinalEdge) => {
+      const d = edgeNeighborDelta(viewEdgeToMapEdge(edge, rot));
+      return inPlot(x + d.x, y + d.y);
+    };
+    const openS = !next('s');
+    const openE = !next('e');
+    const centre = this.plotCentre(map, plot, elevation, rot);
+    const plant = cfg.kind === 'foliage';
+    const wide = plot.w * plot.h > 1;
+    if (selected && !next('n') && !next('w')) {
+      ctx.save();
+      this.turn?.carry(ctx, centre.x, centre.y + elevation * ELEV_STEP);
+      this.drawSelectionRing(ctx, centre.x, centre.y, 20 + 14 * Math.max(plot.w, plot.h), timeMs);
+      ctx.restore();
+    }
+    if (!openS && !openE) return;
+    // Plants and boulders look the same from all sides
+    const round = plant || (cfg.kind === 'rock' && !cfg.footprint) || s.sceneryId === 'coral_reef' || s.sceneryId === 'kelp_forest';
+    const spriteFor = (view: MapRotation) =>
+      modelSprites.sceneryItem(s.sceneryId, round ? 's' : mapEdgeToViewEdge(FACING_EDGE[s.facing ?? 0], view));
+    let scale = 1;
+    if (s.small && cfg.footprint) scale = 2 / (cfg.footprint[0] + cfg.footprint[1]);
+    else if (plant || (cfg.kind === 'rock' && !wide)) scale = 0.94 + (((plot.x * 73 + plot.y * 151) >>> 0) % 7) * 0.03;
+    // Tall trees turn glassy while something is being built, so they don't hide the ground
+    const veil = building && plant && !BRUSH.has(s.sceneryId) ? 0.5 : 1;
+
+    if (this.turn || plant || !wide) {
+      if (!openS || !openE) return;
+      if (plant || !wide) {
+        ctx.save();
+        this.turn?.carry(ctx, centre.x, centre.y + elevation * ELEV_STEP);
+        if (cfg.kind !== 'marine_item') {
+          const rx = plant ? (wide ? 48 : 25) : 21;
+          this.drawIsoDropShadow(ctx, centre.x + 8, centre.y + 3, rx, rx * 0.47, 0.25);
+        }
+        ctx.restore();
+      }
+      if (veil < 1) {
+        ctx.save();
+        ctx.globalAlpha = veil;
+      }
+      if (this.turn) {
+        this.drawTurnedBlock(ctx, centre, elevation, rot, spriteFor, scale);
+      } else {
+        const sprite = spriteFor(rot);
+        if (sprite) this.envRenderer.drawModelScenery(ctx, sprite, centre, plot.x, plot.y, plant, timeMs, scale);
+      }
+      if (veil < 1) ctx.restore();
+    } else {
+      const sprite = spriteFor(rot);
+      if (sprite) this.drawSlice(ctx, sprite, centre, vx, vy, openS, openE, next('w'), next('n'));
+    }
+
+    if (asleep > 0 && openS && openE) {
+      const sprite = spriteFor(rot);
+      const drift = (timeMs * 0.0005) % 1;
+      ctx.save();
+      this.turn?.carry(ctx, centre.x, centre.y + elevation * ELEV_STEP);
+      ctx.font = 'bold 13px Verdana, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      const top = centre.y - (sprite ? sprite.ay * scale : 40) + 4;
+      for (let i = 0; i < 2; i++) {
+        const t = (drift + i * 0.5) % 1;
+        ctx.globalAlpha = Math.sin(t * Math.PI);
+        ctx.strokeStyle = 'rgba(24, 40, 70, 0.75)';
+        ctx.fillStyle = '#ffffff';
+        const zx = centre.x + 4 + t * 12;
+        const zy = top - t * 20;
+        ctx.strokeText('z', zx, zy);
+        ctx.fillText('z', zx, zy);
+      }
+      ctx.restore();
+    }
   }
 
   /** Lit rim along the far side of a raised block, and shade at the foot of a cliff behind. */
@@ -937,6 +1251,13 @@ export class IsoRenderer {
     const from = { n: 0, e: 1, s: 2, w: 3 }[edge];
     const ha = a.y - flat[from].y;
     const hb = b.y - flat[(from + 1) % 4].y;
+    if (this.turn) {
+      ctx.save();
+      this.turn.swing(ctx, a, b, -ha, -hb);
+      this.drawFenceEdge(ctx, a, b, h, edge, seg, timeMs, front);
+      ctx.restore();
+      return;
+    }
     if (rim === -Infinity || ha === hb) {
       this.drawFenceEdge(ctx, a, b, h, edge, seg, timeMs, front);
       return;
@@ -1461,7 +1782,12 @@ export class IsoRenderer {
     ctx.fillStyle = p.valid ? validFill : badFill;
     ctx.strokeStyle = p.valid ? validStroke : badStroke;
     ctx.lineWidth = 2.2;
-    const plot = p.kind === 'building' ? { ...p.coord, ...plotSize(p.itemId, p.facing ?? 0) } : { ...p.coord, w: 1, h: 1 };
+    const plot =
+      p.kind === 'building'
+        ? { ...p.coord, ...plotSize(p.itemId, p.facing ?? 0) }
+        : p.kind === 'scenery'
+          ? { ...p.coord, ...scenerySize({ sceneryId: p.itemId, facing: p.facing }) }
+          : { ...p.coord, w: 1, h: 1 };
     for (const c of plotTiles(plot)) {
       const t = map.getTile(c.x, c.y);
       if (!t) continue;
@@ -1480,21 +1806,21 @@ export class IsoRenderer {
         const sp = this.sprites.dinoEggSprite;
         ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + HALF_H - sp.height + 11);
       } else {
-        const sp = modelSprites.animal(p.itemId, 'walk', 'SE', -1, true);
+        const sp = modelSprites.animal(p.itemId, 'walk', 'SE', -1);
         if (sp) modelSprites.draw(ctx, sp, pos.x, pos.y + HALF_H);
       }
     } else if (p.kind === 'scenery') {
-      const model = modelSprites.sceneryItem(p.itemId as SceneryId);
-      const sp = this.sprites.getScenerySprite(p.itemId as SceneryId);
-      if (model) modelSprites.draw(ctx, model, pos.x, pos.y + HALF_H);
-      else ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
+      const round = SCENERY_CATALOG[p.itemId]?.kind === 'foliage';
+      const sprite = modelSprites.sceneryItem(p.itemId, round ? 's' : mapEdgeToViewEdge(FACING_EDGE[p.facing ?? 0], rot));
+      const at = this.plotCentre(map, plot, tile.elevation + tile.tankLevel, rot);
+      if (sprite) modelSprites.draw(ctx, sprite, at.x, at.y);
     } else if (p.kind === 'building') {
       const facing = p.facing ?? 0;
-      const sprite = modelSprites.building(p.itemId, mapEdgeToViewEdge(FACING_EDGE[facing], rot), true);
+      const sprite = modelSprites.building(p.itemId, mapEdgeToViewEdge(FACING_EDGE[facing], rot));
       const at = this.plotCentre(map, { ...p.coord, ...plotSize(p.itemId, facing) }, tile.elevation, rot);
       if (sprite) modelSprites.draw(ctx, sprite, at.x, at.y);
     } else if (p.kind === 'staff') {
-      const sp = modelSprites.staff(p.itemId as StaffRole, 'SE', -1, true);
+      const sp = modelSprites.staff(p.itemId as StaffRole, 'SE', -1);
       if (sp) modelSprites.draw(ctx, sp, pos.x, pos.y + HALF_H);
     }
     ctx.restore();

@@ -55,7 +55,7 @@ export type DockCategory =
 
 export type ConstructionSubTab = 'terrain' | 'paths' | 'elevation';
 export type BuildingSubTab = 'food' | 'services' | 'attractions' | 'decor';
-export type ExhibitSubTab = 'fences' | 'tanks' | 'foliage' | 'rocks' | 'shelters' | 'toys';
+export type ExhibitSubTab = 'fences' | 'tanks' | 'foliage' | 'rocks' | 'shelters' | 'toys' | 'care';
 
 export type BrushSize = 1 | 2 | 3 | 5;
 export type ElevationAction = 'raise' | 'lower' | 'cliff_up' | 'cliff_down' | 'flatten';
@@ -121,7 +121,7 @@ export type ActiveTool =
   | { kind: 'elevation'; action: ElevationAction; brushSize: BrushSize }
   | { kind: 'fence'; fenceId: FenceId }
   | { kind: 'animal'; speciesId: AnimalId }
-  | { kind: 'scenery'; sceneryId: SceneryId }
+  | { kind: 'scenery'; sceneryId: SceneryId; /** Item being moved, rather than a new one. */ moveId?: string }
   | { kind: 'building'; buildingId: BuildingId }
   | { kind: 'staff'; role: StaffRole }
   | { kind: 'bulldoze'; brushSize: BrushSize }
@@ -240,6 +240,7 @@ export type InspectorTarget =
   | { kind: 'guest'; guestId: string }
   | { kind: 'staff'; staffId: string }
   | { kind: 'building'; buildingId: string }
+  | { kind: 'scenery'; itemId: string }
   | null;
 
 export interface OverlapCandidate {

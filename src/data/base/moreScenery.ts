@@ -7,6 +7,21 @@ const plant = (id: string, name: string, shortName: string, cost: number, biome:
   kind: 'foliage', primaryColor: '#5c8c38', accentColor: '#7b5834',
 });
 
+const bigTree = (...[id, name, shortName, cost, biome, countsAs, description, pack]: Parameters<typeof plant>): Entry => ({
+  ...plant(id, name, shortName, cost, biome, countsAs, description, pack),
+  footprint: [2, 2],
+});
+
+const bigRock = (id: string, name: string, shortName: string, cost: number, biome: string, countsAs: string, footprint: readonly [number, number], description: string, pack: Entry['pack'] = 'base', perk?: Entry['perk']): Entry => ({
+  id, name, shortName, cost, biome, countsAs, footprint, description, pack, perk,
+  kind: 'rock', primaryColor: '#8a8f94', accentColor: '#5a6066',
+});
+
+const care = (id: string, name: string, shortName: string, cost: number, perk: NonNullable<Entry['perk']>, primaryColor: string, description: string, footprint?: readonly [number, number]): Entry => ({
+  id, name, shortName, cost, perk, primaryColor, description, footprint,
+  kind: 'care', biome: 'All Biomes', pack: 'base', accentColor: '#7a5636',
+});
+
 /** Extra plants, rocks, toys and shelters. `countsAs` names the original item that animals treat it as. */
 export const MORE_SCENERY: readonly Entry[] = [
   plant('birch_tree', 'Silver Birch', 'Birch', 60, 'Woodland', 'deciduous_oak', 'Slim white trunks for woodland animals.'),
@@ -36,11 +51,11 @@ export const MORE_SCENERY: readonly Entry[] = [
     countsAs: 'glacier_rock', primaryColor: '#bfe3f2', accentColor: '#7fb6d2', description: 'Blue-white needles of ice.',
   },
   {
-    id: 'grand_barn', name: 'Grand Barn', shortName: 'Big Barn', kind: 'shelter', cost: 780, biome: 'All Biomes', capacity: 8, pack: 'base',
+    id: 'grand_barn', footprint: [3, 2], name: 'Grand Barn', shortName: 'Big Barn', kind: 'shelter', cost: 780, biome: 'All Biomes', capacity: 8, pack: 'base',
     primaryColor: '#a5483a', accentColor: '#e9e2cf', description: 'Room for a whole herd (Capacity: 8 animals).',
   },
   {
-    id: 'thatched_hut', name: 'Thatched Shelter', shortName: 'Thatch Hut', kind: 'shelter', cost: 440, biome: 'Savannah', capacity: 5, pack: 'base',
+    id: 'thatched_hut', footprint: [2, 2], name: 'Thatched Shelter', shortName: 'Thatch Hut', kind: 'shelter', cost: 440, biome: 'Savannah', capacity: 5, pack: 'base',
     primaryColor: '#c9a35c', accentColor: '#7a5a30', description: 'Shade on poles under a thick straw roof (Capacity: 5 animals).',
   },
   {
@@ -56,7 +71,7 @@ export const MORE_SCENERY: readonly Entry[] = [
     primaryColor: '#e9d3cb', accentColor: '#9b6f5a', description: 'A pink block grazers queue up for.',
   },
   {
-    id: 'climbing_frame', name: 'Climbing Tower', shortName: 'Climb Tower', kind: 'toy', cost: 260, biome: 'Rainforest', pack: 'base',
+    id: 'climbing_frame', footprint: [2, 2], name: 'Climbing Tower', shortName: 'Climb Tower', kind: 'toy', cost: 260, biome: 'Rainforest', pack: 'base',
     primaryColor: '#a87444', accentColor: '#d8b06a', description: 'Platforms and ropes for animals that like to look down on you.',
   },
   {
@@ -64,7 +79,61 @@ export const MORE_SCENERY: readonly Entry[] = [
     countsAs: 'coral_reef', primaryColor: '#5f8a3a', accentColor: '#9bb04a', description: 'Tall swaying fronds. As good as coral to a sea creature.',
   },
   {
-    id: 'sunken_ship', name: 'Sunken Galleon', shortName: 'Shipwreck', kind: 'marine_item', cost: 360, biome: 'Marine Tank', pack: 'marineMania',
+    id: 'sunken_ship', footprint: [2, 2], name: 'Sunken Galleon', shortName: 'Shipwreck', kind: 'marine_item', cost: 360, biome: 'Marine Tank', pack: 'marineMania',
     countsAs: 'marine_buoy', primaryColor: '#7a5a3a', accentColor: '#c9a24a', description: 'A wreck to explore. Counts as a toy.',
+  },
+
+  // Big trees: two tiles each way, and tall enough to look up at
+  bigTree('ancient_oak', 'Ancient Oak', 'Big Oak', 260, 'Woodland', 'deciduous_oak', 'Centuries old, with shade for a whole herd.'),
+  bigTree('umbrella_acacia', 'Great Umbrella Acacia', 'Big Acacia', 280, 'Savannah', 'acacia_tree', 'Even giraffes look small under it.'),
+  bigTree('old_baobab', 'Ancient Baobab', 'Big Baobab', 320, 'Savannah', 'acacia_tree', 'A trunk as wide as an elephant is long.'),
+  bigTree('giant_kapok', 'Giant Kapok', 'Big Kapok', 320, 'Rainforest', 'rainforest_palm', 'The tallest tree in the rainforest.'),
+  bigTree('palm_cluster', 'Royal Palm', 'Big Palm', 230, 'Rainforest', 'rainforest_palm', 'A towering palm for a tropical skyline.'),
+  bigTree('redwood', 'Snowy Giant Spruce', 'Big Spruce', 300, 'Coniferous', 'snow_pine', 'A frosted giant for bears, wolves and tigers.'),
+  bigTree('bamboo_thicket', 'Bamboo Forest', 'Big Bamboo', 260, 'Highland', 'bamboo_grove', 'Thick canes over twice the height of a panda.'),
+  bigTree('giant_araucaria', 'Giant Araucaria', 'Big Araucaria', 330, 'Prehistoric', 'monkey_puzzle', 'Tall enough to feed an Apatosaurus.', 'dinoDigs'),
+
+  // Big rocks
+  bigRock('savannah_outcrop', 'Savannah Outcrop', 'Outcrop', 240, 'Savannah', 'savannah_rock', [2, 2], 'A weathered heap of boulders as tall as a giraffe’s shoulder.'),
+  bigRock('mossy_crag', 'Mossy Crag', 'Moss Crag', 260, 'Rainforest / Highland', 'mossy_rock', [2, 2], 'A damp grey crag with ferns in the cracks.'),
+  bigRock('iceberg_block', 'Iceberg', 'Iceberg', 280, 'Tundra', 'glacier_rock', [2, 2], 'Great blocks of blue ice.'),
+  bigRock('canyon_arch', 'Canyon Arch', 'Canyon Arch', 420, 'Desert', 'savannah_rock', [3, 2], 'A natural bridge of red sandstone.'),
+  bigRock('waterfall_cliff', 'Waterfall Cliff', 'Waterfall', 650, 'Rainforest / Highland', 'mossy_rock', [3, 2], 'A mossy cliff with falling water. Animals can drink here.', 'base', 'drinker'),
+  bigRock('volcanic_vent', 'Lava Vent', 'Lava Vent', 380, 'Prehistoric', 'volcanic_rock', [2, 2], 'It glows and smokes, but it’s quite safe.', 'dinoDigs'),
+
+  // More shelters
+  {
+    id: 'stone_lodge', footprint: [3, 3], name: 'Great Stone Lodge', shortName: 'Stone Lodge', kind: 'shelter', cost: 1450, biome: 'All Biomes', capacity: 12, pack: 'base',
+    primaryColor: '#b0a48c', accentColor: '#6b4a2c', description: 'Two elephant-sized doors and room for 12 animals.',
+  },
+  {
+    id: 'bamboo_pavilion', footprint: [2, 2], name: 'Bamboo Pavilion', shortName: 'Pavilion', kind: 'shelter', cost: 520, biome: 'Highland', capacity: 5, pack: 'base',
+    primaryColor: '#4f8a72', accentColor: '#cbbd62', description: 'A two-tiered roof on bamboo posts (Capacity: 5 animals).',
+  },
+  {
+    id: 'burrow_mound', name: 'Burrow', shortName: 'Burrow', kind: 'shelter', cost: 160, biome: 'All Biomes', capacity: 2, pack: 'base',
+    primaryColor: '#7a9a3c', accentColor: '#6b4a2c', description: 'A grassy mound with a hole in it. Fits where nothing else will (Capacity: 2 animals).',
+  },
+
+  // More toys
+  {
+    id: 'sunning_deck', footprint: [2, 2], name: 'Sunning Deck', shortName: 'Sun Deck', kind: 'toy', cost: 290, biome: 'All Biomes', pack: 'base',
+    primaryColor: '#d0a26a', accentColor: '#7a5636', description: 'Two platforms and a ramp for animals that like the high seat.',
+  },
+  {
+    id: 'termite_mound', name: 'Termite Mound', shortName: 'Termites', kind: 'toy', cost: 110, biome: 'Savannah', pack: 'base',
+    primaryColor: '#b5673a', accentColor: '#4a2a18', description: 'Filled with snacks. Anteaters and apes will work at it for hours.',
+  },
+
+  // Care
+  care('feeding_station', 'Feeding Station', 'Feeder', 220, 'feeder', '#a35a3c', 'Hay, greens and fruit under a roof. Animals get hungry half as fast.', [2, 1]),
+  care('water_trough', 'Water Trough', 'Water', 90, 'drinker', '#a5a196', 'Fresh water without digging a pond.'),
+  care('shade_sail', 'Shade Sail', 'Shade Sail', 240, 'shade', '#e8b04a', 'A cool spot. Animals rest faster and mind the crowds less.', [2, 2]),
+  care('mud_wallow', 'Mud Wallow', 'Mud Wallow', 180, 'wallow', '#7a5636', 'A good roll keeps skin healthy. Health recovers faster, and it’s fun.', [2, 2]),
+  care('keeper_station', 'Keeper’s Station', 'Keeper Hut', 340, 'clinic', '#4b8a5a', 'First aid and a broom. Sick animals recover here and there’s half the mess.'),
+  care('exhibit_sign', 'Exhibit Sign', 'Sign', 120, 'sign', '#2f6b3f', 'Tells guests what they’re looking at. They enjoy it more and give more.'),
+  {
+    id: 'sea_arch', footprint: [2, 2], name: 'Sea Arch', shortName: 'Sea Arch', kind: 'marine_item', cost: 260, biome: 'Marine Tank', pack: 'marineMania',
+    countsAs: 'coral_reef', primaryColor: '#7f8c94', accentColor: '#d8657a', description: 'A coral-covered arch to swim through.',
   },
 ];

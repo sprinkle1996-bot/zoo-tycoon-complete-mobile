@@ -1,3 +1,5 @@
+import { DEFAULT_CARE, exhibitGoals, isSolid } from '../world/exhibitCare';
+import { around, coverUnits, doorstep, plotTiles, sceneryPlot } from '../world/footprints';
 import { ANIMAL_CATALOG, FENCE_CATALOG, SCENERY_CATALOG } from '../data/catalog';
 import { TERRAIN_MAP } from '../data/terrain';
 import {
@@ -697,6 +699,32 @@ export function isEdgeBlockedByFence(tile: TileData, edge: CardinalEdge): boolea
   return seg !== null && seg.health > 0;
 }
 
+/** Works out where animals can walk, sleep, play, eat and drink among the things in an exhibit. */
+function layOut(items: readonly PlacedScenery[], tileKeys: ReadonlySet<string>): Pick<ExhibitInfo, 'solid' | 'dens' | 'spots'> {
+  const solid = new Set<string>();
+  const dens: ExhibitInfo['dens'] = [];
+  const spots: ExhibitInfo['spots'] = { toy: [], feeder: [], drinker: [] };
+  for (const item of items) if (isSolid(item.sceneryId)) for (const t of plotTiles(sceneryPlot(item))) solid.add(`${t.x},${t.y}`);
+  const open = (t: TileCoord) => tileKeys.has(`${t.x},${t.y}`) && !solid.has(`${t.x},${t.y}`);
+  for (const item of items) {
+    const cfg = SCENERY_CATALOG[item.sceneryId];
+    const plot = sceneryPlot(item);
+    if (cfg.kind === 'shelter' && item.sceneryId !== 'egg_incubator') {
+      const front = doorstep(plot, item.facing ?? 0);
+      const door = front[Math.floor(front.length / 2)];
+      const way = open(door) ? door : ([...front, ...around(plot)].find(open) ?? null);
+      // A shelter that a fence has been run through is no use to sleep in
+      if (way && plotTiles(plot).every((t) => tileKeys.has(`${t.x},${t.y}`))) {
+        dens.push({ id: item.id, capacity: cfg.capacity ?? 2, x: plot.x + plot.w / 2, y: plot.y + plot.h / 2, doorX: way.x + 0.5, doorY: way.y + 0.5 });
+      }
+      continue;
+    }
+    const kind = cfg.kind === 'toy' || cfg.perk === 'wallow' ? 'toy' : cfg.perk === 'feeder' || cfg.perk === 'drinker' ? cfg.perk : null;
+    if (kind) spots[kind].push(...(isSolid(item.sceneryId) ? around(plot) : plotTiles(plot)).filter(open));
+  }
+  return { solid, dens, spots };
+}
+
 export function detectAndEvaluateExhibits(
   map: TileMap,
   scenery: readonly PlacedScenery[],
@@ -788,6 +816,10 @@ export function detectAndEvaluateExhibits(
       let toyCount = 0;
       let hoopCount = 0;
       let incubatorCount = 0;
+      const perks: ExhibitInfo['perks'] = {};
+      const kinds = new Set<string>();
+      const toyKinds = new Set<string>();
+      const items: PlacedScenery[] = [];
       let hasGate = false;
       let gateCoord: TileCoord | null = null;
       let minFenceStrength = 5;
@@ -829,18 +861,23 @@ export function detectAndEvaluateExhibits(
           landTileCount++;
         }
 
-        const items = sceneryByTile.get(key);
-        if (items) {
-          for (const item of items) {
+        const here = sceneryByTile.get(key);
+        if (here) {
+          for (const item of here) {
             const cfg = SCENERY_CATALOG[item.sceneryId];
             if (!cfg) continue;
             const as = cfg.countsAs ?? item.sceneryId;
+            const cover = item.small ? 1 : coverUnits(item.sceneryId);
+            items.push(item);
+            if (cfg.perk) perks[cfg.perk] = (perks[cfg.perk] ?? 0) + 1;
+            if (cfg.kind === 'foliage' || cfg.kind === 'rock' || as === 'coral_reef') kinds.add(item.sceneryId);
+            if (cfg.kind === 'toy' || cfg.perk === 'wallow' || as === 'marine_buoy' || as === 'show_hoop') toyKinds.add(item.sceneryId);
             if (cfg.kind === 'foliage') {
-              foliageCount++;
-              foliageById[as] = (foliageById[as] ?? 0) + 1;
+              foliageCount += cover;
+              foliageById[as] = (foliageById[as] ?? 0) + cover;
             } else if (cfg.kind === 'rock') {
-              rockCount++;
-              rockById[as] = (rockById[as] ?? 0) + 1;
+              rockCount += cover;
+              rockById[as] = (rockById[as] ?? 0) + cover;
             } else if (cfg.kind === 'shelter') {
               shelters.push(item.sceneryId);
               if (item.sceneryId === 'egg_incubator') {
@@ -970,6 +1007,12 @@ export function detectAndEvaluateExhibits(
         rockById,
         shelters,
         shelterCapacity,
+        care: prevMatch ? prevMatch.care : { ...DEFAULT_CARE },
+        perks,
+        sceneryKinds: kinds.size,
+        toyKinds: toyKinds.size,
+        stars: prevMatch ? prevMatch.stars : 0,
+        ...layOut(items, tileKeys),
         animalIds: [],
         suitabilityBySpecies: {},
         overallSuitability: 0,
@@ -1046,5 +1089,6 @@ export function detectAndEvaluateExhibits(
     }
   }
 
+  for (const ex of exhibits) ex.stars = exhibitGoals(ex, animals).filter((g) => g.done).length;
   return exhibits;
 }

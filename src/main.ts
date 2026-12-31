@@ -5,9 +5,11 @@ import './styles/retro.css';
 
 import { callForSpecies } from './audio/animalCalls';
 import { SoundManager } from './audio/SoundManager';
+import { ALL_ANIMALS, ALL_BUILDINGS, ALL_SCENERY, ALL_STAFF } from './data/catalog';
 import { CameraController } from './engine/CameraController';
 import { GameStore } from './engine/GameStore';
 import { saveZooSlot } from './engine/SaveManager';
+import { modelSprites } from './render/ModelSprites';
 import { IsoRenderer } from './renderer/IsoRenderer';
 import { HudController } from './ui/HudController';
 import { MenuController } from './ui/MenuController';
@@ -77,11 +79,16 @@ function bootstrap(): void {
     const state = store.getState();
     if (state.appView !== 'PLAYING') return;
     if (store.animals.length > 0 || store.buildings.length > 0 || store.exhibits.length > 0) {
-      try {
-        saveZooSlot(store, { isAutosave: true });
-      } catch {
-        // Ignore storage quota errors
-      }
+      const save = () => {
+        try {
+          if (store.getState().appView === 'PLAYING') saveZooSlot(store, { isAutosave: true });
+        } catch {
+          // Ignore storage quota errors
+        }
+      };
+      // Writing a big park takes a moment: wait until nothing is moving
+      if ('requestIdleCallback' in window) window.requestIdleCallback(save, { timeout: 8000 });
+      else setTimeout(save, 0);
     }
   }, 45000);
 
@@ -158,6 +165,24 @@ function bootstrap(): void {
 
   // Render initial static isometric zoo backdrop behind the Home Screen
   renderStaticBackdrop();
+
+  // The backdrop fills in as its sprites arrive, and menu pictures are drawn before anyone opens a menu
+  let backdropQueued = false;
+  modelSprites.onSprite = () => {
+    if (backdropQueued || store.getState().appView === 'PLAYING') return;
+    backdropQueued = true;
+    requestAnimationFrame(() => {
+      backdropQueued = false;
+      if (store.getState().appView !== 'PLAYING') renderStaticBackdrop();
+    });
+  };
+  const sprites = renderer.getSprites();
+  modelSprites.prepare(() => {
+    for (const s of ALL_STAFF) sprites.getStaffThumbUrl(s.role);
+    for (const a of ALL_ANIMALS) sprites.getAnimalThumbUrl(a.id);
+    for (const s of ALL_SCENERY) sprites.getSceneryThumbUrl(s.id);
+    for (const b of ALL_BUILDINGS) sprites.getBuildingThumbUrl(b.id);
+  });
   registerServiceWorker();
 }
 

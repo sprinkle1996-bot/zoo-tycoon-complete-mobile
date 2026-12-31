@@ -57,7 +57,9 @@ import type {
   ResearchFundingLevel,
 } from '../types/game';
 import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS, ZOOKEEPER_PORTRAIT_SVG } from './ClassicIcons';
+import { BREEDING, careCost, DIETS, ENRICHMENT, exhibitGoals, HABITATS, mainSpecies, PERK_INFO, speciesName } from '../world/exhibitCare';
 import { ICONS } from './Icons';
+import { morphInto } from './morph';
 
 function escapeHtml(text: string): string {
   return text
@@ -67,6 +69,18 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+const PERK_SHORT = { feeder: 'Food', drinker: 'Water', shade: 'Rest', wallow: 'Health', clinic: 'First aid', sign: 'Guests' } as const;
+
+/** One line on what an item is good for. */
+function itemEffect(cfg: (typeof SCENERY_CATALOG)[string]): string {
+  if (cfg.perk) return PERK_INFO[cfg.perk].effect;
+  if (cfg.capacity) return `Sleeps ${cfg.capacity}`;
+  if (cfg.kind === 'toy') return 'Keeps boredom away';
+  if (cfg.id === 'water_filter') return 'Cleans the water';
+  if (cfg.id === 'egg_incubator') return 'Hatches eggs faster';
+  return cfg.biome;
+}
+
 function inspectorTargetKey(target: InspectorTarget): string {
   if (!target) return '';
   if (target.kind === 'animal') return `animal:${target.animalId}`;
@@ -74,6 +88,7 @@ function inspectorTargetKey(target: InspectorTarget): string {
   if (target.kind === 'staff') return `staff:${target.staffId}`;
   if (target.kind === 'exhibit') return `exhibit:${target.exhibitId}`;
   if (target.kind === 'building') return `building:${target.buildingId}`;
+  if (target.kind === 'scenery') return `scenery:${target.itemId}`;
   return `tile:${target.coord.x},${target.coord.y}`;
 }
 
@@ -89,6 +104,8 @@ const DOCK_ITEMS: readonly { id: DockCategory; label: string; icon: string }[] =
 
 type StatIconKey = keyof typeof CLASSIC_STAT_ICONS;
 type InspectorTabId =
+  | 'items'
+  | 'care'
   | 'status'
   | 'advisor'
   | 'info'
@@ -460,28 +477,11 @@ export class HudController {
     this.render(this.store.getState());
   }
 
-  /** Swaps in new markup, skipping no-op redraws and keeping every scrolled panel where it was. */
+  /** Brings the screen up to date with new markup, touching only what changed. */
   private paint(html: string): void {
     if (html === this.lastHtml) return;
-    const scrolled: { cls: string; nth: number; top: number; left: number }[] = [];
-    const seen = new Map<string, number>();
-    for (const el of this.root.querySelectorAll<HTMLElement>('div, section, nav')) {
-      const cls = el.classList[0];
-      if (!cls) continue;
-      const nth = seen.get(cls) ?? 0;
-      seen.set(cls, nth + 1);
-      if (el.scrollTop > 0 || el.scrollLeft > 0) {
-        scrolled.push({ cls, nth, top: el.scrollTop, left: el.scrollLeft });
-      }
-    }
-    this.root.innerHTML = html;
+    morphInto(this.root, html);
     this.lastHtml = html;
-    for (const s of scrolled) {
-      const el = this.root.querySelectorAll<HTMLElement>(`.${s.cls}`)[s.nth];
-      if (!el) continue;
-      el.scrollTop = s.top;
-      el.scrollLeft = s.left;
-    }
   }
 
   private render(state: GameState): void {
@@ -977,6 +977,163 @@ export class HudController {
     `;
   }
 
+  private renderExhibitStars(ex: ExhibitInfo): string {
+    const goals = exhibitGoals(ex, this.store.animals);
+    const got = goals.filter((g) => g.done).length;
+    return `
+      <div class="zt-star-card" id="exhibit-stars">
+        <div class="zt-star-head">
+          <strong>${got >= 5 ? 'A world-class exhibit' : got >= 3 ? 'A fine exhibit' : got >= 1 ? 'Off to a good start' : 'Room to grow'}</strong>
+          <span class="zt-star-row" aria-label="${got} of 5 stars">${goals.map((_, i) => `<i class="${i < got ? 'on' : ''}">★</i>`).join('')}</span>
+        </div>
+        <ul>
+          ${goals.map((g) => `<li class="${g.done ? 'done' : ''}"><b>${g.done ? '✓' : '○'}</b><span>${g.title}</span><em>${escapeHtml(g.detail)}</em></li>`).join('')}
+        </ul>
+        <p>More stars, more excited guests and bigger donations.</p>
+      </div>
+    `;
+  }
+
+  private renderExhibitItems(ex: ExhibitInfo): string {
+    const here = this.store.scenery.filter((s) => ex.tileKeys.has(`${s.x},${s.y}`));
+    const fixed = here.filter((s) => !['foliage', 'rock'].includes(SCENERY_CATALOG[s.sceneryId]?.kind ?? 'foliage'));
+    const green = new Map<string, number>();
+    for (const s of here) if (!fixed.includes(s)) green.set(s.sceneryId, (green.get(s.sceneryId) ?? 0) + 1);
+    const species = mainSpecies(ex, this.store.animals);
+    const plan = species ? this.store.landscapePlan(ex.id) : null;
+    const packs = this.store.getState().enabledPacks;
+    const furnish = species
+      ? plan && (plan.items.length > 0 || plan.terrain.length > 0)
+        ? `
+          <button type="button" id="btn-furnish" class="zt-action-btn" data-action="furnish" data-id="${ex.id}">
+            Furnish for ${escapeHtml(speciesName(species))} ($${plan.cost.toLocaleString()})
+          </button>
+          <p class="zt-care-note">Lays the right ground and adds what's missing: ${plan.items.length} item${plan.items.length === 1 ? '' : 's'}, ${plan.terrain.length} tiles. Nothing of yours is removed.</p>
+        `
+        : `<p class="zt-care-note">Everything ${escapeHtml(speciesName(species))} needs is here.</p>`
+      : ex.isTank
+        ? ''
+        : `
+          <p class="zt-care-note">Empty for now. Pick a habitat to lay it out in one go:</p>
+          <div class="zt-habitat-row">
+            ${HABITATS.filter((h) => packs[h.pack])
+              .map((h) => {
+                const cost = this.store.landscapePlan(ex.id, h.species)?.cost ?? 0;
+                return `<button type="button" id="furnish-${h.species}" class="zt-mini-btn secondary" data-action="furnish" data-id="${ex.id}" data-species="${h.species}">${h.name}<small>$${cost.toLocaleString()}</small></button>`;
+              })
+              .join('')}
+          </div>
+        `;
+    return `
+      ${furnish}
+      <div class="zt-item-list">
+        ${
+          fixed.length > 0
+            ? fixed
+                .map((s) => {
+                  const cfg = SCENERY_CATALOG[s.sceneryId];
+                  return `
+                    <div class="zt-item-row" id="row-${s.id}">
+                      <button type="button" class="zt-item-name" data-action="inspect-item" data-id="${s.id}">
+                        <img src="${this.sprites.getSceneryThumbUrl(s.sceneryId)}" alt="" />
+                        <span>${escapeHtml(cfg.shortName)}<small>${itemEffect(cfg)}</small></span>
+                      </button>
+                      ${s.small ? '' : `<button type="button" id="turn-${s.id}" class="zt-item-btn" data-action="turn-item" data-id="${s.id}" aria-label="Turn ${escapeHtml(cfg.shortName)}">${ICONS.rotateRight}</button>`}
+                      <button type="button" class="zt-item-btn" data-action="move-item" data-id="${s.id}">Move</button>
+                    </div>
+                  `;
+                })
+                .join('')
+            : '<p class="zt-care-note">No shelters, toys or care items yet.</p>'
+        }
+      </div>
+      ${
+        green.size > 0
+          ? `<p class="zt-care-note"><strong>Plants and rocks:</strong> ${[...green].map(([id, n]) => `${n} ${escapeHtml(SCENERY_CATALOG[id]?.shortName ?? id)}`).join(', ')}</p>`
+          : ''
+      }
+      <div class="zt-habitat-row">
+        ${(ex.isTank
+          ? ([['tanks', '+ Tank props']] as const)
+          : ([['shelters', '+ Shelter'], ['toys', '+ Toy'], ['care', '+ Care'], ['foliage', '+ Plants'], ['rocks', '+ Rocks']] as const)
+        )
+          .map(([tab, label]) => `<button type="button" id="add-${tab}" class="zt-mini-btn secondary" data-action="add-to-exhibit" data-tab="${tab}">${label}</button>`)
+          .join('')}
+      </div>
+    `;
+  }
+
+  private renderExhibitCare(ex: ExhibitInfo): string {
+    const row = (key: 'diet' | 'enrichment' | 'breeding', title: string, levels: readonly { name: string; note: string }[]) => `
+      <div class="zt-care-row">
+        <div class="zt-height-text"><strong>${title}</strong><span>${levels[ex.care[key]].note}</span></div>
+        <div class="zt-care-seg" role="group" aria-label="${title}">
+          ${levels.map((l, i) => `<button type="button" id="care-${key}-${i}" class="zt-seg-btn ${ex.care[key] === i ? 'active' : ''}" data-action="set-care" data-id="${ex.id}" data-key="${key}" data-level="${i}">${l.name}</button>`).join('')}
+        </div>
+      </div>
+    `;
+    const n = ex.animalIds.length;
+    const perks = (Object.keys(PERK_INFO) as (keyof typeof PERK_INFO)[]).filter((p) => ex.perks[p]);
+    return `
+      <div class="zt-care-total">Programme for ${n} animal${n === 1 ? '' : 's'} <strong>$${careCost(ex.care, n).toLocaleString()} a month</strong></div>
+      ${row('diet', 'Diet', DIETS)}
+      ${row('enrichment', 'Play programme', ENRICHMENT)}
+      ${row('breeding', 'Breeding', BREEDING)}
+      <div class="zt-care-row">
+        <div class="zt-height-text"><strong>Keeper talks</strong><span>Guests enjoy the visit more and give more ($110 a month)</span></div>
+        <div class="zt-care-seg"><button type="button" id="care-talks" class="zt-seg-btn ${ex.care.talks ? 'active' : ''}" data-action="toggle-talks" data-id="${ex.id}" aria-pressed="${ex.care.talks}">${ex.care.talks ? 'On' : 'Off'}</button></div>
+      </div>
+      ${
+        perks.length > 0
+          ? `<ul class="zt-perk-list">${perks.map((p) => `<li><strong>${PERK_INFO[p].name}:</strong> ${PERK_INFO[p].effect}</li>`).join('')}</ul>`
+          : ex.isTank
+            ? ''
+            : '<p class="zt-care-note">Feeders, troughs, shade, wallows, keeper huts and signs are under Exhibits, Care.</p>'
+      }
+    `;
+  }
+
+  /** Panel for a shelter, toy, care item or tank prop. */
+  private renderItemInspector(itemId: string, sheetCls: string, handleHtml: string): string {
+    const s = this.store.scenery.find((x) => x.id === itemId);
+    const cfg = s && SCENERY_CATALOG[s.sceneryId];
+    if (!s || !cfg) return '';
+    const ex = this.store.exhibits.find((e) => e.tileKeys.has(`${s.x},${s.y}`));
+    const inside = this.store.animals.filter((a) => a.insideOf === s.id);
+    return `
+      <section class="${sheetCls}" id="entity-inspector" aria-label="Exhibit Item">
+        ${handleHtml}
+        <div class="zt-inspector-head">
+          <div class="zt-inspector-title">
+            <span class="zt-portrait-medallion"><img src="${this.sprites.getSceneryThumbUrl(s.sceneryId)}" alt="" /></span>
+            <div class="zt-inspector-name-block">
+              <span class="zt-inspector-name-text">${escapeHtml(cfg.name)}</span>
+              <span class="zt-inspector-sub">${itemEffect(cfg)}${ex ? ` · ${escapeHtml(ex.name)}` : ''}</span>
+            </div>
+          </div>
+          <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
+        </div>
+        <div class="zt-sheet-body">
+          <div class="zt-inspector-tip">${escapeHtml(cfg.description)}</div>
+          ${
+            cfg.kind === 'shelter' && cfg.capacity
+              ? inside.length > 0
+                ? `<div class="zt-habitat-row"><span class="zt-care-note">Asleep inside:</span>${inside.map((a) => `<button type="button" class="zt-mini-btn secondary" data-action="inspect-animal" data-id="${a.id}">${escapeHtml(a.name)}</button>`).join('')}</div>`
+                : '<p class="zt-care-note">Nobody is in there right now. Tired animals go in to sleep.</p>'
+              : ''
+          }
+          ${s.small ? '<p class="zt-care-note">Squeezed in, from before items had their full size. Move it to a bigger spot to let it grow.</p>' : ''}
+          <div class="zt-inspector-actions">
+            ${s.small ? '' : `<button type="button" id="btn-turn-item" class="zt-action-btn" data-action="turn-item" data-id="${s.id}">Turn</button>`}
+            <button type="button" id="btn-move-item" class="zt-action-btn" data-action="move-item" data-id="${s.id}">Move</button>
+            ${ex ? `<button type="button" id="btn-item-exhibit" class="zt-action-btn secondary" data-action="inspect-exhibit" data-id="${ex.id}">Open exhibit</button>` : ''}
+            <button type="button" id="btn-sell-item" class="zt-action-btn danger" data-action="sell-item" data-id="${s.id}">Sell (+$${Math.round(cfg.cost * 0.4)})</button>
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
   /** The same control for an exhibit that already stands. */
   private renderExhibitHeightStepper(ex: ExhibitInfo, minDepth: number | undefined): string {
     const level = ex.isTank ? Math.round(ex.avgWaterDepth) : ex.fenceHeight;
@@ -1032,7 +1189,7 @@ export class HudController {
                   data-action="confirm-placement"
                   ${p.valid ? '' : 'disabled'}
                 >${confirmLabel}</button>
-                ${p.kind === 'building' ? `<button type="button" id="btn-turn-building" class="zt-cancel-btn zt-turn-btn" data-action="turn-building" aria-label="Turn building">${ICONS.rotateRight}<span>Turn</span></button>` : ''}
+                ${p.kind === 'building' || (p.kind === 'scenery' && SCENERY_CATALOG[p.itemId]?.kind !== 'foliage') ? `<button type="button" id="btn-turn-building" class="zt-cancel-btn zt-turn-btn" data-action="turn-building" aria-label="Turn">${ICONS.rotateRight}<span>Turn</span></button>` : ''}
                 <button type="button" id="btn-cancel-place" class="zt-cancel-btn" data-action="cancel-placement">Cancel</button>
               </div>
             </div>
@@ -1098,7 +1255,8 @@ export class HudController {
     } else if (tool.kind === 'scenery') {
       const cfg = SCENERY_CATALOG[tool.sceneryId];
       label = cfg.shortName;
-      hint = cfg.kind === 'marine_item' ? 'Drag pan · Tap in Tank' : 'Drag pan · Tap tile';
+      hint = cfg.kind === 'marine_item' ? 'Drag pan · Tap in Tank' : 'Drag pan · Tap to place';
+      if (tool.moveId) label = `Move ${cfg.shortName}`;
     } else if (tool.kind === 'building') {
       const cfg = BUILDING_CATALOG[tool.buildingId];
       label = cfg.shortName;
@@ -1591,7 +1749,7 @@ export class HudController {
             ];
 
       const tab =
-        this.inspectorTab === 'breakdown' || this.inspectorTab === 'actions'
+        this.inspectorTab === 'breakdown' || this.inspectorTab === 'items' || this.inspectorTab === 'care'
           ? this.inspectorTab
           : 'overview';
 
@@ -1688,11 +1846,11 @@ export class HudController {
           <div class="zt-breakdown-grid">
             <div class="zt-breakdown-card">
               <span>Foliage</span>
-              <strong>${ex.foliageCount} plants</strong>
+              <strong>${Math.round((ex.foliageCount / Math.max(1, ex.tiles.length)) * 100)}% of ground</strong>
             </div>
             <div class="zt-breakdown-card">
               <span>Rocks</span>
-              <strong>${ex.rockCount} rocks</strong>
+              <strong>${Math.round((ex.rockCount / Math.max(1, ex.tiles.length)) * 100)}% of ground</strong>
             </div>
             <div class="zt-breakdown-card">
               <span>Shelter</span>
@@ -1744,11 +1902,11 @@ export class HudController {
             }
           </div>
         `;
-      } else if (tab === 'actions') {
+      } else if (tab === 'items') {
+        bodyHtml = this.renderExhibitItems(ex);
+      } else if (tab === 'care') {
         bodyHtml = `
-          <div class="zt-inspector-tip">
-            <strong>Quick Management:</strong> Dispatch care staff, repair perimeter fences, or open the Animal Adoption catalog filtered to species compatible with <strong>${escapeHtml(ex.name)}</strong>.
-          </div>
+          ${this.renderExhibitCare(ex)}
           <div class="zt-inspector-actions">
             <button type="button" id="btn-call-exhibit-staff" class="zt-action-btn" data-action="call-exhibit-staff" data-id="${ex.id}">${callStaffLabel}</button>
             <button type="button" id="btn-repair-exhibit-fences" class="zt-action-btn ${repairCost > 0 ? '' : 'secondary'}" data-action="repair-exhibit-fences" data-id="${ex.id}">
@@ -1772,6 +1930,7 @@ export class HudController {
             ${ex.isTank ? `<span class="zt-badge">Clean ${Math.round(ex.waterCleanliness)}%</span>` : ''}
             ${ex.hasGrandstand ? `<span class="zt-badge" style="background:#dff0fa;color:#14567a;">Show Rating ${ex.showRating}%</span>` : ''}
           </div>
+          ${this.renderExhibitStars(ex)}
           ${this.renderExhibitHeightStepper(ex, primaryCfg?.minWaterDepth)}
           ${
             primary
@@ -1803,13 +1962,16 @@ export class HudController {
           </div>
           <div class="zt-inspector-tabs" role="tablist">
             <button type="button" class="zt-inspector-tab ${tab === 'overview' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="overview">Overview</button>
-            <button type="button" class="zt-inspector-tab ${tab === 'breakdown' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="breakdown">Breakdown</button>
-            <button type="button" class="zt-inspector-tab ${tab === 'actions' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="actions">Actions</button>
+            <button type="button" id="extab-items" class="zt-inspector-tab ${tab === 'items' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="items">Items</button>
+            <button type="button" id="extab-care" class="zt-inspector-tab ${tab === 'care' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="care">Care</button>
+            <button type="button" class="zt-inspector-tab ${tab === 'breakdown' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="breakdown">Details</button>
           </div>
           <div class="zt-sheet-body">${bodyHtml}</div>
         </section>
       `;
     }
+
+    if (ins.kind === 'scenery') return this.renderItemInspector(ins.itemId, sheetCls, handleHtml);
 
     if (ins.kind === 'building') {
       const b = this.store.buildings.find((item) => item.id === ins.buildingId);
@@ -2275,10 +2437,12 @@ export class HudController {
               ? 'rock'
               : sub === 'toys'
                 ? 'toy'
-                : 'shelter';
+                : sub === 'care'
+                  ? 'care'
+                  : 'shelter';
         const items = ALL_SCENERY.filter((s) => s.kind === kind && packs[s.pack]);
         content = `
-          <div class="zt-palette-strip" role="listbox" aria-label="Exhibit Scenery">
+          <div class="zt-palette-strip" id="scenery-strip-${sub}" role="listbox" aria-label="Exhibit Scenery">
             ${items
               .map((s) => {
                 const active =
@@ -2289,12 +2453,15 @@ export class HudController {
                     ? `<span class="zt-swatch-sub">Cap: ${s.capacity ?? 2}</span>`
                     : s.kind === 'toy'
                       ? `<span class="zt-swatch-sub">Fun +</span>`
-                      : '';
+                      : s.perk
+                        ? `<span class="zt-swatch-sub">${PERK_SHORT[s.perk]}</span>`
+                        : '';
                 return `
                   <button type="button" id="scenery-${s.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-scenery" data-scenery="${s.id}">
                     <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                     <span class="zt-swatch-name">${s.shortName}</span>
                     ${subTag}
+                    ${s.footprint ? `<span class="zt-size-corner">${s.footprint[0]}×${s.footprint[1]}</span>` : ''}
                     <span class="zt-swatch-cost">$${s.cost}</span>
                   </button>
                 `;
@@ -2318,6 +2485,7 @@ export class HudController {
               <button type="button" id="exsub-rocks" class="zt-subtab ${sub === 'rocks' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="rocks">Rocks</button>
               <button type="button" id="exsub-shelters" class="zt-subtab ${sub === 'shelters' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="shelters">Shelters</button>
               <button type="button" id="exsub-toys" class="zt-subtab ${sub === 'toys' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="toys">Toys</button>
+              <button type="button" id="exsub-care" class="zt-subtab ${sub === 'care' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="care">Care</button>
             </div>
             <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
           </div>
@@ -3541,11 +3709,43 @@ export class HudController {
         this.store.setBuildingTab(target.dataset.tab as BuildingSubTab);
         break;
       case 'turn-building':
-        this.store.turnPendingBuilding();
+        this.store.turnPending();
         break;
       case 'undo':
         this.store.undo();
         break;
+      case 'turn-item':
+        this.store.turnScenery(target.dataset.id!);
+        break;
+      case 'move-item':
+        this.store.startMoveScenery(target.dataset.id!);
+        break;
+      case 'sell-item':
+        this.store.sellScenery(target.dataset.id!);
+        break;
+      case 'inspect-item':
+        this.store.setInspector({ kind: 'scenery', itemId: target.dataset.id! });
+        break;
+      case 'inspect-animal':
+        this.store.setInspector({ kind: 'animal', animalId: target.dataset.id! });
+        break;
+      case 'add-to-exhibit':
+        this.store.setInspector(null);
+        this.store.setExhibitTab(target.dataset.tab as ExhibitSubTab);
+        break;
+      case 'furnish':
+        if (this.store.landscapeExhibit(target.dataset.id!, target.dataset.species || undefined)) this.sound.playPlace();
+        break;
+      case 'set-care': {
+        const key = target.dataset.key as 'diet' | 'enrichment' | 'breeding';
+        this.store.setExhibitCare(target.dataset.id!, { [key]: Number(target.dataset.level) as 0 | 1 | 2 });
+        break;
+      }
+      case 'toggle-talks': {
+        const ex = this.store.exhibits.find((e) => e.id === target.dataset.id);
+        if (ex) this.store.setExhibitCare(ex.id, { talks: !ex.care.talks });
+        break;
+      }
       case 'set-exhibit-tab':
         this.store.setExhibitTab(target.dataset.tab as ExhibitSubTab);
         break;

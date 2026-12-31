@@ -1,5 +1,7 @@
 import { MAP_LAYOUT_BY_ID, naturalScenery } from '../world/mapLayouts';
-import { covers, doorstep, plotOf, plotSize, plotTiles, type PlotRect } from '../world/footprints';
+import { covers, doorstep, plotOf, plotSize, plotTiles, type PlotRect, sceneryCovers, sceneryPlot, scenerySize } from '../world/footprints';
+import { careCost, exhibitGoals, HABITATS, mainSpecies, speciesName } from '../world/exhibitCare';
+import { planLandscape, type LandscapePlan } from '../world/landscaper';
 import { PATH_MAP } from '../data/paths';
 import {
   DEFAULT_FENCE_HEIGHT,
@@ -21,6 +23,7 @@ import type {
   AnimalEntity,
   AnimalId,
   BuildingId,
+  ExhibitCare,
   ExhibitInfo,
   ExpansionPack,
   Facing,
@@ -534,7 +537,7 @@ export class GameStore {
           const t = this.map.getTile(pen.x + dx, pen.y + dy);
           if (!t || t.isLocked || t.path) continue;
           t.terrain = pen.terrain;
-          this.scenery = this.scenery.filter((s) => s.x !== t.x || s.y !== t.y);
+          this.scenery = this.scenery.filter((s) => !sceneryCovers(s, t.x, t.y));
           this.buildings = this.buildings.filter((b) => !covers(b, t.x, t.y));
         }
       }
@@ -562,7 +565,7 @@ export class GameStore {
       if (!t || t.path || TERRAIN_MAP[t.terrain].isWater) return;
       if (!allowExterior && t.isLocked) return;
       if (allowExterior && (!t.isExterior || t.terrain === 'concrete')) return;
-      if (this.scenery.some((s) => s.x === x && s.y === y)) return;
+      if (this.scenery.some((s) => sceneryCovers(s, x, y))) return;
       this.scenery.push({ id: `scenery_${this.entitySeq++}`, sceneryId, x, y });
     };
 
@@ -1059,6 +1062,15 @@ export class GameStore {
     this.camera.zoom = Math.max(this.camera.minZoom, Math.min(this.camera.maxZoom, save.camera.zoom));
 
     this.recomputeExhibits();
+    if (!save.sized) {
+      this.growOldScenery();
+      this.recomputeExhibits();
+    }
+    for (const entry of save.exhibitCare ?? []) {
+      const match = this.exhibits.find((ex) => ex.tileKeys.has(entry.tileKey));
+      if (match) match.care = { ...match.care, ...entry.care };
+    }
+    this.refreshStars();
     if (Array.isArray(save.customExhibitNames) && save.customExhibitNames.length > 0) {
       for (const entry of save.customExhibitNames) {
         const match = this.exhibits.find((ex) => ex.tileKeys.has(entry.tileKey));
@@ -1422,6 +1434,7 @@ export class GameStore {
     this.uiRefreshAccumulator += simDt;
     if (this.uiRefreshAccumulator >= 0.85) {
       this.uiRefreshAccumulator = 0;
+      this.refreshStars();
       this.refreshMetricsAndObjectives();
       shouldEmit = true;
     }
@@ -1446,6 +1459,7 @@ export class GameStore {
     for (const a of this.animals) {
       animalUpkeep += ANIMAL_CATALOG[a.speciesId]?.monthlyUpkeep ?? 80;
     }
+    for (const ex of this.exhibits) animalUpkeep += careCost(ex.care, ex.animalIds.length);
     let buildingUpkeep = 0;
     for (const b of this.buildings) {
       buildingUpkeep += BUILDING_CATALOG[b.buildingId]?.monthlyUpkeep ?? 15;
@@ -1883,9 +1897,10 @@ export class GameStore {
       for (const c of coords) {
         const t = this.map.getTile(c.x, c.y);
         if (!t || t.isLocked) continue;
-        const sc = this.scenery.find((s) => s.x === c.x && s.y === c.y);
-        if (sc) refund += Math.round((SCENERY_CATALOG[sc.sceneryId]?.cost ?? 40) * 0.4);
+        const sc = this.scenery.find((s) => sceneryCovers(s, c.x, c.y));
+        if (sc && !counted.has(sc.id)) refund += Math.round((SCENERY_CATALOG[sc.sceneryId]?.cost ?? 40) * 0.4);
         const b = this.buildings.find((item) => covers(item, c.x, c.y));
+        if (sc) counted.add(sc.id);
         if (b && !counted.has(b.id)) refund += Math.round((BUILDING_CATALOG[b.buildingId]?.cost ?? 100) * 0.4);
         const hasRemovableFence = (['n', 'e', 's', 'w'] as const).some(
           (e) => t.edges[e] && !t.edges[e]!.isPerimeterWall,
@@ -1925,6 +1940,7 @@ export class GameStore {
     }
     this.state.activeTool = tool;
     this.state.pendingPlacement = null;
+    if (tool.kind === 'scenery') this.chosenFacing = tool.moveId ? (this.scenery.find((s) => s.id === tool.moveId)?.facing ?? 0) : null;
     this.state.liveCostTooltip = null;
     if (tool.kind !== 'pan') {
       this.state.inspector = null;
@@ -2105,7 +2121,7 @@ export class GameStore {
       this.rotAnimStartRad = this.continuousRotRad;
       this.rotAnimTargetRad = candidateTarget;
       this.rotAnimElapsed = 0;
-      this.rotAnimDuration = 0.34;
+      this.rotAnimDuration = 0.5;
       this.rotAnimEase = 'out';
       return;
     }
@@ -2114,7 +2130,7 @@ export class GameStore {
     this.rotAnimStartRad = this.continuousRotRad;
     this.rotAnimTargetRad = baseSnapped + delta * HALF_PI;
     this.rotAnimElapsed = 0;
-    this.rotAnimDuration = 0.36;
+    this.rotAnimDuration = 0.62;
     this.rotAnimEase = 'inout';
     this.rotAnimActive = true;
   }
@@ -2181,9 +2197,8 @@ export class GameStore {
 
     const eased =
       this.rotAnimEase === 'inout'
-        ? t < 0.5
-          ? 4 * t * t * t
-          : 1 - Math.pow(-2 * t + 2, 3) * 0.5
+        ? // Gathers speed and slows down gently, without a rush in the middle
+          (1 - Math.cos(t * Math.PI)) / 2
         : 1 - Math.pow(1 - t, 3);
 
     this.continuousRotRad =
@@ -2310,6 +2325,7 @@ export class GameStore {
 
     // 1. Animals (generous 30px hitbox centered on body)
     for (const a of this.animals) {
+      if (a.insideOf) continue;
       const sp = projectFloat(a.x, a.y, -10);
       const dist = Math.hypot(sp.x - sx, sp.y - sy);
       if (dist <= Math.max(30, 26 * cam.zoom)) {
@@ -2370,6 +2386,22 @@ export class GameStore {
             kindLabel: 'Building',
           },
           score: dist / reach - 2,
+        });
+      }
+    }
+
+    // 4b. Shelters, toys and care items. Plants and rocks stay out of the way of the exhibit itself
+    for (const s of this.scenery) {
+      const cfg = SCENERY_CATALOG[s.sceneryId];
+      if (!cfg || cfg.kind === 'foliage' || cfg.kind === 'rock') continue;
+      const plot = sceneryPlot(s);
+      const reach = Math.max(plot.w, plot.h);
+      const sp = projectFloat(s.x + plot.w / 2, s.y + plot.h / 2, -9 * reach);
+      const dist = Math.hypot(sp.x - sx, sp.y - sy);
+      if (dist <= Math.max(26, 26 * cam.zoom) * (0.5 + reach * 0.45)) {
+        scored.push({
+          candidate: { target: { kind: 'scenery', itemId: s.id }, label: cfg.shortName, kindLabel: 'Exhibit item' },
+          score: dist / reach + 4,
         });
       }
     }
@@ -2626,36 +2658,7 @@ export class GameStore {
         invalidReason,
       };
     } else if (tool.kind === 'scenery') {
-      const cfg = SCENERY_CATALOG[tool.sceneryId];
-      const occupied =
-        this.scenery.some((s) => s.x === coord.x && s.y === coord.y) ||
-        this.buildings.some((b) => covers(b, coord.x, coord.y));
-      const isWater = TERRAIN_MAP[tile.terrain].isWater;
-      const isMarineItem = cfg.kind === 'marine_item';
-      const valid =
-        !occupied &&
-        !tile.isLocked &&
-        !tile.path &&
-        (isMarineItem ? isWater : !isWater);
-      pending = {
-        kind: 'scenery',
-        itemId: cfg.id,
-        label: cfg.name,
-        cost: cfg.cost,
-        coord,
-        valid,
-        invalidReason: occupied
-          ? 'Tile is already occupied.'
-          : isMarineItem && !isWater
-            ? 'Place marine filters, buoys & hoops inside a Water Tank.'
-            : !isMarineItem && isWater
-              ? 'Cannot place land scenery on water.'
-              : tile.path
-                ? 'Cannot place scenery on a guest path.'
-                : tile.isExterior
-                  ? 'Stay inside the Zoo Perimeter Wall.'
-                  : undefined,
-      };
+      pending = this.planScenery(tool.sceneryId, coord, tool.moveId);
     } else if (tool.kind === 'building') {
       pending = this.planBuilding(tool.buildingId, coord);
     } else if (tool.kind === 'staff') {
@@ -2697,7 +2700,7 @@ export class GameStore {
       const t = this.map.getTile(c.x, c.y);
       if (!t || t.isExterior || t.isLocked) return 'Stay inside the Zoo Perimeter Wall.';
       if (t.exhibitId) return 'Place this outside exhibits and tanks.';
-      if (this.buildings.some((b) => covers(b, c.x, c.y)) || this.scenery.some((s) => s.x === c.x && s.y === c.y)) {
+      if (this.buildings.some((b) => covers(b, c.x, c.y)) || this.scenery.some((s) => sceneryCovers(s, c.x, c.y))) {
         return plot.w * plot.h > 1 ? 'Something is in the way.' : 'Tile is already occupied.';
       }
       if (TERRAIN_MAP[t.terrain].isWater) return 'Place on dry land.';
@@ -2744,13 +2747,196 @@ export class GameStore {
     };
   }
 
-  /** Quarter turn of the building about to be placed. */
-  turnPendingBuilding(): void {
+  /** Quarter turn of the building or exhibit item about to be placed. */
+  turnPending(): void {
     const p = this.state.pendingPlacement;
-    if (p?.kind !== 'building' || !this.lastBuildingTap) return;
+    if ((p?.kind !== 'building' && p?.kind !== 'scenery') || !this.lastBuildingTap) return;
     this.chosenFacing = (((p.facing ?? 0) + 1) % 4) as Facing;
-    this.state.pendingPlacement = this.planBuilding(p.itemId, this.lastBuildingTap);
+    const tool = this.state.activeTool;
+    this.state.pendingPlacement =
+      p.kind === 'building'
+        ? this.planBuilding(p.itemId, this.lastBuildingTap)
+        : this.planScenery(p.itemId, this.lastBuildingTap, tool.kind === 'scenery' ? tool.moveId : undefined);
     this.emit();
+  }
+
+  private sceneryProblem(id: SceneryId, plot: PlotRect, ignoreId?: string): string | undefined {
+    const marine = SCENERY_CATALOG[id]?.kind === 'marine_item';
+    const home = this.map.getTile(plot.x, plot.y)?.exhibitId;
+    for (const c of plotTiles(plot)) {
+      const t = this.map.getTile(c.x, c.y);
+      if (!t || t.isExterior || t.isLocked) return 'Stay inside the Zoo Perimeter Wall.';
+      if (this.buildings.some((b) => covers(b, c.x, c.y)) || this.scenery.some((s) => s.id !== ignoreId && sceneryCovers(s, c.x, c.y))) {
+        return plot.w * plot.h > 1 ? 'Something is in the way.' : 'Tile is already occupied.';
+      }
+      const wet = TERRAIN_MAP[t.terrain].isWater;
+      if (marine && !wet) return 'Place this in the water of a tank.';
+      if (!marine && wet) return 'Cannot place land scenery on water.';
+      if (t.path) return 'Cannot place scenery on a guest path.';
+      if ((c.x > plot.x && t.edges.w) || (c.y > plot.y && t.edges.n) || t.exhibitId !== home) return 'A fence is in the way.';
+    }
+    return undefined;
+  }
+
+  /** Finds the nearest way to fit an item over a tile, facing one way. */
+  private fitScenery(id: SceneryId, tap: TileCoord, facing: Facing, ignoreId?: string): { plot: PlotRect; problem?: string } {
+    const size = scenerySize({ sceneryId: id, facing });
+    const middle = { x: tap.x - Math.floor((size.w - 1) / 2), y: tap.y - Math.floor((size.h - 1) / 2), ...size };
+    const problem = this.sceneryProblem(id, middle, ignoreId);
+    if (!problem) return { plot: middle };
+    for (let dy = 0; dy < size.h; dy++) {
+      for (let dx = 0; dx < size.w; dx++) {
+        const plot = { x: tap.x - dx, y: tap.y - dy, ...size };
+        if (!this.sceneryProblem(id, plot, ignoreId)) return { plot };
+      }
+    }
+    return { plot: middle, problem };
+  }
+
+  private planScenery(id: SceneryId, tap: TileCoord, moveId?: string): PendingPlacement {
+    const cfg = SCENERY_CATALOG[id];
+    const moving = this.scenery.find((s) => s.id === moveId);
+    let facing: Facing = this.chosenFacing ?? moving?.facing ?? 0;
+    let fit = this.fitScenery(id, tap, facing, moveId);
+    if (fit.problem && this.chosenFacing === null && cfg.footprint && cfg.footprint[0] !== cfg.footprint[1]) {
+      const other = (facing === 0 ? 1 : 0) as Facing;
+      const turned = this.fitScenery(id, tap, other, moveId);
+      if (!turned.problem) {
+        fit = turned;
+        facing = other;
+      }
+    }
+    this.lastBuildingTap = { ...tap };
+    return {
+      kind: 'scenery',
+      itemId: id,
+      label: moving ? `Move ${cfg.name}` : cfg.name,
+      cost: moving ? 0 : cfg.cost,
+      coord: { x: fit.plot.x, y: fit.plot.y },
+      facing,
+      valid: !fit.problem,
+      invalidReason: fit.problem,
+    };
+  }
+
+  /** Quarter turn of something that already stands. It shuffles along a little if that's what it takes. */
+  turnScenery(itemId: string): void {
+    const s = this.scenery.find((x) => x.id === itemId);
+    if (!s || s.small) return;
+    const plot = sceneryPlot(s);
+    for (let i = 1; i <= 3; i++) {
+      const facing = (((s.facing ?? 0) + i) % 4) as Facing;
+      const size = scenerySize({ sceneryId: s.sceneryId, facing });
+      const same = size.w === plot.w && size.h === plot.h;
+      const fit = same ? { plot, problem: undefined } : this.fitScenery(s.sceneryId, { x: s.x, y: s.y }, facing, s.id);
+      if (fit.problem) continue;
+      this.undoable(this.takeSnapshot(), () => {
+        s.facing = facing;
+        s.x = fit.plot.x;
+        s.y = fit.plot.y;
+        return true;
+      });
+      this.state.hasUnsavedChanges = true;
+      this.recomputeExhibits();
+      this.emit();
+      return;
+    }
+    this.notify('There is no room to turn it here.', 'warning');
+  }
+
+  startMoveScenery(itemId: string): void {
+    const s = this.scenery.find((x) => x.id === itemId);
+    if (!s) return;
+    this.setActiveTool({ kind: 'scenery', sceneryId: s.sceneryId, moveId: s.id });
+    this.stagePlacement({ x: s.x, y: s.y });
+  }
+
+  sellScenery(itemId: string): void {
+    const i = this.scenery.findIndex((x) => x.id === itemId);
+    if (i < 0) return;
+    const cfg = SCENERY_CATALOG[this.scenery[i].sceneryId];
+    const refund = Math.round((cfg?.cost ?? 40) * 0.4);
+    const home = this.map.getTile(this.scenery[i].x, this.scenery[i].y)?.exhibitId;
+    this.undoable(this.takeSnapshot(), () => {
+      this.scenery.splice(i, 1);
+      if (!this.state.economy.unlimitedCash) this.state.economy.cash += refund;
+      return true;
+    });
+    if (this.state.inspector?.kind === 'scenery') this.state.inspector = home ? { kind: 'exhibit', exhibitId: home } : null;
+    this.state.hasUnsavedChanges = true;
+    this.recomputeExhibitsWithFeedback();
+    this.notify(`Sold ${cfg?.name ?? 'item'} (+$${refund.toLocaleString()})`, 'info');
+    this.emit();
+  }
+
+  /** Changes how an exhibit is run. */
+  setExhibitCare(exhibitId: string, change: Partial<ExhibitCare>): void {
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    if (!ex) return;
+    ex.care = { ...ex.care, ...change };
+    this.state.hasUnsavedChanges = true;
+    this.refreshStars();
+    this.emit();
+  }
+
+  private refreshStars(): void {
+    for (const ex of this.exhibits) ex.stars = exhibitGoals(ex, this.animals).filter((g) => g.done).length;
+  }
+
+  /** What it would take to furnish an exhibit for a species, or for the animals already in it. */
+  landscapePlan(exhibitId: string, speciesId?: string): LandscapePlan | null {
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    const species = speciesId ?? (ex && mainSpecies(ex, this.animals));
+    if (!ex || !species) return null;
+    return planLandscape(this.map, ex, this.scenery, species, ex.animalIds.length, this.state.enabledPacks);
+  }
+
+  landscapeExhibit(exhibitId: string, speciesId?: string): boolean {
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    const plan = this.landscapePlan(exhibitId, speciesId);
+    const econ = this.state.economy;
+    if (!ex || !plan) return false;
+    if (plan.items.length === 0 && plan.terrain.length === 0) {
+      this.notify(`${ex.name} already has everything it needs.`, 'info');
+      return false;
+    }
+    if (!econ.unlimitedCash && econ.cash < plan.cost) {
+      this.notify(`Not enough funds (need $${plan.cost.toLocaleString()})`, 'error');
+      return false;
+    }
+    const forWhom = HABITATS.find((h) => h.species === speciesId)?.name ?? speciesName(speciesId ?? mainSpecies(ex, this.animals) ?? '');
+    this.undoable(this.takeSnapshot(), () => {
+      for (const t of plan.terrain) this.map.paintTerrain(t.x, t.y, t.terrain, 1);
+      for (const it of plan.items) this.scenery.push({ id: `scenery_${this.entitySeq++}`, ...it });
+      if (!econ.unlimitedCash) econ.cash -= plan.cost;
+      return true;
+    });
+    econ.totalSpentConstruction += plan.cost;
+    econ.currentMonthLedger.constructionCosts += plan.cost;
+    this.state.hasUnsavedChanges = true;
+    this.recomputeExhibitsWithFeedback();
+    const now = this.exhibits.find((e) => e.tileKeys.has(`${ex.tiles[0].x},${ex.tiles[0].y}`));
+    if (now) this.state.inspector = { kind: 'exhibit', exhibitId: now.id };
+    this.notify(`Furnished ${ex.name}: ${forWhom}. Undo if you don't like it.`, 'success');
+    this.emit();
+    return true;
+  }
+
+  /** Gives items from older saves, which stood on one tile each, their full size wherever there is room. */
+  private growOldScenery(): void {
+    for (const s of this.scenery) {
+      const [front, deep] = SCENERY_CATALOG[s.sceneryId]?.footprint ?? [1, 1];
+      if (front * deep === 1) continue;
+      let done = false;
+      for (const facing of [0, 1] as const) {
+        const fit = this.fitScenery(s.sceneryId, { x: s.x, y: s.y }, facing, s.id);
+        if (fit.problem) continue;
+        Object.assign(s, { x: fit.plot.x, y: fit.plot.y, facing });
+        done = true;
+        break;
+      }
+      if (!done) s.small = true;
+    }
   }
 
   /** Brings the ground under a building to one height. */
@@ -2821,7 +3007,7 @@ export class GameStore {
     }
     if (!this.state.economy.unlimitedCash) this.state.economy.cash += step.cost;
     this.state.undoCount = this.undoSteps.length;
-    if (this.state.inspector?.kind === 'building' || this.state.inspector?.kind === 'exhibit') this.state.inspector = null;
+    if (this.state.inspector?.kind === 'building' || this.state.inspector?.kind === 'exhibit' || this.state.inspector?.kind === 'scenery') this.state.inspector = null;
     this.state.hasUnsavedChanges = true;
     this.notify('Undone.', 'info');
     this.emit();
@@ -3018,6 +3204,8 @@ export class GameStore {
             return t ? TERRAIN_MAP[t.terrain].isWater : false;
           });
           if (!hasWater) {
+            // Trees and rocks on the site don't belong in the sea
+            this.scenery = this.scenery.filter((s) => SCENERY_CATALOG[s.sceneryId]?.kind === 'marine_item' || !plotTiles(sceneryPlot(s)).some((c) => ex.tileKeys.has(`${c.x},${c.y}`)));
             const bed = Math.min(...ex.tiles.flatMap((tc) => this.map.getTile(tc.x, tc.y)?.corners ?? [0]));
             for (const tc of ex.tiles) {
               const t = this.map.getTile(tc.x, tc.y);
@@ -3224,19 +3412,31 @@ export class GameStore {
       );
     } else if (p.kind === 'scenery') {
       const sceneryId = p.itemId as SceneryId;
-      this.scenery.push({
-        id: `scenery_${this.entitySeq++}`,
-        sceneryId,
-        x: p.coord.x,
-        y: p.coord.y,
-      });
+      const facing = p.facing ?? 0;
+      const cfg = SCENERY_CATALOG[sceneryId];
+      const tool = this.state.activeTool;
+      const moved = tool.kind === 'scenery' && tool.moveId ? this.scenery.find((s) => s.id === tool.moveId) : undefined;
+      // Floors and platforms need level ground; trees and rocks take it as it comes
+      if (cfg.footprint && cfg.kind !== 'foliage' && cfg.kind !== 'rock' && cfg.kind !== 'marine_item') {
+        this.levelPlot({ ...p.coord, ...scenerySize({ sceneryId, facing }) });
+      }
+      if (moved) {
+        moved.x = p.coord.x;
+        moved.y = p.coord.y;
+        moved.facing = facing;
+        delete moved.small;
+        this.state.activeTool = { kind: 'pan' };
+        this.state.inspector = { kind: 'scenery', itemId: moved.id };
+      } else {
+        this.scenery.push({ id: `scenery_${this.entitySeq++}`, sceneryId, x: p.coord.x, y: p.coord.y, facing });
+      }
       if (!econ.unlimitedCash) econ.cash -= p.cost;
       econ.totalSpentConstruction += p.cost;
       econ.currentMonthLedger.constructionCosts += p.cost;
       this.recomputeExhibitsWithFeedback();
 
       // Secret Marine Mania Easter Egg: Mermaid Statue placed inside a Saltwater Tank spawns a Mermaid!
-      if (sceneryId === 'mermaid_statue') {
+      if (sceneryId === 'mermaid_statue' && !moved) {
         const tile = this.map.getTile(p.coord.x, p.coord.y);
         const ex = tile?.exhibitId
           ? this.exhibits.find((e) => e.id === tile.exhibitId)
@@ -3467,6 +3667,8 @@ export class GameStore {
       this.notify(`Move ${a.name} onto dry land.`, 'warning');
       return false;
     }
+    a.insideOf = undefined;
+    a.bedtimeIn = undefined;
     a.x = coord.x + 0.5;
     a.y = coord.y + 0.5;
     a.targetX = a.x;
@@ -3876,6 +4078,10 @@ export class GameStore {
       const b = this.buildings.find((x) => x.id === target.buildingId);
       if (!b) return;
       this.jumpCameraToTile(b.x, b.y);
+    } else if (target.kind === 'scenery') {
+      const s = this.scenery.find((x) => x.id === target.itemId);
+      if (!s) return;
+      this.jumpCameraToTile(s.x, s.y);
     } else if (target.kind === 'guest') {
       const g = this.guests.find((x) => x.id === target.guestId);
       if (!g) return;
@@ -4052,7 +4258,7 @@ export class GameStore {
     for (const c of coords) {
       const tile = this.map.getTile(c.x, c.y);
       if (!tile || tile.isLocked) continue;
-      const sIdx = this.scenery.findIndex((s) => s.x === c.x && s.y === c.y);
+      const sIdx = this.scenery.findIndex((s) => sceneryCovers(s, c.x, c.y));
       if (sIdx >= 0) {
         const removed = this.scenery.splice(sIdx, 1)[0];
         refund += Math.round((SCENERY_CATALOG[removed.sceneryId]?.cost ?? 40) * 0.4);
@@ -4092,9 +4298,11 @@ export class GameStore {
       if (est.count === 0) return false;
       if (
         TERRAIN_MAP[tool.terrain].isWater &&
-        this.map.getBrushCoords(coord.x, coord.y, tool.brushSize).some((c) => this.buildings.some((b) => covers(b, c.x, c.y)))
+        this.map
+          .getBrushCoords(coord.x, coord.y, tool.brushSize)
+          .some((c) => this.buildings.some((b) => covers(b, c.x, c.y)) || this.scenery.some((s) => SCENERY_CATALOG[s.sceneryId]?.footprint && SCENERY_CATALOG[s.sceneryId].kind !== 'marine_item' && sceneryCovers(s, c.x, c.y)))
       ) {
-        this.notify('A building stands there.', 'warning');
+        this.notify('Something is standing there.', 'warning');
         return false;
       }
       if (!econ.unlimitedCash && econ.cash < est.cost) {

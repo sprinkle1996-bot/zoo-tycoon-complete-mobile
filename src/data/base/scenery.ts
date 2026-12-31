@@ -1,5 +1,7 @@
 import type { SceneryId, SceneryKind } from '../../types/entities';
 
+export type ScenePerk = 'feeder' | 'drinker' | 'shade' | 'wallow' | 'clinic' | 'sign';
+
 export interface SceneryConfig {
   id: SceneryId;
   name: string;
@@ -11,6 +13,10 @@ export interface SceneryConfig {
   accentColor: string;
   /** Numeric shelter capacity (how many animals this shelter comfortably houses) */
   capacity?: number;
+  /** Tiles across the front and from front to back. One tile if left out. */
+  footprint?: readonly [number, number];
+  /** What a care item does for the animals around it. */
+  perk?: ScenePerk;
   /** Item whose place it takes when animals judge their home. */
   countsAs?: SceneryId;
   description: string;
@@ -112,6 +118,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
   // Shelters (with classic numeric capacity)
   {
     id: 'rock_cave',
+    footprint: [2, 2],
     name: 'Rock Cave Shelter',
     shortName: 'Rock Cave',
     kind: 'shelter',
@@ -124,6 +131,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
   },
   {
     id: 'icy_shelter',
+    footprint: [2, 2],
     name: 'Icy Rock Shelter',
     shortName: 'Ice Den',
     kind: 'shelter',
@@ -136,7 +144,8 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
   },
   {
     id: 'wood_shelter',
-    name: 'Small Wood Shelter',
+    footprint: [2, 1],
+    name: 'Wood Shelter',
     shortName: 'Wood Barn',
     kind: 'shelter',
     cost: 300,
@@ -150,6 +159,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
   // Enrichment Toys (satisfy Animal Fun needs & boost Happiness!)
   {
     id: 'lion_rock',
+    footprint: [2, 2],
     name: 'Lion Pride Rock',
     shortName: 'Lion Rock',
     kind: 'toy',
@@ -161,6 +171,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
   },
   {
     id: 'sunken_log',
+    footprint: [2, 1],
     name: 'Sunken Hollow Log',
     shortName: 'Hollow Log',
     kind: 'toy',
@@ -183,6 +194,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
   },
   {
     id: 'jungle_gym',
+    footprint: [2, 2],
     name: 'Timber Jungle Gym',
     shortName: 'Jungle Gym',
     kind: 'toy',

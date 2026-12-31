@@ -1,3 +1,4 @@
+import type { ScenePerk } from '../data/base/scenery';
 import type { PathType, TerrainType, TileCoord } from './grid';
 
 export type ExpansionPack = 'base' | 'dinoDigs' | 'marineMania';
@@ -15,7 +16,7 @@ export type FenceId =
   | 'tank_concrete'
   | 'tank_portal';
 
-export type SceneryKind = 'foliage' | 'rock' | 'shelter' | 'toy' | 'marine_item';
+export type SceneryKind = 'foliage' | 'rock' | 'shelter' | 'toy' | 'care' | 'marine_item';
 
 export type SceneryId = string;
 export type BuildingId = string;
@@ -35,8 +36,13 @@ export type AnimalId = string;
 export interface PlacedScenery {
   id: string;
   sceneryId: SceneryId;
+  /** North-west corner of the tiles it stands on. */
   x: number;
   y: number;
+  /** Which way the front looks: 0 south, 1 east, 2 north, 3 west. */
+  facing?: Facing;
+  /** From an older save, where there was no room for its full size: squeezed onto one tile. */
+  small?: true;
 }
 
 export interface PlacedBuilding {
@@ -121,6 +127,9 @@ export interface AnimalEntity {
   isSick: boolean;
   breedCooldown: number;
   wanderTimer: number;
+  /** Shelter it is on its way to for the night, and the one it is asleep in. */
+  bedtimeIn?: string;
+  insideOf?: string;
   needsCleanCount: number;
 }
 
@@ -217,6 +226,26 @@ export interface SuitabilityBreakdown {
   tips: string[];
 }
 
+/** Running costs and house rules of an exhibit. Numbers are levels, 0..2. */
+export interface ExhibitCare {
+  diet: 0 | 1 | 2;
+  enrichment: 0 | 1 | 2;
+  breeding: 0 | 1 | 2;
+  talks: boolean;
+}
+
+/** A shelter animals can go into. */
+export interface ExhibitDen {
+  id: string;
+  capacity: number;
+  /** Middle of the shelter. */
+  x: number;
+  y: number;
+  /** Middle of the tile in front of the way in. */
+  doorX: number;
+  doorY: number;
+}
+
 export interface ExhibitInfo {
   id: string;
   name: string;
@@ -253,6 +282,19 @@ export interface ExhibitInfo {
   rockById: Partial<Record<SceneryId, number>>;
   shelters: SceneryId[];
   shelterCapacity: number;
+  care: ExhibitCare;
+  /** Care items present, by what they do. */
+  perks: Partial<Record<ScenePerk, number>>;
+  /** Different kinds of plants, rocks and reef. */
+  sceneryKinds: number;
+  toyKinds: number;
+  /** 0..5, see exhibitGoals. */
+  stars: number;
+  /** Tiles animals walk round. */
+  solid: Set<string>;
+  dens: ExhibitDen[];
+  /** Where animals go to play, eat and drink. */
+  spots: { toy: TileCoord[]; feeder: TileCoord[]; drinker: TileCoord[] };
   animalIds: string[];
   suitabilityBySpecies: Record<string, SuitabilityBreakdown>;
   overallSuitability: number;

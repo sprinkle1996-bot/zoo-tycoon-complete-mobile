@@ -41,6 +41,8 @@ export interface ZooSaveFile {
   version: 1;
   /** Set once a save stores corner heights. Older saves have stepped terrain, which is smoothed on loading. */
   slopes?: true;
+  /** Set once a save stores scenery at its full size. Items in older saves stood on one tile each. */
+  sized?: true;
   savedAt: string;
   zooName: string;
   mapWidth: number;
@@ -57,6 +59,7 @@ export interface ZooSaveFile {
   unlockAllSpecies?: boolean;
   unlockedSecretIds?: string[];
   customExhibitNames?: { tileKey: string; name: string }[];
+  exhibitCare?: { tileKey: string; care: import('../types/entities').ExhibitCare }[];
   camera: Pick<CameraState, 'x' | 'y' | 'zoom'>;
   showGrid: boolean;
   tiles: CompactTileRecord[];
@@ -129,6 +132,7 @@ export function serializeZoo(store: GameStore): ZooSaveFile {
   return {
     version: 1,
     slopes: true,
+    sized: true,
     savedAt: new Date().toISOString(),
     zooName: state.zooName,
     mapWidth: store.map.width,
@@ -157,6 +161,9 @@ export function serializeZoo(store: GameStore): ZooSaveFile {
     unlockAllSpecies: state.unlockAllSpecies,
     unlockedSecretIds: [...state.unlockedSecretIds],
     customExhibitNames,
+    exhibitCare: store.exhibits
+      .filter((ex) => ex.tiles.length > 0)
+      .map((ex) => ({ tileKey: `${ex.tiles[0].x},${ex.tiles[0].y}`, care: { ...ex.care } })),
     camera: {
       x: store.camera.x,
       y: store.camera.y,

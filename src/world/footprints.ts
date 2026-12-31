@@ -1,5 +1,5 @@
-import { BUILDING_CATALOG } from '../data/catalog';
-import type { BuildingId, Facing, PlacedBuilding } from '../types/entities';
+import { BUILDING_CATALOG, SCENERY_CATALOG } from '../data/catalog';
+import type { BuildingId, Facing, PlacedBuilding, PlacedScenery, SceneryId } from '../types/entities';
 import type { TileCoord } from '../types/grid';
 
 /** Tiles a building covers. (x, y) is its north-west corner. */
@@ -38,6 +38,33 @@ export function distanceTo(b: Placed, px: number, py: number): number {
   const nx = Math.max(r.x + 0.5, Math.min(r.x + r.w - 0.5, px));
   const ny = Math.max(r.y + 0.5, Math.min(r.y + r.h - 0.5, py));
   return Math.hypot(px - nx, py - ny);
+}
+
+export function scenerySize(s: Pick<PlacedScenery, 'sceneryId' | 'facing' | 'small'>): { w: number; h: number } {
+  if (s.small) return { w: 1, h: 1 };
+  const [front, deep] = SCENERY_CATALOG[s.sceneryId]?.footprint ?? [1, 1];
+  return (s.facing ?? 0) % 2 === 0 ? { w: front, h: deep } : { w: deep, h: front };
+}
+
+export function sceneryPlot(s: Omit<PlacedScenery, 'id'>): PlotRect {
+  return { x: s.x, y: s.y, ...scenerySize(s) };
+}
+
+export function sceneryCovers(s: PlacedScenery, x: number, y: number): boolean {
+  if (x < s.x || y < s.y) return false;
+  const { w, h } = scenerySize(s);
+  return x < s.x + w && y < s.y + h;
+}
+
+/** How much of the ground a plant or rock is counted as covering. Big ones count for more, but not for every tile. */
+export function coverUnits(id: SceneryId): number {
+  const [w, d] = SCENERY_CATALOG[id]?.footprint ?? [1, 1];
+  return Math.max(1, Math.floor((w * d) / 2));
+}
+
+/** Tiles all the way round a plot. */
+export function around(r: PlotRect): TileCoord[] {
+  return ([0, 1, 2, 3] as const).flatMap((f) => doorstep(r, f));
 }
 
 /** Tiles just outside the front wall. */

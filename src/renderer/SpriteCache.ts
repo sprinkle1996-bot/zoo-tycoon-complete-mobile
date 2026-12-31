@@ -2,7 +2,6 @@ import { PERIOD, renderGroundTile } from '../render/groundTexture';
 import { modelSprites } from '../render/ModelSprites';
 import {
   ALL_FENCES,
-  ALL_SCENERY,
 } from '../data/catalog';
 import { PATH_LIST } from '../data/paths';
 import { TERRAIN_LIST } from '../data/terrain';
@@ -81,17 +80,10 @@ function drawFoliageCluster(
   }
 }
 
-/** Props that still use a drawn sprite; everything else has a 3D model. */
-const HAND_DRAWN = new Set<SceneryId>([
-  'rock_cave', 'icy_shelter', 'wood_shelter', 'lion_rock', 'sunken_log', 'enrichment_ball', 'jungle_gym',
-  'dino_shelter', 'egg_incubator', 'water_filter', 'marine_buoy', 'show_hoop', 'coral_reef', 'mermaid_statue',
-]);
-
 export class SpriteCache {
   private terrainSprites = new Map<string, HTMLCanvasElement>();
   private pathSprites = new Map<PathType, HTMLCanvasElement>();
   private groundTiles = new Map<string, HTMLCanvasElement>();
-  private scenerySprites = new Map<SceneryId, HTMLCanvasElement>();
   private fenceThumbSprites = new Map<FenceId, HTMLCanvasElement>();
   private thumbUrlCache = new Map<string, string>();
 
@@ -103,7 +95,6 @@ export class SpriteCache {
   constructor() {
     this.buildTerrainSprites();
     this.buildPathSprites();
-    this.buildScenerySprites();
     this.buildFenceThumbSprites();
     this.entranceGateSprite = this.buildEntranceGateSprite();
     this.dinoEggSprite = this.buildDinoEggSprite();
@@ -137,10 +128,6 @@ export class SpriteCache {
     return tile;
   }
 
-  getScenerySprite(sceneryId: SceneryId): HTMLCanvasElement {
-    return this.scenerySprites.get(sceneryId)!;
-  }
-
   private canvasToCachedUrl(key: string, canvas: HTMLCanvasElement | undefined): string {
     if (!canvas) return '';
     const existing = this.thumbUrlCache.get(key);
@@ -151,16 +138,15 @@ export class SpriteCache {
   }
 
   getAnimalThumbUrl(id: AnimalId): string {
-    return this.canvasToCachedUrl(`ani_${id}`, modelSprites.animal(id, 'walk', 'SE', -1, true)?.canvas);
+    return modelSprites.animalPicture(id);
   }
 
   getBuildingThumbUrl(id: BuildingId): string {
-    const key = `bldg_${id}`;
-    return this.thumbUrlCache.get(key) ?? this.canvasToCachedUrl(key, modelSprites.buildingThumb(id).canvas);
+    return modelSprites.buildingPicture(id);
   }
 
   getSceneryThumbUrl(id: SceneryId): string {
-    return this.canvasToCachedUrl(`scen_${id}`, modelSprites.sceneryItem(id)?.canvas ?? this.scenerySprites.get(id));
+    return modelSprites.sceneryPicture(id);
   }
 
   getFenceThumbUrl(id: FenceId): string {
@@ -168,7 +154,7 @@ export class SpriteCache {
   }
 
   getStaffThumbUrl(role: StaffRole): string {
-    return this.canvasToCachedUrl(`staff_${role}`, modelSprites.staff(role, 'SE', -1, true)?.canvas);
+    return modelSprites.staffPicture(role);
   }
 
   getTerrainThumbUrl(terrain: TerrainType): string {
@@ -551,458 +537,6 @@ export class SpriteCache {
       ctx.fillStyle = col;
       ctx.fillRect(fx, fy, 2.2, 2.2);
     }
-    return canvas;
-  }
-
-  private buildScenerySprites(): void {
-    for (let i = 0; i < ALL_SCENERY.length; i++) {
-      const cfg = ALL_SCENERY[i];
-      if (!HAND_DRAWN.has(cfg.id)) continue;
-      this.scenerySprites.set(cfg.id, this.renderScenery(cfg.id, i * 83 + 17));
-    }
-  }
-
-  private renderScenery(id: SceneryId, seed: number): HTMLCanvasElement {
-    const w = 72;
-    const h = 76;
-    const canvas = createCanvas(w, h);
-    const ctx = canvas.getContext('2d')!;
-    const rand = mulberry32(seed);
-
-    // Rich directional cast shadow (signature 2003 pre-rendered depth)
-    ctx.fillStyle = 'rgba(14, 22, 11, 0.34)';
-    ctx.beginPath();
-    ctx.ellipse(39, 63, 21, 9, 0.12, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (id === 'acacia_tree') {
-      ctx.strokeStyle = '#5c3f24';
-      ctx.lineWidth = 4.5;
-      ctx.beginPath();
-      ctx.moveTo(35, 63);
-      ctx.quadraticCurveTo(33, 47, 36, 33);
-      ctx.moveTo(35, 43);
-      ctx.lineTo(23, 34);
-      ctx.moveTo(35, 41);
-      ctx.lineTo(48, 33);
-      ctx.stroke();
-      drawFoliageCluster(ctx, 25, 31, 14, 6.5, '#345721', '#537a31', '#7ea346', rand, 32);
-      drawFoliageCluster(ctx, 45, 31, 15, 6.5, '#345721', '#537a31', '#7ea346', rand, 32);
-      drawFoliageCluster(ctx, 35, 26, 19, 7.5, '#345721', '#5c8736', '#8db352', rand, 44);
-    } else if (id === 'bamboo_grove') {
-      for (const s of [
-        { x: 24, top: 20 },
-        { x: 31, top: 13 },
-        { x: 38, top: 16 },
-        { x: 45, top: 23 },
-      ]) {
-        ctx.strokeStyle = '#3f7e2d';
-        ctx.lineWidth = 3.2;
-        ctx.beginPath();
-        ctx.moveTo(s.x, 63);
-        ctx.lineTo(s.x + 1, s.top);
-        ctx.stroke();
-        ctx.fillStyle = '#92cc60';
-        for (let y = s.top + 8; y < 58; y += 9) ctx.fillRect(s.x - 1.5, y, 4, 1.5);
-        drawFoliageCluster(ctx, s.x + 2, s.top + 5, 7, 4.5, '#2b591e', '#4d8f36', '#7ec255', rand, 14);
-      }
-    } else if (id === 'rainforest_palm' || id === 'cycad_palm') {
-      const isCycad = id === 'cycad_palm';
-      ctx.strokeStyle = isCycad ? '#5c3e20' : '#6c4b2d';
-      ctx.lineWidth = isCycad ? 6.5 : 4.5;
-      ctx.beginPath();
-      ctx.moveTo(35, 63);
-      ctx.quadraticCurveTo(isCycad ? 35 : 29, 47, 35, isCycad ? 38 : 26);
-      ctx.stroke();
-      const topY = isCycad ? 38 : 26;
-      for (const ang of [-2.7, -2.1, -1.4, -0.7, -0.1, 0.5, 1.0]) {
-        ctx.strokeStyle = isCycad ? '#3d7c30' : '#276931';
-        ctx.lineWidth = 4.2;
-        ctx.beginPath();
-        ctx.moveTo(35, topY);
-        ctx.quadraticCurveTo(
-          35 + Math.cos(ang) * 15,
-          topY + Math.sin(ang) * 8 - 5,
-          35 + Math.cos(ang) * 23,
-          topY + Math.sin(ang) * 13 + 5,
-        );
-        ctx.stroke();
-        ctx.strokeStyle = '#5da34a';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-    } else if (id === 'prehistoric_fern') {
-      for (const ang of [-2.7, -2.1, -1.4, -0.7, -0.1, 0.4]) {
-        ctx.strokeStyle = '#2d6e32';
-        ctx.lineWidth = 3.8;
-        ctx.beginPath();
-        ctx.moveTo(36, 61);
-        ctx.quadraticCurveTo(
-          36 + Math.cos(ang) * 13,
-          47,
-          36 + Math.cos(ang) * 22,
-          54 + Math.sin(ang) * 8,
-        );
-        ctx.stroke();
-      }
-      drawFoliageCluster(ctx, 36, 53, 9, 5, '#255928', '#468c3e', '#78bf5a', rand, 20);
-    } else if (id === 'monkey_puzzle') {
-      ctx.fillStyle = '#52361f';
-      ctx.fillRect(34, 24, 4.5, 39);
-      for (const tier of [
-        { y: 45, w: 20 },
-        { y: 35, w: 17 },
-        { y: 25, w: 14 },
-        { y: 16, w: 10 },
-      ]) {
-        drawFoliageCluster(ctx, 36, tier.y, tier.w, 5, '#1c4724', '#2d6636', '#4d8c4d', rand, 24);
-      }
-    } else if (id === 'deciduous_oak') {
-      // Rich multi-cluster oak tree matching photo-2.png!
-      ctx.fillStyle = '#54381f';
-      ctx.fillRect(32, 41, 6.5, 22);
-      ctx.strokeStyle = '#472e18';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(35, 46);
-      ctx.lineTo(25, 36);
-      ctx.moveTo(35, 44);
-      ctx.lineTo(45, 35);
-      ctx.stroke();
-      drawFoliageCluster(ctx, 25, 34, 13, 10, '#22451a', '#3d6e29', '#6b993d', rand, 34);
-      drawFoliageCluster(ctx, 45, 35, 12, 9.5, '#22451a', '#3d6e29', '#6b993d', rand, 32);
-      drawFoliageCluster(ctx, 35, 24, 15, 11, '#264d1d', '#497d31', '#82ad49', rand, 44);
-    } else if (id === 'snow_pine') {
-      ctx.fillStyle = '#523721';
-      ctx.fillRect(34, 52, 4.5, 12);
-      for (const t of [
-        { y: 53, w: 19, h: 16 },
-        { y: 42, w: 15, h: 15 },
-        { y: 31, w: 11, h: 14 },
-      ]) {
-        ctx.fillStyle = '#254a34';
-        ctx.beginPath();
-        ctx.moveTo(36, t.y - t.h);
-        ctx.lineTo(36 + t.w, t.y);
-        ctx.lineTo(36 - t.w, t.y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#e5f0f7';
-        ctx.beginPath();
-        ctx.moveTo(36, t.y - t.h);
-        ctx.lineTo(36 + t.w * 0.56, t.y - t.h * 0.44);
-        ctx.lineTo(36 - t.w * 0.56, t.y - t.h * 0.44);
-        ctx.closePath();
-        ctx.fill();
-      }
-    } else if (
-      id === 'savannah_rock' ||
-      id === 'mossy_rock' ||
-      id === 'glacier_rock' ||
-      id === 'volcanic_rock'
-    ) {
-      const palette =
-        id === 'savannah_rock'
-          ? ['#9c7d52', '#c2a678', '#6e5434']
-          : id === 'mossy_rock'
-            ? ['#70756d', '#91998e', '#4c524a']
-            : id === 'volcanic_rock'
-              ? ['#47444a', '#666169', '#29272b']
-              : ['#8ec0da', '#d4edfc', '#5d8eab'];
-
-      ctx.fillStyle = palette[2];
-      ctx.beginPath();
-      ctx.moveTo(19, 60);
-      ctx.lineTo(28, 41);
-      ctx.lineTo(47, 43);
-      ctx.lineTo(54, 60);
-      ctx.lineTo(36, 65);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = palette[0];
-      ctx.beginPath();
-      ctx.moveTo(19, 60);
-      ctx.lineTo(28, 41);
-      ctx.lineTo(39, 49);
-      ctx.lineTo(36, 65);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = palette[1];
-      ctx.beginPath();
-      ctx.moveTo(28, 41);
-      ctx.lineTo(47, 43);
-      ctx.lineTo(39, 49);
-      ctx.closePath();
-      ctx.fill();
-
-      if (id === 'mossy_rock') {
-        drawFoliageCluster(ctx, 34, 45, 8, 3.5, '#2d5924', '#4d823b', '#70a852', rand, 14);
-      } else if (id === 'volcanic_rock') {
-        ctx.strokeStyle = '#e0672b';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.moveTo(30, 44);
-        ctx.lineTo(37, 58);
-        ctx.stroke();
-      }
-    } else if (id === 'rock_cave' || id === 'icy_shelter' || id === 'dino_shelter') {
-      const isIce = id === 'icy_shelter';
-      const isDino = id === 'dino_shelter';
-      ctx.fillStyle = isIce ? '#6fa4c2' : isDino ? '#5c4b3b' : '#705a44';
-      ctx.beginPath();
-      ctx.moveTo(10, 62);
-      ctx.quadraticCurveTo(18, 24, 37, 26);
-      ctx.quadraticCurveTo(56, 28, 62, 62);
-      ctx.lineTo(36, 68);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = isIce ? '#b3dcf2' : isDino ? '#856e56' : '#9c8264';
-      ctx.beginPath();
-      ctx.moveTo(13, 59);
-      ctx.quadraticCurveTo(21, 28, 38, 28);
-      ctx.lineTo(38, 47);
-      ctx.lineTo(21, 61);
-      ctx.closePath();
-      ctx.fill();
-      if (isDino) {
-        drawFoliageCluster(ctx, 35, 29, 15, 5.5, '#254f20', '#3d7533', '#669e4d', rand, 24);
-      }
-      ctx.fillStyle = isIce ? '#1a3342' : '#1e140c';
-      ctx.beginPath();
-      ctx.arc(40, 61, 11, Math.PI, 0);
-      ctx.fill();
-    } else if (id === 'egg_incubator') {
-      ctx.fillStyle = '#485663';
-      ctx.beginPath();
-      ctx.ellipse(36, 60, 16, 7.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255, 210, 108, 0.56)';
-      ctx.beginPath();
-      ctx.arc(36, 55, 13, Math.PI, 0);
-      ctx.fill();
-      ctx.strokeStyle = '#cfe0eb';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = '#ede2c4';
-      ctx.beginPath();
-      ctx.ellipse(36, 54, 5.2, 7.2, 0, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (id === 'wood_shelter') {
-      ctx.fillStyle = '#805329';
-      ctx.beginPath();
-      ctx.moveTo(16, 58);
-      ctx.lineTo(36, 67);
-      ctx.lineTo(36, 43);
-      ctx.lineTo(16, 34);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#633d1d';
-      ctx.beginPath();
-      ctx.moveTo(36, 67);
-      ctx.lineTo(56, 58);
-      ctx.lineTo(56, 34);
-      ctx.lineTo(36, 43);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#24150a';
-      ctx.beginPath();
-      ctx.moveTo(41, 64);
-      ctx.lineTo(51, 59);
-      ctx.lineTo(51, 45);
-      ctx.lineTo(41, 49);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#a8743e';
-      ctx.beginPath();
-      ctx.moveTo(12, 35);
-      ctx.lineTo(36, 23);
-      ctx.lineTo(60, 35);
-      ctx.lineTo(36, 46);
-      ctx.closePath();
-      ctx.fill();
-    } else if (id === 'water_filter') {
-      ctx.fillStyle = '#366b87';
-      ctx.beginPath();
-      ctx.roundRect(25, 40, 22, 22, 5);
-      ctx.fill();
-      ctx.fillStyle = '#99def7';
-      ctx.beginPath();
-      ctx.ellipse(36, 40, 11, 4.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(32, 32, 2.5, 0, Math.PI * 2);
-      ctx.arc(39, 28, 3, 0, Math.PI * 2);
-      ctx.arc(35, 22, 2, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (id === 'marine_buoy') {
-      ctx.strokeStyle = 'rgba(220, 248, 255, 0.7)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.ellipse(36, 60, 13, 5, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = '#e04e3e';
-      ctx.beginPath();
-      ctx.arc(36, 51, 10, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#fff6e6';
-      ctx.fillRect(26, 48, 20, 5);
-    } else if (id === 'show_hoop') {
-      ctx.fillStyle = '#2983ad';
-      ctx.beginPath();
-      ctx.ellipse(36, 61, 16, 5.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#f2b733';
-      ctx.lineWidth = 4.2;
-      ctx.beginPath();
-      ctx.ellipse(36, 41, 12, 16, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (id === 'coral_reef') {
-      ctx.fillStyle = '#de6c59';
-      ctx.beginPath();
-      ctx.arc(28, 55, 8, 0, Math.PI * 2);
-      ctx.arc(36, 51, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#389e82';
-      ctx.beginPath();
-      ctx.ellipse(44, 55, 7, 11, 0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ebba52';
-      ctx.beginPath();
-      ctx.arc(35, 59, 5.5, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (id === 'mermaid_statue') {
-      // Classic Marine Mania weathered limestone & verdigris Mermaid Statue
-      ctx.fillStyle = '#73858a';
-      ctx.beginPath();
-      ctx.ellipse(36, 62, 16, 6.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#314247';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      ctx.fillStyle = '#9bb0b5';
-      ctx.fillRect(27, 50, 18, 12);
-      ctx.strokeRect(27, 50, 18, 12);
-      // Curved mermaid statue tail + figure with turquoise sea patina
-      ctx.fillStyle = '#6ec2b8';
-      ctx.beginPath();
-      ctx.ellipse(34, 47, 9, 5, -0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#8ad6cc';
-      ctx.beginPath();
-      ctx.ellipse(37, 36, 5.2, 8.5, 0.1, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(38, 25, 4.4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#d9efeb';
-      ctx.fillRect(35, 22, 2.5, 2.5);
-    } else if (id === 'lion_rock') {
-      // Sun-warmed tiered Pride Rock perch
-      ctx.fillStyle = '#997546';
-      ctx.beginPath();
-      ctx.moveTo(14, 66);
-      ctx.lineTo(24, 48);
-      ctx.lineTo(48, 44);
-      ctx.lineTo(58, 60);
-      ctx.lineTo(36, 70);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#4a351b';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      // Lit upper sunning ledge
-      ctx.fillStyle = '#d9b578';
-      ctx.beginPath();
-      ctx.moveTo(22, 49);
-      ctx.lineTo(38, 37);
-      ctx.lineTo(54, 43);
-      ctx.lineTo(44, 52);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    } else if (id === 'sunken_log') {
-      // Moss-draped hollow timber log
-      ctx.fillStyle = '#6e4724';
-      ctx.beginPath();
-      ctx.ellipse(36, 58, 22, 8.5, -0.22, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#331e0c';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      // Dark hollow end opening
-      ctx.fillStyle = '#241407';
-      ctx.beginPath();
-      ctx.ellipse(53, 54, 5.2, 7.2, -0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#9e703f';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      // Emerald moss tufts
-      ctx.fillStyle = '#4a8535';
-      ctx.beginPath();
-      ctx.ellipse(30, 52, 8, 3.2, -0.2, 0, Math.PI * 2);
-      ctx.ellipse(42, 50, 5.5, 2.4, -0.1, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (id === 'enrichment_ball') {
-      // Bright striped zoo enrichment play ball
-      const grad = ctx.createRadialGradient(31, 51, 2, 35, 56, 12);
-      grad.addColorStop(0, '#ff8e6e');
-      grad.addColorStop(0.55, '#e04832');
-      grad.addColorStop(1, '#8c2214');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(35, 56, 11, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#4a1109';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      ctx.strokeStyle = '#f7d859';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.arc(35, 56, 7.2, -0.5, 2.1);
-      ctx.stroke();
-    } else if (id === 'jungle_gym') {
-      // Multi-level timber climbing gym with rope & platform
-      ctx.strokeStyle = '#5e3b1b';
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.moveTo(22, 66);
-      ctx.lineTo(22, 34);
-      ctx.moveTo(48, 66);
-      ctx.lineTo(48, 34);
-      ctx.moveTo(35, 70);
-      ctx.lineTo(35, 42);
-      ctx.stroke();
-      // Elevated wooden perch deck
-      ctx.fillStyle = '#b58042';
-      ctx.beginPath();
-      ctx.moveTo(19, 39);
-      ctx.lineTo(35, 31);
-      ctx.lineTo(52, 39);
-      ctx.lineTo(35, 47);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#4a2d12';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      // Hanging climbing rope & tire swing
-      ctx.strokeStyle = '#d4bc85';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(29, 44);
-      ctx.lineTo(29, 55);
-      ctx.stroke();
-      ctx.strokeStyle = '#2a2e33';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.arc(29, 58, 4.5, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
     return canvas;
   }
 

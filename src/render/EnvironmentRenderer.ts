@@ -356,49 +356,20 @@ export class EnvironmentRenderer {
     }
   }
 
-  /**
-   * Draws scenery anchored at its tile base, applying a gentle staggered sine-wave
-   * wind sway transform to trees and foliage sprites.
-   */
-  drawSceneryWithSway(
-    ctx: CanvasRenderingContext2D,
-    sp: HTMLCanvasElement,
-    pos: { x: number; y: number },
-    tileX: number,
-    tileY: number,
-    isFoliage: boolean,
-    timeMs: number,
-  ): void {
-    const baseX = pos.x;
-    const baseY = pos.y + TILE_H + 9;
-    if (!isFoliage) {
-      ctx.drawImage(sp, baseX - sp.width * 0.5, baseY - sp.height);
-      return;
-    }
-
-    const sway = computeFoliageSway(tileX, tileY, timeMs);
-    ctx.save();
-    ctx.translate(baseX, baseY);
-    // Horizontal shear keeps trunk base firmly planted while canopy sways gently
-    ctx.transform(1, 0, sway, 1, 0, 0);
-    ctx.drawImage(sp, -sp.width * 0.5, -sp.height);
-    ctx.restore();
-  }
-
   /** Plants vary a little in size from tile to tile and lean with the wind; rocks stay put. */
   drawModelScenery(
     ctx: CanvasRenderingContext2D,
     sprite: Sprite,
-    pos: { x: number; y: number },
+    centre: { x: number; y: number },
     tileX: number,
     tileY: number,
     isFoliage: boolean,
     timeMs: number,
+    scale: number,
   ): void {
-    const scale = 0.94 + (((tileX * 73 + tileY * 151) >>> 0) % 7) * 0.045;
     ctx.save();
-    ctx.translate(pos.x, pos.y + HALF_H + 3);
-    if (isFoliage) ctx.transform(1, 0, computeFoliageSway(tileX, tileY, timeMs) * 0.7, 1, 0, 0);
+    ctx.translate(centre.x, centre.y);
+    if (isFoliage) ctx.transform(1, 0, computeFoliageSway(tileX, tileY, timeMs) * 0.4, 1, 0, 0);
     modelSprites.draw(ctx, sprite, 0, 0, scale);
     ctx.restore();
   }

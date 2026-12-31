@@ -102,10 +102,11 @@ export class ParkAtmosphere {
     ctx: CanvasRenderingContext2D,
     area: { left: number; top: number; width: number; height: number },
     timeMs: number,
+    strength = 1,
   ): void {
     ctx.save();
     ctx.imageSmoothingEnabled = true;
-    ctx.globalAlpha = 0.34;
+    ctx.globalAlpha = 0.34 * strength;
     const span = area.width + 900;
     for (let i = 0; i < 3; i++) {
       const travel = (timeMs * (0.011 + i * 0.003) + i * span * 0.37) % span;

@@ -87,6 +87,7 @@ export const DINO_SCENERY: readonly (SceneryConfig & { pack: 'dinoDigs' })[] = [
   },
   {
     id: 'dino_shelter',
+    footprint: [3, 3],
     name: 'Large Dino Shelter',
     shortName: 'Dino Den',
     pack: 'dinoDigs',

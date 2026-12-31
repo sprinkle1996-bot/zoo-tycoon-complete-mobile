@@ -155,6 +155,24 @@ export class Model {
     return this.cut([c[0] - R, c[1] - R, c[2]], [c[0] + R, c[1] + R, c[2] + height], planes, paint);
   }
 
+  /** Makes everything in it bigger. Rounded parts keep the grain of their texture; `paintToo` stretches that as well. */
+  grow(k: number, paintToo = false): this {
+    const p2 = (p: Paint): Paint => (paintToo ? (x, y, z) => p(x / k, y / k, z / k) : p);
+    const v = (a: Vec3): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
+    for (const p of this.prims) {
+      p.c = v(p.c);
+      p.r = v(p.r);
+      p.paint = p2(p.paint);
+    }
+    for (const s of this.solids) {
+      s.faces = s.faces.map((f) => ({ n: f.n, d: f.d * k }));
+      s.lo = v(s.lo);
+      s.hi = v(s.hi);
+      s.paint = p2(s.paint);
+    }
+    return this;
+  }
+
   /** Copies another model in, scaled and moved, optionally in one material. */
   add(other: Model, at: Vec3, scale: number, paint?: Paint): this {
     const inner = (p: Paint): Paint => paint ?? ((x, y, z) => p((x - at[0]) / scale, (y - at[1]) / scale, (z - at[2]) / scale));
@@ -203,8 +221,29 @@ export class Model {
   }
 }
 
+/** Finished pixels, before they are put on a canvas. Can be passed between threads. */
+export interface Raster {
+  data: Uint8ClampedArray<ArrayBuffer>;
+  W: number;
+  H: number;
+  ax: number;
+  ay: number;
+}
+
 /** heading: 0 = right, 90 = towards the viewer (degrees on the ground plane). */
 export function renderModel(model: Model, heading: number, scale = 1): Sprite {
+  return toSprite(rasterModel(model, heading, scale));
+}
+
+export function toSprite(r: Raster): Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = r.W;
+  canvas.height = r.H;
+  canvas.getContext('2d')!.putImageData(new ImageData(r.data, r.W, r.H), 0, 0);
+  return { canvas, ax: r.ax, ay: r.ay, w: r.W / DENSITY, h: r.H / DENSITY };
+}
+
+export function rasterModel(model: Model, heading: number, scale = 1): Raster {
   const th = (heading * Math.PI) / 180;
   const ct = Math.cos(th);
   const st = Math.sin(th);
@@ -411,11 +450,7 @@ export function renderModel(model: Model, heading: number, scale = 1): Sprite {
     soft = next;
   }
 
-  const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(W, H);
+  const data = new Uint8ClampedArray(W * H * 4);
   const at = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? -1e9 : depth[y * W + x]);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
@@ -433,12 +468,11 @@ export function renderModel(model: Model, heading: number, scale = 1): Sprite {
       else if (Math.max(l, r, u, b) - d > 2.6) s *= 0.72;
       // Shadows lean cool, highlights warm
       const cool = Math.max(0, 1 - s);
-      img.data[i * 4] = color[i * 3] * s * (1 - cool * 0.12);
-      img.data[i * 4 + 1] = color[i * 3 + 1] * s * (1 - cool * 0.05);
-      img.data[i * 4 + 2] = color[i * 3 + 2] * s * (1 + cool * 0.1);
-      img.data[i * 4 + 3] = 255;
+      data[i * 4] = color[i * 3] * s * (1 - cool * 0.12);
+      data[i * 4 + 1] = color[i * 3 + 1] * s * (1 - cool * 0.05);
+      data[i * 4 + 2] = color[i * 3 + 2] * s * (1 + cool * 0.1);
+      data[i * 4 + 3] = 255;
     }
   }
-  ctx.putImageData(img, 0, 0);
-  return { canvas, ax: ox / DENSITY, ay: oy / DENSITY, w: W / DENSITY, h: H / DENSITY };
+  return { data, W, H, ax: ox / DENSITY, ay: oy / DENSITY };
 }
