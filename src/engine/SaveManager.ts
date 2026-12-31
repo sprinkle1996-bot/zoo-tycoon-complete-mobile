@@ -407,7 +407,11 @@ export function parseSaveJson(rawJson: string): ZooSaveFile {
   return data as ZooSaveFile;
 }
 
-export function downloadZooJson(store: GameStore): string {
+/**
+ * Hands the zoo over as a file. Phones get the share sheet, because a home screen app often ignores
+ * download links; everything else gets an ordinary download. Resolves to null if the player backs out.
+ */
+export async function exportZooJson(store: GameStore): Promise<string | null> {
   const payload = serializeZoo(store);
   const slug = payload.zooName
     .toLowerCase()
@@ -415,6 +419,16 @@ export function downloadZooJson(store: GameStore): string {
     .replace(/^-|-$/g, '');
   const filename = `${slug || 'zoo-tycoon-save'}.json`;
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const file = new File([blob], filename, { type: 'application/json' });
+  if (window.matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return filename;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return null;
+      // Sharing isn't available after all: fall through to a download
+    }
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

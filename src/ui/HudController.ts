@@ -32,7 +32,7 @@ import {
 } from '../engine/GameStore';
 import {
   getCompletedScenarios,
-  downloadZooJson,
+  exportZooJson,
   getSavedZooSummary,
   loadFromLocalStorage,
   parseSaveJson,
@@ -3451,8 +3451,9 @@ export class HudController {
         break;
       }
       case 'export-json': {
-        const filename = downloadZooJson(this.store);
-        this.store.notify(`Exported ${filename}`, 'success');
+        void exportZooJson(this.store).then((filename) => {
+          if (filename) this.store.notify(`Exported ${filename}`, 'success');
+        });
         this.sound.playCoin();
         break;
       }

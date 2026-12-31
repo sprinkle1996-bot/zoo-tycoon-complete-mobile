@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ztcc-mobile-v6';
+const CACHE_NAME = 'ztcc-mobile-v7';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -6,7 +6,9 @@ const CORE_ASSETS = [
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/apple-touch-icon.png',
+  './icons/icon-maskable-192.png',
+  './icons/icon-maskable-512.png',
+  './icons/home-icon.png',
 ];
 
 self.addEventListener('install', (event) => {
