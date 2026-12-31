@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ztcc-mobile-v1';
+const CACHE_NAME = 'ztcc-mobile-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -35,6 +35,22 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  // Page itself: newest build first, saved copy when offline. Otherwise updates show up one visit late.
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match('./index.html')),
+    );
+    return;
+  }
 
   // Stale-while-revalidate for fast offline-ready mobile startup
   event.respondWith(

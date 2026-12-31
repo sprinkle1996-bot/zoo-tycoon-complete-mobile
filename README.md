@@ -9,6 +9,16 @@ A faithful, 100% browser-based clone of *Zoo Tycoon: Complete Collection* (2003)
 - **Marine Mania Expansion:** Modular Plexiglass & Concrete Salt Water Tanks, Tank Portals, depth adjustment (`1–6`), Water Filters, Buoys, Coral Reefs, Show Hoops, Marine Show Grandstands, Marine Specialists with live shows & Show Rating, 4 marine species (*Bottlenose Dolphin, Orca, Great White Shark, California Sea Lion*), and the **Beach Resort Zoo** scenario.
 - **Sandbox, Persistence & PWA:** Custom Freeform Sandbox setup (map size, biome theme, unlimited funds toggle), iOS-safe procedural Web Audio retro SFX, `localStorage` save/autosave + portable `.json` export/import, and Add-to-Home-Screen offline PWA support.
 
+## Retro Overhaul
+- **Timber & brass interface:** square bevelled controls, a calendar with months remaining, three play speeds, and view tools that fold away. Styles live in `src/styles/retro.css`, loaded last; remove that import to get the previous skin back.
+- **Six more scenarios** (nine in total) that unlock as you complete others, defined in `src/data/scenarios.ts`.
+- **Guests come in families**, have names, find real routes along paths, and go home when their money runs out.
+- **Finance history:** income, running costs and bank balance for the last 12 months.
+- **Park atmosphere:** wildflowers, lawn variation, cloud shadows and a light seasonal tint (`src/render/ParkAtmosphere.ts`), plus generated music, birdsong, crowd noise and animal calls.
+- Winning a scenario no longer stops time: choose **Keep Playing**.
+
+The scenarios, artwork, interface and music added here are original to this project.
+
 ## Quick Start
 
 ```bash

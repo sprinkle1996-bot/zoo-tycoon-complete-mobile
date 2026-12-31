@@ -20,6 +20,7 @@ import {
 import type { TileMap } from '../engine/TileMap';
 import { CharacterSpriteRenderer } from '../render/CharacterSprite';
 import { EnvironmentRenderer } from '../render/EnvironmentRenderer';
+import { ParkAtmosphere } from '../render/ParkAtmosphere';
 import { SpriteFactory } from '../render/SpriteFactory';
 import type {
   AnimalEntity,
@@ -66,6 +67,7 @@ export class IsoRenderer {
   private spriteFactory: SpriteFactory;
   private characterRenderer: CharacterSpriteRenderer;
   private envRenderer: EnvironmentRenderer;
+  private readonly atmosphere = new ParkAtmosphere();
   private dpr = 1;
   private viewportW = 1;
   private viewportH = 1;
@@ -435,6 +437,16 @@ export class IsoRenderer {
       this.drawFloatingFeedback(ctx, map, store, rot);
     }
 
+    if (Math.abs(visualAngle) < 1e-5) {
+      const w = vw / camera.zoom;
+      const h = vh / camera.zoom;
+      this.atmosphere.drawCloudShadows(
+        ctx,
+        { left: camera.x - w / 2, top: camera.y - h / 2, width: w, height: h },
+        timeMs,
+      );
+    }
+
     // Lightweight ambient birds gliding across the zoo sky
     this.drawAmbientBirds(ctx, map, rot, timeMs);
 
@@ -443,6 +455,7 @@ export class IsoRenderer {
     }
 
     ctx.restore();
+    this.atmosphere.drawSeasonTint(ctx, state.date.month, vw, vh);
 
     return {
       visibleTiles,
@@ -545,6 +558,8 @@ export class IsoRenderer {
     // Draw seamless bleed-padded terrain sprite (-1px offset compensates for 1px bleed)
     const terrainSprite = this.sprites.getTerrainSprite(tile.terrain, tile.variant);
     ctx.drawImage(terrainSprite, pos.x - HALF_W - 1, pos.y - 1);
+
+    this.atmosphere.drawGroundVariation(ctx, tile, pos);
 
     // Smooth feathered biome blending where two different land terrains meet
     if (!cfg.isWater && !tile.path) {

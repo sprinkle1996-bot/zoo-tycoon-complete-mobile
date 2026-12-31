@@ -25,6 +25,20 @@ const HAT_COLORS = ['#f3e2b8', '#425870', '#8c5332', '#2f633c', '#d4823b'];
 
 const MAX_ACTIVE_GUESTS = 96;
 
+const FIRST_NAMES_F = ['Ada', 'Bea', 'Carmen', 'Dina', 'Esther', 'Farah', 'Greta', 'Hana', 'Ines', 'June', 'Keiko', 'Lena', 'Maya', 'Nora', 'Opal', 'Priya', 'Rosa', 'Tess'];
+const FIRST_NAMES_M = ['Abel', 'Boris', 'Cal', 'Dev', 'Emil', 'Felix', 'Gus', 'Hugo', 'Ivan', 'Jonah', 'Kofi', 'Leo', 'Milo', 'Nate', 'Omar', 'Pete', 'Ravi', 'Theo'];
+const SURNAMES = ['Abbott', 'Bauer', 'Castillo', 'Dunn', 'Eriksen', 'Foley', 'Garcia', 'Huang', 'Ibrahim', 'Jensen', 'Kaplan', 'Lowe', 'Mensah', 'Novak', 'Okafor', 'Patel', 'Quinn', 'Rossi', 'Sato', 'Tran', 'Vance', 'Whitlock'];
+
+function pickOne<T>(list: readonly T[]): T {
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+/** Most visitors come in groups: roughly half alone, the rest in parties of 2 to 4. */
+function rollPartySize(): number {
+  const r = Math.random();
+  return r < 0.45 ? 1 : r < 0.7 ? 2 : r < 0.88 ? 3 : 4;
+}
+
 export interface SimCallbacks {
   onRevenue: (kind: 'admissions' | 'concessions' | 'gifts', amount: number) => void;
   onNotify: (text: string, tone: 'info' | 'success' | 'warning' | 'error') => void;
@@ -117,6 +131,9 @@ export class SimulationEngine {
   private guestSpawnTimer = 0;
   private guestIdSeq = 1;
   private litterIdSeq = 1;
+  /** Walking distance over paths to each goal tile, rebuilt every couple of seconds as paths change. */
+  private routeCache = new Map<number, Int16Array>();
+  private routeCacheAge = 0;
 
   step(
     dt: number,
@@ -594,10 +611,18 @@ export class SimulationEngine {
 
     const ex = map.entranceCenter.x;
     const ey = map.entranceCenter.y;
+    const partySize = Math.min(rollPartySize(), MAX_ACTIVE_GUESTS - guests.length);
+    // A party of three uses up three arrivals, so groups never change the overall guest flow
+    this.guestSpawnTimer = -interval * (partySize - 1);
+    const surname = pickOne(SURNAMES);
+    let leaderId: string | undefined;
+
+    for (let member = 0; member < partySize; member++) {
     const seq = this.guestIdSeq++;
     const id = `guest_${seq}`;
-    const name = `Guest ${seq}`;
-    const ageGroup: 'Adult' | 'Child' = seq % 3 === 0 ? 'Child' : 'Adult';
+    const gender: 'M' | 'F' = Math.random() < 0.5 ? 'M' : 'F';
+    const name = `${pickOne(gender === 'F' ? FIRST_NAMES_F : FIRST_NAMES_M)} ${surname}`;
+    const ageGroup: 'Adult' | 'Child' = member >= 2 || (member === 1 && Math.random() < 0.4) ? 'Child' : 'Adult';
     const favoritePool = speciesList.length > 0 ? speciesList : ALL_ANIMALS.map((a) => a.id);
     const favoriteAnimal = favoritePool[seq % favoritePool.length];
 
@@ -618,10 +643,10 @@ export class SimulationEngine {
       id,
       name,
       ageGroup,
-      gender: seq % 2 === 0 ? 'M' : 'F',
+      gender,
       favoriteAnimal,
-      x: ex + 0.5,
-      y: ey + 0.5,
+      x: ex + 0.5 + (member % 2) * 0.35,
+      y: ey + 0.5 + member * 0.2,
       targetX: ex + 0.5,
       targetY: Math.max(2, ey - 3) + 0.5,
       facingDir: 'NE',
@@ -646,10 +671,13 @@ export class SimulationEngine {
       seenSpecies: [],
       moveTimer: 0,
       decisionTimer: 1.5,
+      leaderId,
     };
 
     guests.push(guest);
     callbacks.onRevenue('admissions', admissionPrice);
+    leaderId ??= id;
+    }
   }
 
   private updateGuests(
@@ -667,9 +695,18 @@ export class SimulationEngine {
     const escapedAnimals = animals.filter((a) => a.isEscaped);
     const walkwayLitterCount = litter.filter((l) => !l.isAnimalWaste).length;
 
+    this.routeCacheAge += dt;
+    if (this.routeCacheAge > 2) {
+      this.routeCacheAge = 0;
+      this.routeCache.clear();
+    }
+    const byId = new Map(guests.map((g) => [g.id, g]));
+
     for (let i = guests.length - 1; i >= 0; i--) {
       const g = guests[i];
       g.timeInPark += dt;
+      const leader = g.leaderId ? byId.get(g.leaderId) : undefined;
+      if (leader?.leaving) g.leaving = true;
       if (g.emoteTimer && g.emoteTimer > 0) {
         g.emoteTimer = Math.max(0, g.emoteTimer - dt);
         if (g.emoteTimer === 0) g.emote = null;
@@ -759,7 +796,7 @@ export class SimulationEngine {
         g.moveTimer -= dt;
         if (g.moveTimer <= 0) {
           g.moveTimer = 0.22 + Math.random() * 0.4;
-          const next = this.pickNextGuestStep(g, map, exhibits, buildings);
+          const next = this.pickNextGuestStep(g, map, exhibits, buildings, leader);
           g.targetX = next.x + 0.25 + Math.random() * 0.5;
           g.targetY = next.y + 0.25 + Math.random() * 0.5;
         }
@@ -889,7 +926,14 @@ export class SimulationEngine {
       }
 
       if (cfg.serviceType === 'food' && g.hunger < 62) {
-        if (g.cash < price || (overpriced && Math.random() < 0.65)) {
+        if (g.cash < price) {
+          if (g.cash < 5 && !g.leaving) {
+            pushGuestThought(g, 'All out of spending money. What a day!', dateLabel, 'neutral');
+            g.leaving = true;
+          }
+          return;
+        }
+        if (overpriced && Math.random() < 0.65) {
           pushGuestThought(g, `The ${cfg.name} is too expensive.`, dateLabel, 'bad');
           return;
         }
@@ -908,7 +952,14 @@ export class SimulationEngine {
       }
 
       if (cfg.serviceType === 'drink' && g.thirst < 62) {
-        if (g.cash < price || (overpriced && Math.random() < 0.65)) {
+        if (g.cash < price) {
+          if (g.cash < 5 && !g.leaving) {
+            pushGuestThought(g, 'All out of spending money. What a day!', dateLabel, 'neutral');
+            g.leaving = true;
+          }
+          return;
+        }
+        if (overpriced && Math.random() < 0.65) {
           pushGuestThought(g, `The ${cfg.name} is too expensive.`, dateLabel, 'bad');
           return;
         }
@@ -994,6 +1045,7 @@ export class SimulationEngine {
     map: TileMap,
     exhibits: readonly ExhibitInfo[],
     buildings: readonly PlacedBuilding[],
+    leader?: GuestEntity,
   ): TileCoord {
     const cx = Math.floor(g.x);
     const cy = Math.floor(g.y);
@@ -1012,7 +1064,11 @@ export class SimulationEngine {
 
       for (const need of urgentNeeds) {
         if (need.value < 50) {
-          const bld = this.findNearestBuilding(g, buildings, need.service);
+          // Nobody queues for something they can't pay for
+          const affordable = buildings.filter(
+            (b) => (b.itemPrice ?? BUILDING_CATALOG[b.buildingId]?.pricePerUse ?? 0) <= g.cash,
+          );
+          const bld = this.findNearestBuilding(g, affordable, need.service);
           if (bld) {
             goal = bld;
             break;
@@ -1020,9 +1076,17 @@ export class SimulationEngine {
         }
       }
 
-      if (!goal && g.happiness >= 72 && g.seenSpecies.length > 0 && Math.random() < 0.3) {
+      if (!goal && !leader && g.happiness >= 72 && g.seenSpecies.length > 0 && Math.random() < 0.3) {
         goal = this.findNearestBuilding(g, buildings, 'gift');
       }
+    }
+
+    // Family members wander off for their own needs, then catch up with whoever they came with
+    if (!goal && leader) {
+      const lx = Math.floor(leader.targetX);
+      const ly = Math.floor(leader.targetY);
+      if (Math.abs(lx - cx) + Math.abs(ly - cy) <= 1) return { x: lx, y: ly };
+      goal = { x: lx, y: ly };
     }
 
     if (!goal && exhibits.length > 0) {
@@ -1056,14 +1120,54 @@ export class SimulationEngine {
     }
 
     if (goal) {
-      walkable.sort(
-        (a, b) =>
-          Math.hypot(a.x - goal.x, a.y - goal.y) - Math.hypot(b.x - goal.x, b.y - goal.y),
-      );
-      if (Math.random() < 0.82) return walkable[0];
+      const route = this.routeTo(map, goal);
+      const cost = (t: TileCoord) => {
+        const d = route[t.y * map.width + t.x];
+        return d < 0 ? 9999 : d;
+      };
+      const here = map.inBounds(cx, cy) ? cost({ x: cx, y: cy }) : 9999;
+      walkable.sort((a, b) => cost(a) - cost(b));
+      // Arrived: mill about instead of pacing between the same two tiles
+      if (here > 1 && Math.random() < 0.9) return walkable[0];
     }
 
     return walkable[Math.floor(Math.random() * walkable.length)];
+  }
+
+  /** Breadth-first distances over path tiles, starting from the path nearest the goal. -1 = unreachable. */
+  private routeTo(map: TileMap, goal: TileCoord): Int16Array {
+    const key = goal.y * map.width + goal.x;
+    const cached = this.routeCache.get(key);
+    if (cached && cached.length === map.width * map.height) return cached;
+
+    const dist = new Int16Array(map.width * map.height).fill(-1);
+    const queue: number[] = [];
+    for (let r = 0; r <= 8 && queue.length === 0; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) !== r) continue;
+          const t = map.getTile(goal.x + dx, goal.y + dy);
+          if (!t?.path || t.exhibitId) continue;
+          const i = t.y * map.width + t.x;
+          dist[i] = 0;
+          queue.push(i);
+        }
+      }
+    }
+    for (let head = 0; head < queue.length; head++) {
+      const i = queue[head];
+      const x = i % map.width;
+      const y = (i - x) / map.width;
+      for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]] as const) {
+        const t = map.getTile(nx, ny);
+        const ni = ny * map.width + nx;
+        if (!t?.path || t.exhibitId || dist[ni] >= 0) continue;
+        dist[ni] = dist[i] + 1;
+        queue.push(ni);
+      }
+    }
+    this.routeCache.set(key, dist);
+    return dist;
   }
 
   private findNearestBuilding(

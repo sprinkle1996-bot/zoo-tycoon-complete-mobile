@@ -1,7 +1,9 @@
 import './styles/tokens.css';
 import './styles/hud.css';
 import './styles/menus.css';
+import './styles/retro.css';
 
+import { callForSpecies } from './audio/animalCalls';
 import { SoundManager } from './audio/SoundManager';
 import { CameraController } from './engine/CameraController';
 import { GameStore } from './engine/GameStore';
@@ -50,6 +52,25 @@ function bootstrap(): void {
   const miniMap = new MiniMap(store, renderer);
   new HudController(hudRoot, canvas, store, sound, renderer.getSprites());
   new MenuController(menuRoot, store, sound);
+
+  // Park ambience, plus a call from whichever animal was just tapped
+  let lastTappedAnimal: string | null = null;
+  store.subscribe((state) => {
+    const id = state.inspector?.kind === 'animal' ? state.inspector.animalId : null;
+    if (id && id !== lastTappedAnimal) {
+      const animal = store.animals.find((a) => a.id === id);
+      if (animal && !animal.isEgg) sound.playAnimalCall(callForSpecies(animal.speciesId));
+    }
+    lastTappedAnimal = id;
+  });
+  window.setInterval(() => {
+    const state = store.getState();
+    sound.tickAmbience({
+      playing: state.appView === 'PLAYING' && state.speed > 0,
+      guests: store.guests.length,
+      cold: store.map.getTile(2, 2)?.terrain === 'snow',
+    });
+  }, 300);
 
   // Periodic background autosave every 45s while actively playing
   window.setInterval(() => {

@@ -1,5 +1,5 @@
 import type { SoundManager } from '../audio/SoundManager';
-import { SCENARIOS } from '../data/scenarios';
+import { isScenarioUnlocked, SCENARIOS } from '../data/scenarios';
 import type { GameStore, SandboxOptions } from '../engine/GameStore';
 import {
   deleteZooSlot,
@@ -257,6 +257,8 @@ export class MenuController {
       }
       case 'launch-scenario': {
         const scenarioId = target.dataset.scenario as GameState['scenario']['id'];
+        const def = SCENARIOS.find((s) => s.id === scenarioId);
+        if (!def || !isScenarioUnlocked(def, new Set(getCompletedScenarios()))) break;
         this.sound.playPlace();
         this.store.loadScenario(scenarioId);
         break;
@@ -380,7 +382,7 @@ export class MenuController {
               <span class="zt-plaque-icon">${ICONS.trophy}</span>
               <span class="zt-plaque-copy">
                 <strong>Play Scenario</strong>
-                <span>3 classic park challenges (${completedCount}/3 completed)</span>
+                <span>${completedCount} of ${SCENARIOS.length - 1} completed</span>
               </span>
             </button>
             <button type="button" id="menu-btn-load" class="zt-plaque-btn" data-action="go-load">
@@ -641,7 +643,7 @@ export class MenuController {
           </button>
           <div class="zt-menu-head-titles">
             <h2>Select a Scenario</h2>
-            <p>${completed.size} of ${classicScenarios.length} Classic Scenarios Completed</p>
+            <p>${completed.size} of ${classicScenarios.length} scenarios completed</p>
           </div>
         </header>
 
@@ -650,6 +652,8 @@ export class MenuController {
             ${classicScenarios
               .map((sc) => {
                 const isDone = completed.has(sc.id);
+                const unlocked = isScenarioUnlocked(sc, completed);
+                const need = (sc.unlockAfter ?? 0) - completed.size;
                 const diffClass = sc.difficulty.toLowerCase();
                 const packLabel =
                   sc.pack === 'dinoDigs'
@@ -664,7 +668,8 @@ export class MenuController {
                   <button
                     type="button"
                     id="menu-scenario-${sc.id}"
-                    class="zt-scen-card ${isDone ? 'completed' : ''}"
+                    class="zt-scen-card ${isDone ? 'completed' : ''} ${unlocked ? '' : 'locked'}"
+                    ${unlocked ? '' : 'aria-disabled="true"'}
                     data-action="launch-scenario"
                     data-scenario="${sc.id}"
                   >
@@ -682,7 +687,7 @@ export class MenuController {
                     <p class="zt-scen-desc">${sc.description}</p>
 
                     <div class="zt-scen-stats">
-                      <span class="zt-scen-stat"><strong>$${sc.startingCash.toLocaleString()}</strong> Cash</span>
+                      <span class="zt-scen-stat"><strong>$${sc.startingCash.toLocaleString()}</strong> Cash${sc.startingLoan ? `, $${sc.startingLoan.toLocaleString()} owed` : ''}</span>
                       <span class="zt-scen-stat"><strong>${sc.monthLimit ?? '∞'} Months</strong> Limit</span>
                       <span class="zt-scen-stat"><strong>${sc.mapWidth}×${sc.mapHeight}</strong> Map</span>
                     </div>
@@ -695,8 +700,8 @@ export class MenuController {
                     </div>
 
                     <div class="zt-scen-launch-hint">
-                      <span>Tap to Play Scenario</span>
-                      ${ICONS.play}
+                      <span>${unlocked ? 'Tap to Play Scenario' : `Complete ${need} more scenario${need === 1 ? '' : 's'} to unlock`}</span>
+                      ${unlocked ? ICONS.play : ICONS.lock}
                     </div>
                   </button>
                 `;

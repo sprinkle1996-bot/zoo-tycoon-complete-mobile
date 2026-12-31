@@ -55,11 +55,12 @@ import type {
   ToastMessage,
   ZooAward,
 } from '../types/game';
-import type { CardinalEdge, TileCoord } from '../types/grid';
+import type { CardinalEdge, TerrainType, TileCoord } from '../types/grid';
 import {
   adjustTankWaterDepth,
   analyzeFenceRemovalImpact,
   autoPlaceExhibitGate,
+  computeFenceRectSegments,
   detectAndEvaluateExhibits,
   estimateFenceRectCost,
   estimateFenceSegmentsCost,
@@ -69,6 +70,7 @@ import {
   relocateOrPlaceGateOnEdge,
   repairAllExhibitFences,
   restoreExhibitPower,
+  setSymmetricFence,
 } from './ExhibitManager';
 import {
   getViewDimensions,
@@ -356,6 +358,13 @@ function createDefaultResearchState(): ResearchState {
   };
 }
 
+/** Hand-built scenarios use their own id as layout; newer ones point at a terrain template. */
+function layoutForScenario(sc: ScenarioDefinition): MapLayoutType {
+  return sc.layout ?? (sc.id as MapLayoutType);
+}
+
+const HISTORY_MONTHS = 24;
+
 export class GameStore {
   readonly map: TileMap;
   readonly camera: CameraState;
@@ -397,7 +406,7 @@ export class GameStore {
 
   constructor(initialScenarioId: ScenarioDefinition['id'] = 'small_zoo') {
     const sc = SCENARIO_MAP[initialScenarioId];
-    this.map = new TileMap(sc.mapWidth, sc.mapHeight, sc.id);
+    this.map = new TileMap(sc.mapWidth, sc.mapHeight, layoutForScenario(sc));
     this.sim = new SimulationEngine();
 
     const isNarrowMobile = typeof window !== 'undefined' && window.innerWidth < 600;
@@ -411,8 +420,52 @@ export class GameStore {
     };
 
     this.state = this.createInitialState(sc, 'HOME');
-    this.seedStarterParkDecorations(sc.id);
+    this.seedStarterParkDecorations(layoutForScenario(sc));
+    this.seedMenuShowcase();
     this.recomputeExhibits();
+    const view = tileToWorld(this.map.entranceCenter.x, this.map.entranceCenter.y - 5, 0);
+    this.camera.x = view.x;
+    this.camera.y = view.y;
+  }
+
+  /** A small finished zoo to look at behind the main menu. Starting or loading a game replaces it. */
+  private seedMenuShowcase(): void {
+    const { x: ex, y: ey } = this.map.entranceCenter;
+    const pens: readonly {
+      x: number;
+      y: number;
+      fence: FenceId;
+      terrain: TerrainType;
+      species: readonly AnimalId[];
+      scenery: readonly SceneryId[];
+    }[] = [
+      { x: ex - 8, y: ey - 7, fence: 'wooden_post', terrain: 'savannah', species: ['thomsons_gazelle', 'african_elephant'], scenery: ['acacia_tree', 'savannah_rock'] },
+      { x: ex + 3, y: ey - 7, fence: 'viewing_glass', terrain: 'grass', species: ['giant_panda', 'giant_panda'], scenery: ['bamboo_grove', 'mossy_rock'] },
+      { x: ex - 8, y: ey - 18, fence: 'high_chainlink', terrain: 'savannah', species: ['african_lion', 'african_lion'], scenery: ['rock_cave', 'savannah_rock'] },
+    ];
+    for (const pen of pens) {
+      const size = 5;
+      for (let dy = 0; dy < size; dy++) {
+        for (let dx = 0; dx < size; dx++) {
+          const t = this.map.getTile(pen.x + dx, pen.y + dy);
+          if (!t || t.isLocked || t.path) continue;
+          t.terrain = pen.terrain;
+          this.scenery = this.scenery.filter((s) => s.x !== t.x || s.y !== t.y);
+          this.buildings = this.buildings.filter((b) => b.x !== t.x || b.y !== t.y);
+        }
+      }
+      for (const s of computeFenceRectSegments(pen.x, pen.y, pen.x + size - 1, pen.y + size - 1)) {
+        setSymmetricFence(this.map, s.x, s.y, s.edge, { fenceId: pen.fence, health: 100 });
+      }
+      pen.scenery.forEach((sceneryId, i) => {
+        this.scenery.push({ id: `scenery_${this.entitySeq++}`, sceneryId, x: pen.x + 1 + i * 2, y: pen.y + 1 });
+      });
+      pen.species.forEach((id, i) => {
+        const animal = this.spawnAnimal(id, pen.x + 1.2 + i * 1.9, pen.y + 3.2, null, false, false);
+        animal.isEscaped = false;
+        animal.aiState = 'Walking';
+      });
+    }
   }
 
   private seedStarterParkDecorations(layout: MapLayoutType): void {
@@ -529,8 +582,9 @@ export class GameStore {
 
     return {
       appView,
-      zooName:
-        sc.id === 'small_zoo'
+      zooName: sc.zooName
+        ? sc.zooName
+        : sc.id === 'small_zoo'
           ? 'Small Meadow Zoo'
           : sc.id === 'small_dino_zoo'
             ? 'Cretaceous Valley Park'
@@ -558,10 +612,11 @@ export class GameStore {
         admissionPrice: sc.pack === 'base' ? 20 : 25,
         monthlyIncome: 0,
         monthlyUpkeep: 0,
-        loanBalance: 0,
+        loanBalance: sc.startingLoan ?? 0,
         totalSpentConstruction: 0,
         lastMonthLedger: emptyLedger(),
         currentMonthLedger: emptyLedger(),
+        history: [],
       },
       metrics: {
         zooRating: 18,
@@ -676,7 +731,7 @@ export class GameStore {
     const sc = SCENARIO_MAP[scenarioId];
     if (!sc) return;
 
-    this.map.resetLayout(sc.mapWidth, sc.mapHeight, sc.id);
+    this.map.resetLayout(sc.mapWidth, sc.mapHeight, layoutForScenario(sc));
     this.exhibits = [];
     this.animals = [];
     this.guests = [];
@@ -702,7 +757,7 @@ export class GameStore {
     this.state.showGrid = preservedGrid;
     this.state.showMiniMap = preservedMiniMap;
 
-    this.seedStarterParkDecorations(sc.id);
+    this.seedStarterParkDecorations(layoutForScenario(sc));
     this.centerOnEntrance();
     this.recomputeExhibits();
     this.pushMessage(`Scenario started: ${sc.title}. Check Goals to track objectives.`, 'success');
@@ -1110,7 +1165,7 @@ export class GameStore {
 
     while (this.simAccumulator >= SIM_TICK_SECONDS) {
       this.simAccumulator -= SIM_TICK_SECONDS;
-      if (this.state.speed > 0 && this.state.scenario.status === 'active') {
+      if (this.state.speed > 0 && this.state.scenario.status !== 'failed') {
         this.tickFixed(SIM_TICK_SECONDS * this.state.speed);
       }
     }
@@ -1340,8 +1395,21 @@ export class GameStore {
     this.refreshMetricsAndObjectives();
 
     const net = income - totalUpkeep;
+    econ.history = [
+      ...(econ.history ?? []),
+      {
+        // The calendar has already rolled over, so label the month that just closed
+        year: this.state.date.month === 1 ? this.state.date.year - 1 : this.state.date.year,
+        month: this.state.date.month === 1 ? 12 : this.state.date.month - 1,
+        income,
+        expenses: totalUpkeep,
+        cash: econ.cash,
+        guests: this.state.metrics.guestCount,
+        rating: this.state.metrics.zooRating,
+      },
+    ].slice(-HISTORY_MONTHS);
     this.pushMessage(
-      `Month ${this.state.date.month} Report: Net ${net >= 0 ? '+' : '-'}$${Math.abs(Math.round(net)).toLocaleString()} (Rating ${this.state.metrics.zooRating}%).`,
+      `Monthly report: net ${net >= 0 ? '+' : '-'}$${Math.abs(Math.round(net)).toLocaleString()} (Rating ${this.state.metrics.zooRating}%).`,
       'info',
     );
 
@@ -1476,6 +1544,10 @@ export class GameStore {
     }
 
     const sc = this.state.scenario;
+    // Once a scenario is decided its goals stay as they were; the park itself keeps running
+    if (sc.status !== 'active') return;
+    const econ = this.state.economy;
+    const tundraSpecies = [...allSpecies].filter((id) => ANIMAL_CATALOG[id]?.biome === 'Tundra').length;
     for (const obj of sc.objectives) {
       if (obj.id === 'base_species') {
         obj.current = m.baseSpeciesCount;
@@ -1504,6 +1576,24 @@ export class GameStore {
       } else if (obj.id === 'guest_happiness') {
         obj.current = m.guestHappiness;
         obj.completed = obj.current >= obj.target;
+      } else if (obj.id === 'tundra_species') {
+        obj.current = tundraSpecies;
+        obj.completed = obj.current >= obj.target;
+      } else if (obj.id === 'guest_count') {
+        obj.current = m.guestCount;
+        obj.completed = obj.current >= obj.target;
+      } else if (obj.id === 'monthly_profit') {
+        obj.current = Math.round(econ.monthlyIncome - econ.monthlyUpkeep);
+        obj.completed = obj.current >= obj.target;
+      } else if (obj.id === 'cash_on_hand') {
+        obj.current = Math.round(econ.cash);
+        obj.completed = obj.current >= obj.target;
+      } else if (obj.id === 'loan_free') {
+        obj.current = econ.loanBalance;
+        obj.completed = econ.loanBalance <= 0;
+      } else if (obj.id === 'cleanliness') {
+        obj.current = m.cleanlinessRating;
+        obj.completed = m.exhibitCount > 0 && obj.current >= obj.target;
       } else if (obj.id === 'zoo_rating') {
         obj.current = m.zooRating;
         obj.completed = obj.current >= obj.target;

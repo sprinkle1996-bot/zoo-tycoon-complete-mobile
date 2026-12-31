@@ -11,7 +11,8 @@ import type {
 } from './entities';
 import type { PathType, TerrainType, TileCoord } from './grid';
 
-export type GameSpeed = 0 | 1 | 2;
+/** Simulation multiplier: paused, normal, fast, fastest. */
+export type GameSpeed = 0 | 1 | 2 | 4;
 
 export type AppView =
   | 'HOME'
@@ -142,6 +143,18 @@ export interface EconomyStats {
   totalSpentConstruction: number;
   lastMonthLedger: MonthlyLedger;
   currentMonthLedger: MonthlyLedger;
+  /** Closed months, oldest first (max 24). Missing on saves made before this field existed. */
+  history?: MonthlyHistoryEntry[];
+}
+
+export interface MonthlyHistoryEntry {
+  year: number;
+  month: number;
+  income: number;
+  expenses: number;
+  cash: number;
+  guests: number;
+  rating: number;
 }
 
 export interface ZooRatingBreakdown {
@@ -179,8 +192,20 @@ export interface ScenarioObjective {
   completed: boolean;
 }
 
+export type ScenarioId =
+  | 'freeform'
+  | 'small_zoo'
+  | 'small_dino_zoo'
+  | 'beach_resort_zoo'
+  | 'maple_hollow'
+  | 'dust_creek'
+  | 'frostbite_point'
+  | 'ember_ridge'
+  | 'harbor_lights'
+  | 'in_the_black';
+
 export interface ScenarioProgress {
-  id: 'freeform' | 'small_zoo' | 'small_dino_zoo' | 'beach_resort_zoo';
+  id: ScenarioId;
   title: string;
   pack: 'freeform' | 'base' | 'dinoDigs' | 'marineMania';
   description: string;
