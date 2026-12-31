@@ -1517,7 +1517,7 @@ export class GameStore {
     const d = this.state.date;
     const dateStamp = `Yr ${d.year}, Mo ${d.month}`;
     for (const award of this.state.awards) {
-      if (award.unlocked) continue;
+      if (award.unlocked || this.state.appView !== 'PLAYING') continue;
       let achieved = false;
       if (award.id === 'best_new_zoo') {
         achieved = m.zooRating >= 45 && m.exhibitCount >= 3;
@@ -1545,7 +1545,8 @@ export class GameStore {
 
     const sc = this.state.scenario;
     // Once a scenario is decided its goals stay as they were; the park itself keeps running
-    if (sc.status !== 'active') return;
+    // The display zoo behind the main menu must not earn anything either
+    if (sc.status !== 'active' || this.state.appView !== 'PLAYING') return;
     const econ = this.state.economy;
     const tundraSpecies = [...allSpecies].filter((id) => ANIMAL_CATALOG[id]?.biome === 'Tundra').length;
     for (const obj of sc.objectives) {
