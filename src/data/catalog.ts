@@ -1,5 +1,7 @@
 import { ALL_ANIMALS as COMPLETE_ANIMALS } from './animals';
 import { BASE_BUILDINGS, BASE_STAFF, type BuildingConfig, type StaffConfig } from './base/buildings';
+import { AMENITIES } from './base/amenities';
+import { MORE_SCENERY } from './base/moreScenery';
 import { BASE_FENCES, type FenceConfig } from './base/fences';
 import { BASE_SCENERY, type SceneryConfig } from './base/scenery';
 import { type UnifiedAnimalConfig as BaseUnifiedAnimalConfig } from './dinoDigs/animals';
@@ -224,6 +226,7 @@ export const ALL_SCENERY: readonly UnifiedSceneryConfig[] = [
   ...BASE_SCENERY.map((s) => ({ ...s, pack: 'base' as const })),
   ...DINO_SCENERY,
   ...MARINE_SCENERY,
+  ...MORE_SCENERY,
 ];
 
 export const SCENERY_CATALOG: Record<SceneryId, UnifiedSceneryConfig> = Object.fromEntries(
@@ -233,6 +236,7 @@ export const SCENERY_CATALOG: Record<SceneryId, UnifiedSceneryConfig> = Object.f
 export const ALL_BUILDINGS: readonly UnifiedBuildingConfig[] = [
   ...BASE_BUILDINGS.map((b) => ({ ...b, pack: 'base' as const })),
   ...MARINE_BUILDINGS,
+  ...AMENITIES,
 ];
 
 export const BUILDING_CATALOG: Record<BuildingId, UnifiedBuildingConfig> = Object.fromEntries(

@@ -27,6 +27,7 @@ import {
   RESEARCH_CATEGORIES,
   RESEARCH_FUNDING_COST,
   RESEARCH_PROJECTS,
+  currentProject,
   type GameStore,
 } from '../engine/GameStore';
 import {
@@ -42,14 +43,15 @@ import type { AnimalId, BuildingId, ExhibitInfo, ExpansionPack, FenceId, Scenery
 import type {
   AnimalRosterTab,
   BrushSize,
+  BuildingSubTab,
   DockCategory,
   ElevationAction,
   EnclosurePreset,
   ExhibitSubTab,
   GameSpeed,
-  MonthlyHistoryEntry,
   GameState,
   InspectorTarget,
+  MonthlyHistoryEntry,
   ProgramCategoryId,
   ProgramGroup,
   ResearchFundingLevel,
@@ -101,7 +103,7 @@ type InspectorTabId =
   | 'actions';
 
 type OverviewTabId = 'finances' | 'awards' | 'research' | 'directory';
-type DirectorySubTabId = 'animals' | 'staff' | 'exhibits';
+type DirectorySubTabId = 'animals' | 'staff' | 'exhibits' | 'buildings' | 'guests';
 type AnimalSortKey = 'happiness' | 'suitability' | 'name';
 
 function getShopPriceFeedback(price: number, basePrice: number): { label: string; tone: string } {
@@ -187,6 +189,13 @@ function meterBar(label: string, value: number, iconKey?: StatIconKey): string {
     </div>
   `;
 }
+
+const BUILDING_TABS: readonly { id: BuildingSubTab; label: string }[] = [
+  { id: 'food', label: 'Food & Drink' },
+  { id: 'services', label: 'Shops & Services' },
+  { id: 'attractions', label: 'Attractions' },
+  { id: 'decor', label: 'Decorations' },
+];
 
 const ELEVATION_TOOLS: readonly { id: ElevationAction; name: string; icon: string; hint: string }[] = [
   { id: 'raise', name: 'Raise Hill', icon: ICONS.raise, hint: 'Tap or drag · slopes form by themselves' },
@@ -879,6 +888,7 @@ export class HudController {
         <button type="button" id="btn-zoom-in" class="zt-map-btn" data-action="zoom-in" aria-label="Zoom In" title="Zoom In">${ICONS.plus}</button>
         <button type="button" id="btn-zoom-out" class="zt-map-btn" data-action="zoom-out" aria-label="Zoom Out" title="Zoom Out">${ICONS.minus}</button>
         <button type="button" id="btn-map-tools" class="zt-map-btn ${this.mapToolsOpen ? 'active' : ''}" data-action="toggle-map-tools" aria-expanded="${this.mapToolsOpen}" aria-label="More View Tools" title="More View Tools">${this.mapToolsOpen ? ICONS.close : ICONS.compass}</button>
+        ${state.undoCount > 0 && (state.activeDock || state.activeTool.kind !== 'pan') ? `<button type="button" id="btn-undo" class="zt-map-btn" data-action="undo" aria-label="Undo last building step" title="Undo">${ICONS.undo}</button>` : ''}
         ${this.mapToolsOpen ? `
         <button type="button" id="btn-rotate-ccw" class="zt-map-btn" data-action="rotate-ccw" aria-label="Rotate Map Left" title="Rotate Map Left (Q)">${ICONS.rotateLeft}</button>
         <button type="button" id="btn-rotate-cw" class="zt-map-btn" data-action="rotate-cw" aria-label="Rotate Map Right" title="Rotate Map Right (E)">${ICONS.rotateRight}</button>
@@ -1022,6 +1032,7 @@ export class HudController {
                   data-action="confirm-placement"
                   ${p.valid ? '' : 'disabled'}
                 >${confirmLabel}</button>
+                ${p.kind === 'building' ? `<button type="button" id="btn-turn-building" class="zt-cancel-btn zt-turn-btn" data-action="turn-building" aria-label="Turn building">${ICONS.rotateRight}<span>Turn</span></button>` : ''}
                 <button type="button" id="btn-cancel-place" class="zt-cancel-btn" data-action="cancel-placement">Cancel</button>
               </div>
             </div>
@@ -1091,7 +1102,7 @@ export class HudController {
     } else if (tool.kind === 'building') {
       const cfg = BUILDING_CATALOG[tool.buildingId];
       label = cfg.shortName;
-      hint = cfg.id === 'show_grandstand' ? 'Drag pan · Tap near Tank' : 'Drag pan · Tap by path';
+      hint = cfg.id === 'show_grandstand' ? 'Drag pan · Tap near Tank' : cfg.serviceType === 'decor' ? 'Drag pan · Tap to place' : 'Drag pan · Tap by path';
     } else if (tool.kind === 'staff') {
       const cfg = STAFF_CATALOG[tool.role];
       label = `Hire ${cfg.shortName}`;
@@ -2344,13 +2355,17 @@ export class HudController {
     }
 
     if (dock === 'buildings') {
-      const buildingList = ALL_BUILDINGS.filter((b) => state.enabledPacks[b.pack]);
+      const tab = state.buildingTab;
+      const buildingList = ALL_BUILDINGS.filter((b) => state.enabledPacks[b.pack] && (b.category ?? 'services') === tab);
       return `
         <div class="zt-drawer" id="dock-drawer">
           <div class="zt-drawer-header">
-            <strong style="font-family:var(--zt-font-display);font-size:15px;color:var(--zt-text-gold);">
-              Guest Amenities${state.enabledPacks.marineMania ? ' &amp; Show Grandstands' : ''}
-            </strong>
+            <div class="zt-subtabs" role="tablist">
+              ${BUILDING_TABS.map(
+                (t) =>
+                  `<button type="button" id="bldtab-${t.id}" class="zt-subtab ${tab === t.id ? 'active' : ''}" data-action="set-building-tab" data-tab="${t.id}">${t.label}</button>`,
+              ).join('')}
+            </div>
             <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
           </div>
           <div class="zt-palette-strip" role="listbox" aria-label="Guest Buildings">
@@ -2359,11 +2374,15 @@ export class HudController {
                 const active =
                   state.activeTool.kind === 'building' && state.activeTool.buildingId === b.id;
                 const thumb = this.sprites.getBuildingThumbUrl(b.id);
+                const open = this.store.isBuildingUnlocked(b.id);
+                const size = b.footprint ? `${b.footprint[0]}×${b.footprint[1]}` : '';
+                const note = !open ? 'Needs research' : tab === 'decor' && b.beauty ? `Beauty +${b.beauty}${size ? ` · ${size}` : ''}` : size;
                 return `
-                  <button type="button" id="bldg-${b.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-building" data-building="${b.id}">
+                  <button type="button" id="bldg-${b.id}" class="zt-swatch-card ${active ? 'active' : ''} ${open ? '' : 'locked'}" ${open ? '' : 'aria-disabled="true"'} data-action="select-building" data-building="${b.id}">
                     <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                     <span class="zt-swatch-name">${b.shortName}</span>
-                    <span class="zt-swatch-cost">$${b.cost}</span>
+                    ${note ? `<span class="zt-swatch-sub">${note}</span>` : ''}
+                    <span class="zt-swatch-cost">${open ? '' : `${ICONS.lock} `}$${b.cost.toLocaleString()}</span>
                   </button>
                 `;
               })
@@ -2629,7 +2648,7 @@ export class HudController {
             data-action="set-program-tab"
             data-group="research"
           >
-            Research (${resUnlockedCount}/${RESEARCH_CATEGORIES.length})
+            Research (${resUnlockedCount}/${RESEARCH_PROJECTS.filter((p) => p.group === 'research').length})
           </button>
           <button
             type="button"
@@ -2638,7 +2657,7 @@ export class HudController {
             data-action="set-program-tab"
             data-group="conservation"
           >
-            Conservation (${consUnlockedCount}/${CONSERVATION_CATEGORIES.length})
+            Conservation (${consUnlockedCount}/${RESEARCH_PROJECTS.filter((p) => p.group === 'conservation').length})
           </button>
         </div>
 
@@ -2675,7 +2694,7 @@ export class HudController {
           <div class="zt-program-toggle-list" id="program-toggle-list">
             ${activeCats
               .map((cat) => {
-                const proj = RESEARCH_PROJECTS.find((p) => p.category === cat.id);
+                const proj = currentProject(cat.id, r.unlockedIds);
                 const done = Boolean(proj && r.unlockedIds.includes(proj.id));
                 const isOn = Boolean(r.activeCategories[cat.id]);
                 const pts = r.categoryPoints[cat.id] ?? 0;
@@ -2749,6 +2768,66 @@ export class HudController {
                     })
                     .join('')
                 : `<div class="zt-dir-empty">No animals adopted yet. Build an exhibit and adopt from the Animals dock!</div>`
+            }
+          </div>
+        `;
+      } else if (this.directorySubTab === 'buildings') {
+        const earning = [...this.store.buildings]
+          .filter((b) => BUILDING_CATALOG[b.buildingId]?.serviceType !== 'decor')
+          .sort((p, q) => (q.monthlyRevenue ?? 0) - (p.monthlyRevenue ?? 0));
+        dirContent = `
+          <div class="zt-dir-list">
+            ${
+              earning.length > 0
+                ? earning
+                    .map((b) => {
+                      const cfg = BUILDING_CATALOG[b.buildingId];
+                      const net = (b.monthlyRevenue ?? 0) - cfg.monthlyUpkeep;
+                      const sells = cfg.pricePerUse > 0 || b.buildingId === 'donation_box' || b.buildingId === 'compost_yard';
+                      return `
+                        <button type="button" class="zt-dir-row" data-action="directory-jump" data-kind="building" data-id="${b.id}">
+                          <span class="zt-dir-thumb"><img src="${this.sprites.getBuildingThumbUrl(b.buildingId)}" alt="" /></span>
+                          <span class="zt-dir-main">
+                            <strong>${cfg.name}</strong>
+                            <span>${b.totalVisits.toLocaleString()} visits${cfg.pricePerUse > 0 ? ` · $${b.itemPrice ?? cfg.pricePerUse}` : ''}</span>
+                          </span>
+                          <span class="zt-dir-metrics">
+                            <span class="zt-dir-pill ${sells && net >= 0 ? 'good' : ''}">${sells ? `$${(b.monthlyRevenue ?? 0).toLocaleString()} this month · costs $${cfg.monthlyUpkeep}` : `$${cfg.monthlyUpkeep}/mo upkeep`}</span>
+                          </span>
+                        </button>
+                      `;
+                    })
+                    .join('')
+                : `<div class="zt-dir-empty">No shops or attractions yet. Find them under Guest in the dock.</div>`
+            }
+          </div>
+        `;
+      } else if (this.directorySubTab === 'guests') {
+        // What the crowd is thinking, most common first
+        const said = new Map<string, { count: number; tone: string; guestId: string }>();
+        for (const gst of this.store.guests) {
+          const last = gst.thoughts[0]?.text === gst.thought ? gst.thoughts[0] : gst.thoughts.find((t) => t.text === gst.thought);
+          if (!gst.thought) continue;
+          const entry = said.get(gst.thought) ?? { count: 0, tone: last?.tone ?? 'neutral', guestId: gst.id };
+          entry.count++;
+          said.set(gst.thought, entry);
+        }
+        const rows = [...said].sort((p, q) => q[1].count - p[1].count).slice(0, 24);
+        dirContent = `
+          <div class="zt-dir-list">
+            ${
+              rows.length > 0
+                ? rows
+                    .map(
+                      ([text, e]) => `
+                        <button type="button" class="zt-dir-row" data-action="directory-jump" data-kind="guest" data-id="${e.guestId}">
+                          <span class="zt-dir-main"><strong>${escapeHtml(text)}</strong></span>
+                          <span class="zt-dir-metrics"><span class="zt-dir-pill ${e.tone === 'good' ? 'good' : e.tone === 'bad' ? 'danger' : ''}">${e.count} guest${e.count === 1 ? '' : 's'}</span></span>
+                        </button>
+                      `,
+                    )
+                    .join('')
+                : `<div class="zt-dir-empty">Nobody is in the park yet.</div>`
             }
           </div>
         `;
@@ -2827,6 +2906,8 @@ export class HudController {
           <button type="button" id="dir-tab-animals" class="zt-dir-subtab ${this.directorySubTab === 'animals' ? 'active' : ''}" data-action="set-directory-tab" data-subtab="animals">Animals (${this.store.animals.length})</button>
           <button type="button" id="dir-tab-staff" class="zt-dir-subtab ${this.directorySubTab === 'staff' ? 'active' : ''}" data-action="set-directory-tab" data-subtab="staff">Staff (${this.store.staff.length})</button>
           <button type="button" id="dir-tab-exhibits" class="zt-dir-subtab ${this.directorySubTab === 'exhibits' ? 'active' : ''}" data-action="set-directory-tab" data-subtab="exhibits">Exhibits (${this.store.exhibits.length})</button>
+          <button type="button" id="dir-tab-buildings" class="zt-dir-subtab ${this.directorySubTab === 'buildings' ? 'active' : ''}" data-action="set-directory-tab" data-subtab="buildings">Buildings (${this.store.buildings.filter((b) => BUILDING_CATALOG[b.buildingId]?.serviceType !== 'decor').length})</button>
+          <button type="button" id="dir-tab-guests" class="zt-dir-subtab ${this.directorySubTab === 'guests' ? 'active' : ''}" data-action="set-directory-tab" data-subtab="guests">Guests (${this.store.guests.length})</button>
         </div>
         ${dirContent}
       `;
@@ -3238,6 +3319,10 @@ export class HudController {
           this.store.jumpToAndInspect({ kind: 'staff', staffId: id });
         } else if (kind === 'exhibit' && id) {
           this.store.jumpToAndInspect({ kind: 'exhibit', exhibitId: id });
+        } else if (kind === 'building' && id) {
+          this.store.jumpToAndInspect({ kind: 'building', buildingId: id });
+        } else if (kind === 'guest' && id) {
+          this.store.jumpToAndInspect({ kind: 'guest', guestId: id });
         } else {
           this.render(this.store.getState());
         }
@@ -3446,6 +3531,15 @@ export class HudController {
       case 'set-construction-tab':
         this.store.setConstructionTab(target.dataset.tab as 'terrain' | 'paths' | 'elevation');
         break;
+      case 'set-building-tab':
+        this.store.setBuildingTab(target.dataset.tab as BuildingSubTab);
+        break;
+      case 'turn-building':
+        this.store.turnPendingBuilding();
+        break;
+      case 'undo':
+        this.store.undo();
+        break;
       case 'set-exhibit-tab':
         this.store.setExhibitTab(target.dataset.tab as ExhibitSubTab);
         break;
@@ -3503,12 +3597,19 @@ export class HudController {
           sceneryId: target.dataset.scenery as SceneryId,
         });
         break;
-      case 'select-building':
+      case 'select-building': {
+        const need = BUILDING_CATALOG[target.dataset.building!]?.research;
+        if (!this.store.isBuildingUnlocked(target.dataset.building!)) {
+          const project = RESEARCH_PROJECTS.find((r) => r.id === need);
+          this.store.notify(`Fund ${project?.group === 'conservation' ? 'conservation' : 'research'} to finish "${project?.title}" first (Finances, then Research).`, 'info');
+          break;
+        }
         this.store.setActiveTool({
           kind: 'building',
           buildingId: target.dataset.building as BuildingId,
         });
         break;
+      }
       case 'select-staff':
         this.store.setActiveTool({ kind: 'staff', role: target.dataset.role as StaffRole });
         break;

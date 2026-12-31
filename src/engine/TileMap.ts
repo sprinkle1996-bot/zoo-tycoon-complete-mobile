@@ -1,7 +1,8 @@
 import { PATH_MAP } from '../data/paths';
 import { TERRAIN_MAP } from '../data/terrain';
 import type { BiomeTemplate, BrushSize, ElevationAction } from '../types/game';
-import type { CardinalEdge, Corners, PathType, TerrainType, TileCoord, TileData } from '../types/grid';
+import type { CardinalEdge, Corners, FenceSegment, PathType, TerrainType, TileCoord, TileData } from '../types/grid';
+import { applyLayout, MAP_LAYOUT_BY_ID } from '../world/mapLayouts';
 import { placeFenceRect, setSymmetricFence } from './ExhibitManager';
 import { MAX_ELEVATION, MIN_ELEVATION } from './IsoMath';
 
@@ -11,6 +12,8 @@ export type MapLayoutType =
   | 'small_dino_zoo'
   | 'beach_resort_zoo'
   | BiomeTemplate;
+
+export type MapSnapshot = Pick<TileData, 'terrain' | 'path' | 'waterDepth' | 'corners' | 'edges'>[];
 
 export interface MutationResult {
   changed: boolean;
@@ -25,6 +28,8 @@ function hashVariant(x: number, y: number): number {
 }
 
 export const EXTERIOR_BORDER = 2;
+/** How far a boardwalk stands above the water, in terrain levels. */
+export const BRIDGE_LIFT = 0.4;
 
 export class TileMap {
   width: number;
@@ -160,37 +165,23 @@ export class TileMap {
    * and Freeform Biome Templates (Grassy Plains, Savannah Flats, Coastal Beach, Prehistoric Valley, Arctic Tundra).
    */
   resetLayout(width: number, height: number, layout: MapLayoutType): void {
-    this.buildLayout(width, height, layout);
+    const lifts = this.buildLayout(width, height, layout);
     this.smoothSteps();
+    for (const { x, y, by } of lifts) {
+      const t = this.getTile(x, y);
+      if (t) this.setCorners(t, t.corners.map((h) => Math.max(MIN_ELEVATION, Math.min(MAX_ELEVATION, h + by))) as Corners);
+    }
   }
 
-  private buildLayout(width: number, height: number, layout: MapLayoutType): void {
+  private buildLayout(width: number, height: number, layout: MapLayoutType): { x: number; y: number; by: number }[] {
+    const def = MAP_LAYOUT_BY_ID.get(layout);
     this.width = width;
     this.height = height;
     this.entranceCenter = { x: Math.floor(width / 2), y: height - EXTERIOR_BORDER - 1 };
     this.tiles = new Array<TileData>(width * height);
 
-    const baseTerrain: TerrainType =
-      layout === 'beach_resort_zoo' || layout === 'coastal_beach'
-        ? 'sand'
-        : layout === 'savannah_flats'
-          ? 'savannah'
-          : layout === 'arctic_tundra'
-            ? 'snow'
-            : layout === 'prehistoric_valley'
-              ? 'coniferous'
-              : 'grass';
-
-    const exteriorTerrain: TerrainType =
-      layout === 'beach_resort_zoo' || layout === 'coastal_beach'
-        ? 'sand'
-        : layout === 'savannah_flats'
-          ? 'savannah'
-          : layout === 'arctic_tundra'
-            ? 'snow'
-            : layout === 'prehistoric_valley' || layout === 'small_dino_zoo'
-              ? 'coniferous'
-              : 'grass';
+    const baseTerrain: TerrainType = def?.base ?? (layout === 'beach_resort_zoo' ? 'sand' : 'grass');
+    const exteriorTerrain: TerrainType = layout === 'small_dino_zoo' ? 'coniferous' : baseTerrain;
 
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
@@ -261,7 +252,21 @@ export class TileMap {
       }
     }
 
-    if (layout === 'small_zoo' || layout === 'grassy_plains') {
+    if (def) {
+      // Paved stubs either side of the plaza, then the land itself
+      const wing = layout === 'grassy_plains' ? (width >= 80 ? 14 : width >= 60 ? 12 : 10) : width <= 40 ? 9 : 11;
+      for (let dx = 3; dx <= wing; dx++) {
+        for (const dy of layout === 'grassy_plains' ? [0, 1] : [0]) {
+          for (const side of [-1, 1]) {
+            const t = this.getTile(ex + dx * side, plazaY + dy);
+            if (t && !t.isLocked) t.path = def.path;
+          }
+        }
+      }
+      return applyLayout(this, def);
+    }
+
+    if (layout === 'small_zoo') {
       const wingLen = width >= 80 ? 14 : width >= 60 ? 12 : 10;
       for (let dx = 3; dx <= wingLen; dx++) {
         for (const dy of [0, 1]) {
@@ -271,120 +276,7 @@ export class TileMap {
           if (leftTile && !leftTile.isLocked) leftTile.path = 'cobble_path';
         }
       }
-      return;
-    }
-
-    if (layout === 'savannah_flats') {
-      // Sun-baked Savannah & Dirt plains with a natural oasis watering hole
-      for (let y = 2; y < this.height - 5; y++) {
-        for (let x = 2; x < this.width - 2; x++) {
-          const t = this.getTile(x, y);
-          if (!t || t.isLocked || t.path) continue;
-          const wave = Math.sin(x * 0.22 + y * 0.14) + Math.cos(y * 0.26);
-          if (wave > 0.85) {
-            t.terrain = 'dirt';
-          }
-        }
-      }
-      const oasisCx = ex + Math.round(this.width * 0.16);
-      const oasisCy = Math.max(8, plazaY - 8);
-      for (let dy = -5; dy <= 5; dy++) {
-        for (let dx = -6; dx <= 6; dx++) {
-          const dist = (dx * dx) / 26 + (dy * dy) / 16;
-          const t = this.getTile(oasisCx + dx, oasisCy + dy);
-          if (!t || t.isLocked || t.path) continue;
-          if (dist <= 0.62) {
-            t.terrain = 'fresh_water';
-            t.waterDepth = 2;
-          } else if (dist <= 1.05) {
-            t.terrain = 'dirt';
-          }
-        }
-      }
-      for (let dx = 3; dx <= 11; dx++) {
-        const rightTile = this.getTile(ex + dx, plazaY);
-        const leftTile = this.getTile(ex - dx, plazaY);
-        if (rightTile && !TERRAIN_MAP[rightTile.terrain].isWater) rightTile.path = 'dirt_path';
-        if (leftTile && !TERRAIN_MAP[leftTile.terrain].isWater) leftTile.path = 'dirt_path';
-      }
-      return;
-    }
-
-    if (layout === 'arctic_tundra') {
-      // Crisp snow expanse with glacial lakes, snowline pine pockets, and frost ridges
-      for (let y = 2; y < this.height - 5; y++) {
-        for (let x = 2; x < this.width - 2; x++) {
-          const t = this.getTile(x, y);
-          if (!t || t.isLocked || t.path) continue;
-          const wave = Math.sin(x * 0.19) + Math.cos(y * 0.21);
-          if (wave < -0.95 && y < plazaY - 6) {
-            t.terrain = 'coniferous';
-          } else if (y < Math.floor(this.height * 0.2) && wave > 0.5) {
-            t.elevation = 1;
-          }
-        }
-      }
-      const lakeCx = ex - Math.round(this.width * 0.17);
-      const lakeCy = Math.max(9, plazaY - 9);
-      for (let dy = -4; dy <= 4; dy++) {
-        for (let dx = -5; dx <= 5; dx++) {
-          const dist = (dx * dx) / 20 + (dy * dy) / 14;
-          const t = this.getTile(lakeCx + dx, lakeCy + dy);
-          if (!t || t.isLocked || t.path) continue;
-          if (dist <= 0.72) {
-            t.terrain = 'fresh_water';
-            t.waterDepth = 3;
-          }
-        }
-      }
-      for (let dx = 3; dx <= 11; dx++) {
-        const rightTile = this.getTile(ex + dx, plazaY);
-        const leftTile = this.getTile(ex - dx, plazaY);
-        if (rightTile && !TERRAIN_MAP[rightTile.terrain].isWater) rightTile.path = 'cobble_path';
-        if (leftTile && !TERRAIN_MAP[leftTile.terrain].isWater) leftTile.path = 'cobble_path';
-      }
-      return;
-    }
-
-    if (layout === 'prehistoric_valley') {
-      // Dense Coniferous & Rainforest mix with a winding prehistoric stream, ready for Dinosaur Digs
-      for (let y = 2; y < this.height - 5; y++) {
-        for (let x = 2; x < this.width - 2; x++) {
-          const t = this.getTile(x, y);
-          if (!t || t.isLocked || t.path) continue;
-          const wave = Math.sin(x * 0.24) + Math.cos(y * 0.22);
-          if (wave > 0.35) {
-            t.terrain = 'rainforest';
-          } else if (wave < -0.75) {
-            t.terrain = 'deciduous';
-          } else {
-            t.terrain = 'coniferous';
-          }
-          if (y < Math.floor(this.height * 0.16) && wave > 0.5) {
-            t.elevation = 1;
-          }
-        }
-      }
-      // Winding freshwater stream across the northern valley
-      const streamYBase = Math.max(8, Math.floor(this.height * 0.28));
-      for (let x = 4; x < this.width - 4; x++) {
-        const sy = Math.round(streamYBase + Math.sin(x * 0.25) * 2.5);
-        for (const dy of [0, 1]) {
-          const t = this.getTile(x, sy + dy);
-          if (t && !t.isLocked && !t.path) {
-            t.terrain = 'fresh_water';
-            t.waterDepth = 2;
-            t.elevation = 0;
-          }
-        }
-      }
-      for (let dx = 3; dx <= 12; dx++) {
-        const rightTile = this.getTile(ex + dx, plazaY);
-        const leftTile = this.getTile(ex - dx, plazaY);
-        if (rightTile && !TERRAIN_MAP[rightTile.terrain].isWater) rightTile.path = 'dirt_path';
-        if (leftTile && !TERRAIN_MAP[leftTile.terrain].isWater) leftTile.path = 'dirt_path';
-      }
-      return;
+      return [];
     }
 
     if (layout === 'small_dino_zoo') {
@@ -431,10 +323,10 @@ export class TileMap {
         }
       }
       placeFenceRect(this, encX1, encY1, encX2, encY2, 'electric_reinforced');
-      return;
+      return [];
     }
 
-    if (layout === 'beach_resort_zoo' || layout === 'coastal_beach') {
+    if (layout === 'beach_resort_zoo') {
       // Coastal resort: sunlit sandy beach with ocean saltwater cove along north/east edges
       const waterBand = Math.round(this.height * 0.25);
       const sandBand = Math.round(this.height * 0.44);
@@ -461,7 +353,7 @@ export class TileMap {
         if (rightTile && !TERRAIN_MAP[rightTile.terrain].isWater) rightTile.path = 'cobble_path';
         if (leftTile && !TERRAIN_MAP[leftTile.terrain].isWater) leftTile.path = 'cobble_path';
       }
-      return;
+      return [];
     }
 
     // Scenic freshwater pond & savannah hill for default Freeform Sandbox
@@ -496,6 +388,7 @@ export class TileMap {
         }
       }
     }
+    return [];
   }
 
   getBrushCoords(cx: number, cy: number, brushSize: BrushSize): TileCoord[] {
@@ -590,12 +483,12 @@ export class TileMap {
         blockedReason: 'Entrance plaza tiles cannot be modified.',
       };
     }
-    if (TERRAIN_MAP[tile.terrain].isWater) {
+    if (TERRAIN_MAP[tile.terrain].isWater && (pathType !== 'boardwalk' || tile.tankLevel > 0)) {
       return {
         changed: false,
         cost: 0,
         tilesModified: 0,
-        blockedReason: 'Cannot place paths directly on water.',
+        blockedReason: tile.tankLevel > 0 ? 'Paths cannot cross a tank.' : 'Only a Boardwalk can cross water.',
       };
     }
     if (tile.path === pathType) {
@@ -621,6 +514,46 @@ export class TileMap {
     this.heightVersion++;
     tile.corners = corners;
     tile.elevation = (corners[0] + corners[1] + corners[2] + corners[3]) / 4;
+  }
+
+  /** A copy of everything a player can build into the ground. Tiles unchanged since `prev` are shared with it. */
+  snapshot(prev?: MapSnapshot): MapSnapshot {
+    const same = (p: FenceSegment | null, q: FenceSegment | null) =>
+      p === q || (p !== null && q !== null && p.fenceId === q.fenceId && p.health === q.health && p.isPowered === q.isPowered && p.isGate === q.isGate && p.h === q.h);
+    return this.tiles.map((t, i) => {
+      const old = prev?.[i];
+      if (
+        old &&
+        old.terrain === t.terrain &&
+        old.path === t.path &&
+        old.waterDepth === t.waterDepth &&
+        old.corners.every((c, k) => c === t.corners[k]) &&
+        same(old.edges.n, t.edges.n) &&
+        same(old.edges.e, t.edges.e) &&
+        same(old.edges.s, t.edges.s) &&
+        same(old.edges.w, t.edges.w)
+      ) {
+        return old;
+      }
+      return {
+        terrain: t.terrain,
+        path: t.path,
+        waterDepth: t.waterDepth,
+        corners: [...t.corners],
+        edges: { n: t.edges.n && { ...t.edges.n }, e: t.edges.e && { ...t.edges.e }, s: t.edges.s && { ...t.edges.s }, w: t.edges.w && { ...t.edges.w } },
+      };
+    });
+  }
+
+  restore(snap: MapSnapshot): void {
+    snap.forEach((was, i) => {
+      const t = this.tiles[i];
+      t.terrain = was.terrain;
+      t.path = was.path;
+      t.waterDepth = was.waterDepth;
+      t.edges = { n: was.edges.n && { ...was.edges.n }, e: was.edges.e && { ...was.edges.e }, s: was.edges.s && { ...was.edges.s }, w: was.edges.w && { ...was.edges.w } };
+      this.setCorners(t, [...was.corners]);
+    });
   }
 
   /** Makes a tile level at the given height, or at its lowest corner. */
@@ -649,7 +582,9 @@ export class TileMap {
   /** Height a creature on foot stands at: dry land inside a tank is level with the water's surface. */
   standingHeightAt(x: number, y: number): number {
     const tile = this.getTile(Math.floor(x), Math.floor(y));
-    const deck = tile && tile.tankLevel > 0 && !TERRAIN_MAP[tile.terrain].isWater ? tile.tankLevel : 0;
+    if (!tile) return 0;
+    const isWater = TERRAIN_MAP[tile.terrain].isWater;
+    const deck = tile.tankLevel > 0 && !isWater ? tile.tankLevel : tile.path && isWater ? BRIDGE_LIFT : 0;
     return this.heightAt(x, y) + deck;
   }
 
@@ -752,7 +687,6 @@ export class TileMap {
     action: ElevationAction,
     brushSize: BrushSize,
     target: number,
-    isOccupied: (x: number, y: number) => boolean = () => false,
   ): MutationResult {
     const costPerTile = 15;
     const clampH = (h: number) => Math.max(MIN_ELEVATION, Math.min(MAX_ELEVATION, h));
@@ -797,10 +731,6 @@ export class TileMap {
       }
     }
 
-    // Shops keep level foundations
-    for (const t of touched) {
-      if (!this.isLevel(t) && isOccupied(t.x, t.y)) this.levelTile(t.x, t.y, Math.round(t.elevation));
-    }
     return { changed: touched.size > 0, cost: Math.min(touched.size, area.length) * costPerTile, tilesModified: touched.size };
   }
 

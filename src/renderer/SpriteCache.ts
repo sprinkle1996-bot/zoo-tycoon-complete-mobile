@@ -1,7 +1,6 @@
 import { PERIOD, renderGroundTile } from '../render/groundTexture';
 import { modelSprites } from '../render/ModelSprites';
 import {
-  ALL_BUILDINGS,
   ALL_FENCES,
   ALL_SCENERY,
 } from '../data/catalog';
@@ -82,12 +81,17 @@ function drawFoliageCluster(
   }
 }
 
+/** Props that still use a drawn sprite; everything else has a 3D model. */
+const HAND_DRAWN = new Set<SceneryId>([
+  'rock_cave', 'icy_shelter', 'wood_shelter', 'lion_rock', 'sunken_log', 'enrichment_ball', 'jungle_gym',
+  'dino_shelter', 'egg_incubator', 'water_filter', 'marine_buoy', 'show_hoop', 'coral_reef', 'mermaid_statue',
+]);
+
 export class SpriteCache {
   private terrainSprites = new Map<string, HTMLCanvasElement>();
   private pathSprites = new Map<PathType, HTMLCanvasElement>();
   private groundTiles = new Map<string, HTMLCanvasElement>();
   private scenerySprites = new Map<SceneryId, HTMLCanvasElement>();
-  private buildingSprites = new Map<BuildingId, HTMLCanvasElement>();
   private fenceThumbSprites = new Map<FenceId, HTMLCanvasElement>();
   private thumbUrlCache = new Map<string, string>();
 
@@ -100,7 +104,6 @@ export class SpriteCache {
     this.buildTerrainSprites();
     this.buildPathSprites();
     this.buildScenerySprites();
-    this.buildBuildingSprites();
     this.buildFenceThumbSprites();
     this.entranceGateSprite = this.buildEntranceGateSprite();
     this.dinoEggSprite = this.buildDinoEggSprite();
@@ -138,10 +141,6 @@ export class SpriteCache {
     return this.scenerySprites.get(sceneryId)!;
   }
 
-  getBuildingSprite(buildingId: BuildingId): HTMLCanvasElement {
-    return this.buildingSprites.get(buildingId)!;
-  }
-
   private canvasToCachedUrl(key: string, canvas: HTMLCanvasElement | undefined): string {
     if (!canvas) return '';
     const existing = this.thumbUrlCache.get(key);
@@ -156,7 +155,8 @@ export class SpriteCache {
   }
 
   getBuildingThumbUrl(id: BuildingId): string {
-    return this.canvasToCachedUrl(`bldg_${id}`, this.buildingSprites.get(id));
+    const key = `bldg_${id}`;
+    return this.thumbUrlCache.get(key) ?? this.canvasToCachedUrl(key, modelSprites.buildingThumb(id).canvas);
   }
 
   getSceneryThumbUrl(id: SceneryId): string {
@@ -359,6 +359,58 @@ export class SpriteCache {
         ctx.globalAlpha = 0.24;
         ctx.fillRect(Math.round(rand() * TILE_W), Math.round(rand() * TILE_H), 2, 1.5);
       }
+    } else if (cfg.id === 'slate_path') {
+      // Four slabs to a tile, each its own shade, with pale joints
+      for (const [u, v, tone] of [[0, 0, 0.1], [0.5, 0, 0], [0, 0.5, 0.05], [0.5, 0.5, 0.14]] as const) {
+        const x = HALF_W + (u - v) * HALF_W;
+        const y = (u + v) * HALF_H;
+        ctx.fillStyle = tone > 0.08 ? cfg.accentColor : '#5f6b75';
+        ctx.globalAlpha = 0.35;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + HALF_W * 0.5, y + HALF_H * 0.5);
+        ctx.lineTo(x, y + HALF_H);
+        ctx.lineTo(x - HALF_W * 0.5, y + HALF_H * 0.5);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = cfg.edgeColor;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(HALF_W * 0.5, HALF_H * 0.5);
+      ctx.lineTo(HALF_W * 1.5, HALF_H * 1.5);
+      ctx.moveTo(HALF_W * 1.5, HALF_H * 0.5);
+      ctx.lineTo(HALF_W * 0.5, HALF_H * 1.5);
+      ctx.stroke();
+    } else if (cfg.id === 'boardwalk') {
+      // Planks
+      for (let k = 0; k < 8; k++) {
+        ctx.fillStyle = [cfg.accentColor, '#9a6b3e', '#b48453', cfg.baseColor][(k * 3 + 1) % 4];
+        ctx.globalAlpha = 0.75;
+        const a = k / 8;
+        const b2 = (k + 1) / 8;
+        ctx.beginPath();
+        ctx.moveTo(HALF_W + a * HALF_W, a * HALF_H);
+        ctx.lineTo(HALF_W + b2 * HALF_W, b2 * HALF_H);
+        ctx.lineTo(b2 * HALF_W, HALF_H + b2 * HALF_H);
+        ctx.lineTo(a * HALF_W, HALF_H + a * HALF_H);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 0.6;
+        ctx.strokeStyle = cfg.edgeColor;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(HALF_W + b2 * HALF_W, b2 * HALF_H);
+        ctx.lineTo(b2 * HALF_W, HALF_H + b2 * HALF_H);
+        ctx.stroke();
+      }
+    } else if (cfg.id === 'gravel_path') {
+      for (let i = 0; i < 190; i++) {
+        ctx.fillStyle = [cfg.accentColor, cfg.edgeColor, '#8d8a81', '#bdb8ad'][i % 4];
+        ctx.globalAlpha = 0.5;
+        ctx.fillRect(Math.round(rand() * TILE_W), Math.round(rand() * TILE_H), 1.5 + (i % 3) * 0.5, 1.4);
+      }
     } else {
       for (let i = 0; i < 65; i++) {
         ctx.fillStyle = i % 2 === 0 ? cfg.accentColor : cfg.edgeColor;
@@ -505,6 +557,7 @@ export class SpriteCache {
   private buildScenerySprites(): void {
     for (let i = 0; i < ALL_SCENERY.length; i++) {
       const cfg = ALL_SCENERY[i];
+      if (!HAND_DRAWN.has(cfg.id)) continue;
       this.scenerySprites.set(cfg.id, this.renderScenery(cfg.id, i * 83 + 17));
     }
   }
@@ -953,552 +1006,6 @@ export class SpriteCache {
     return canvas;
   }
 
-  private buildBuildingSprites(): void {
-    for (const cfg of ALL_BUILDINGS) {
-      this.buildingSprites.set(cfg.id, this.renderBuilding(cfg.id));
-    }
-  }
-
-  /**
-   * Authentic 2001/2003 Zoo Tycoon cream-clapboard & cedar-shingle shops
-   * with iconic oversized 3D rooftop signs (directly inspired by photo-1.png's Burger & Drink Stands!).
-   */
-  private renderBuilding(id: BuildingId): HTMLCanvasElement {
-    const w = 84;
-    const h = 84;
-    const canvas = createCanvas(w, h);
-    const ctx = canvas.getContext('2d')!;
-    const cx = 42;
-
-    if (id === 'show_grandstand') {
-      ctx.fillStyle = 'rgba(14, 22, 12, 0.4)';
-      ctx.beginPath();
-      ctx.ellipse(cx + 3, 71, 31, 12.5, 0.08, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#c4cfd6';
-      ctx.beginPath();
-      ctx.moveTo(12, 62);
-      ctx.lineTo(cx, 75);
-      ctx.lineTo(72, 62);
-      ctx.lineTo(cx, 50);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#53626e';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-
-      for (let row = 0; row < 3; row++) {
-        const yOff = row * 7.5;
-        ctx.fillStyle = row % 2 === 0 ? '#206896' : '#3286bd';
-        ctx.beginPath();
-        ctx.moveTo(16 + row * 2, 57 - yOff);
-        ctx.lineTo(cx, 67 - yOff);
-        ctx.lineTo(68 - row * 2, 57 - yOff);
-        ctx.lineTo(cx, 48 - yOff);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = '#154666';
-        ctx.lineWidth = 0.9;
-        ctx.stroke();
-      }
-      ctx.strokeStyle = '#eef5fa';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(20, 46);
-      ctx.lineTo(20, 22);
-      ctx.moveTo(64, 46);
-      ctx.lineTo(64, 22);
-      ctx.stroke();
-      // Striped marine canopy
-      ctx.fillStyle = '#19567d';
-      ctx.beginPath();
-      ctx.moveTo(14, 26);
-      ctx.lineTo(cx, 13);
-      ctx.lineTo(70, 26);
-      ctx.lineTo(cx, 37);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#ebc052';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      // Pennant flag on apex
-      ctx.strokeStyle = '#eef5fa';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(cx, 13);
-      ctx.lineTo(cx, 5);
-      ctx.stroke();
-      ctx.fillStyle = '#f2be3d';
-      ctx.beginPath();
-      ctx.moveTo(cx, 5);
-      ctx.lineTo(cx + 9, 8);
-      ctx.lineTo(cx, 11);
-      ctx.closePath();
-      ctx.fill();
-      return canvas;
-    }
-
-    if (id === 'park_bench') {
-      ctx.fillStyle = 'rgba(14, 20, 10, 0.34)';
-      ctx.beginPath();
-      ctx.ellipse(cx + 2, 68, 16, 6, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // Dark wrought-iron scrolled frame legs
-      ctx.fillStyle = '#252a2e';
-      ctx.fillRect(28, 59, 3.2, 9);
-      ctx.fillRect(50, 58, 3.2, 9);
-      ctx.strokeStyle = '#1c2024';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(27, 57);
-      ctx.lineTo(27, 68);
-      ctx.moveTo(52, 56);
-      ctx.lineTo(52, 67);
-      ctx.stroke();
-      // Multi-slat cedar seat
-      ctx.fillStyle = '#a87139';
-      ctx.beginPath();
-      ctx.moveTo(24, 60);
-      ctx.lineTo(44, 51);
-      ctx.lineTo(56, 56);
-      ctx.lineTo(36, 65);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#4f3113';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      // Slatted backrest
-      ctx.fillStyle = '#8a5928';
-      ctx.beginPath();
-      ctx.moveTo(24, 52);
-      ctx.lineTo(44, 43);
-      ctx.lineTo(44, 51);
-      ctx.lineTo(24, 60);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = '#5e3b17';
-      ctx.beginPath();
-      ctx.moveTo(24, 56);
-      ctx.lineTo(44, 47);
-      ctx.stroke();
-      return canvas;
-    }
-
-    if (id === 'trash_can') {
-      ctx.fillStyle = 'rgba(14, 20, 10, 0.34)';
-      ctx.beginPath();
-      ctx.ellipse(cx + 2, 69, 10, 4.6, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // Slatted classic hunter-green wood zoo bin with brass band
-      ctx.fillStyle = '#2e5932';
-      ctx.fillRect(34, 49, 16, 19);
-      ctx.strokeStyle = '#163018';
-      ctx.lineWidth = 1.1;
-      ctx.strokeRect(34, 49, 16, 19);
-      ctx.fillStyle = '#3f7344';
-      ctx.fillRect(35, 50, 5.5, 17);
-      ctx.fillStyle = '#c9a34c';
-      ctx.fillRect(34, 56, 16, 2.2);
-      // Domed dark-iron top lid
-      ctx.fillStyle = '#203b23';
-      ctx.beginPath();
-      ctx.ellipse(cx, 49, 8.5, 4.2, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#0e1f10';
-      ctx.stroke();
-      ctx.fillStyle = '#111a12';
-      ctx.beginPath();
-      ctx.ellipse(cx, 48.5, 4.6, 1.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      return canvas;
-    }
-
-    if (id === 'donation_box') {
-      ctx.fillStyle = 'rgba(14, 20, 10, 0.34)';
-      ctx.beginPath();
-      ctx.ellipse(cx + 2, 69, 10.5, 4.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // Pedestal post
-      ctx.fillStyle = '#2d4f2e';
-      ctx.fillRect(38, 53, 8, 15);
-      ctx.strokeStyle = '#142916';
-      ctx.lineWidth = 1.1;
-      ctx.strokeRect(38, 53, 8, 15);
-      // Angled wooden & brass donation box chest
-      ctx.fillStyle = '#3c6e3d';
-      ctx.fillRect(31, 41, 22, 14);
-      ctx.strokeRect(31, 41, 22, 14);
-      // Golden coin slot plaque
-      ctx.fillStyle = '#e5bc4c';
-      ctx.fillRect(33, 43, 18, 4.5);
-      ctx.fillStyle = '#2b200a';
-      ctx.fillRect(38, 44.5, 8, 1.8);
-      // Coin emblem ($)
-      ctx.fillStyle = '#f7d86a';
-      ctx.beginPath();
-      ctx.arc(cx, 51, 3.3, 0, Math.PI * 2);
-      ctx.fill();
-      return canvas;
-    }
-
-    // Authentic 2001/2003 cream-clapboard & pitched cedar-shingle booth (photo-1.png style!)
-    const wallLeft =
-      id === 'restroom' ? '#d9e3e8' : id === 'gift_shop' ? '#efe2c6' : '#f2ead4';
-    const wallRight =
-      id === 'restroom' ? '#b0bec7' : id === 'gift_shop' ? '#c9ba9b' : '#ccc2a9';
-    const roofLight =
-      id === 'gift_shop'
-        ? '#397546'
-        : id === 'restroom'
-          ? '#4b7a9c'
-          : '#a86e3b'; // classic warm cedar shingle on Burger & Drink stands (photo-1.png!)
-    const roofDark =
-      id === 'gift_shop'
-        ? '#234d2c'
-        : id === 'restroom'
-          ? '#315570'
-          : '#784a23';
-
-    // Cast ground shadow
-    ctx.fillStyle = 'rgba(12, 18, 10, 0.42)';
-    ctx.beginPath();
-    ctx.ellipse(cx + 5, 71, 29, 12.5, 0.08, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Cut-stone foundation plinth
-    ctx.fillStyle = '#858076';
-    ctx.beginPath();
-    ctx.moveTo(15, 62);
-    ctx.lineTo(cx, 74);
-    ctx.lineTo(69, 62);
-    ctx.lineTo(cx, 51);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#47433c';
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-
-    // Left sunlit cream clapboard wall
-    ctx.fillStyle = wallLeft;
-    ctx.beginPath();
-    ctx.moveTo(17, 60);
-    ctx.lineTo(cx, 71);
-    ctx.lineTo(cx, 41);
-    ctx.lineTo(17, 30);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#5c4932';
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-
-    // Subtle vertical clapboard plank lines on left wall
-    ctx.strokeStyle = 'rgba(110, 92, 66, 0.35)';
-    ctx.lineWidth = 0.85;
-    for (let i = 1; i <= 5; i++) {
-      const f = i / 6;
-      const lx = 17 + (cx - 17) * f;
-      const topY = 30 + (41 - 30) * f;
-      const botY = 60 + (71 - 60) * f;
-      ctx.beginPath();
-      ctx.moveTo(lx, topY);
-      ctx.lineTo(lx, botY);
-      ctx.stroke();
-    }
-
-    // Right shaded cream clapboard wall
-    ctx.fillStyle = wallRight;
-    ctx.beginPath();
-    ctx.moveTo(cx, 71);
-    ctx.lineTo(67, 60);
-    ctx.lineTo(67, 30);
-    ctx.lineTo(cx, 41);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#5c4932';
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-
-    // Timber corner posts & lower wainscot trim
-    ctx.strokeStyle = '#5e3c1f';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(17, 31);
-    ctx.lineTo(17, 60);
-    ctx.moveTo(cx, 41);
-    ctx.lineTo(cx, 71);
-    ctx.moveTo(67, 31);
-    ctx.lineTo(67, 60);
-    ctx.stroke();
-
-    // Front-left or Front-right service window / awning (matching photo-1.png counter!)
-    if (id === 'restroom') {
-      // Twin recessed wood doors on left & right walls
-      ctx.fillStyle = '#47301b';
-      ctx.beginPath();
-      ctx.moveTo(23, 62);
-      ctx.lineTo(31, 66);
-      ctx.lineTo(31, 50);
-      ctx.lineTo(23, 46);
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(52, 66);
-      ctx.lineTo(60, 62);
-      ctx.lineTo(60, 46);
-      ctx.lineTo(52, 50);
-      ctx.closePath();
-      ctx.fill();
-      // Classic blue/white Restroom plaque
-      ctx.fillStyle = '#25608c';
-      ctx.beginPath();
-      ctx.roundRect(44, 41, 18, 10, 2);
-      ctx.fill();
-      ctx.strokeStyle = '#eef6fc';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '800 7.5px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('WC', 53, 48.5);
-    } else {
-      // Recessed dark service counter window on right wall
-      ctx.fillStyle = '#261b12';
-      ctx.beginPath();
-      ctx.moveTo(45, 58);
-      ctx.lineTo(63, 50);
-      ctx.lineTo(63, 39);
-      ctx.lineTo(45, 47);
-      ctx.closePath();
-      ctx.fill();
-      // Warm interior menu glow
-      ctx.fillStyle = '#5c4128';
-      ctx.beginPath();
-      ctx.moveTo(47, 55);
-      ctx.lineTo(61, 49);
-      ctx.lineTo(61, 43);
-      ctx.lineTo(47, 49);
-      ctx.closePath();
-      ctx.fill();
-      // Counter shelf ledge
-      ctx.strokeStyle = '#f7eed7';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(44, 59);
-      ctx.lineTo(64, 50);
-      ctx.stroke();
-
-      // Colorful striped shop awning over the counter!
-      const stripeA =
-        id === 'burger_stand' ? '#b83227' : id === 'lemonade_kiosk' ? '#d94132' : '#2a6b39';
-      const stripeB = '#f7eed7';
-      for (let s = 0; s < 4; s++) {
-        const f0 = s / 4;
-        const f1 = (s + 1) / 4;
-        ctx.fillStyle = s % 2 === 0 ? stripeA : stripeB;
-        ctx.beginPath();
-        ctx.moveTo(44 + 20 * f0, 44 - 9 * f0);
-        ctx.lineTo(44 + 20 * f1, 44 - 9 * f1);
-        ctx.lineTo(46 + 20 * f1, 49 - 9 * f1);
-        ctx.lineTo(46 + 20 * f0, 49 - 9 * f0);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // Secondary menu board on left wall (just like photo-1.png!)
-      ctx.fillStyle = '#2e2217';
-      ctx.beginPath();
-      ctx.moveTo(22, 46);
-      ctx.lineTo(35, 52);
-      ctx.lineTo(35, 43);
-      ctx.lineTo(22, 37);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#d4aa52';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-
-    // Overhanging pitched wood-shingle roof (left lit slope + right shaded slope)
-    ctx.fillStyle = roofLight;
-    ctx.beginPath();
-    ctx.moveTo(12, 33);
-    ctx.lineTo(cx, 16);
-    ctx.lineTo(cx, 44);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = roofDark;
-    ctx.beginPath();
-    ctx.moveTo(cx, 16);
-    ctx.lineTo(72, 33);
-    ctx.lineTo(cx, 44);
-    ctx.closePath();
-    ctx.fill();
-
-    // Horizontal shingle course texture lines on both roof slopes
-    ctx.strokeStyle = 'rgba(42, 22, 9, 0.42)';
-    ctx.lineWidth = 0.9;
-    for (const frac of [0.28, 0.52, 0.76]) {
-      ctx.beginPath();
-      ctx.moveTo(cx - (cx - 12) * frac, 16 + (33 - 16) * frac);
-      ctx.lineTo(cx, 16 + (44 - 16) * frac);
-      ctx.lineTo(cx + (72 - cx) * frac, 16 + (33 - 16) * frac);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = '#38200d';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(12, 33);
-    ctx.lineTo(cx, 16);
-    ctx.lineTo(72, 33);
-    ctx.lineTo(cx, 44);
-    ctx.closePath();
-    ctx.stroke();
-
-    // ICONIC OVERSIZED 2001/2003 3D ROOFTOP PROPS (directly modeled after photo-1.png!)
-    if (id === 'burger_stand') {
-      // Giant tilted 3D Sesame-Seed Hamburger mounted on the roof!
-      ctx.save();
-      ctx.translate(cx - 2, 20);
-      ctx.rotate(-0.14);
-      // Roof shadow under burger
-      ctx.fillStyle = 'rgba(20, 12, 6, 0.35)';
-      ctx.beginPath();
-      ctx.ellipse(2, 9, 11.5, 4, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // Bottom golden bun
-      ctx.fillStyle = '#cf8e34';
-      ctx.beginPath();
-      ctx.roundRect(-10.5, 4, 21, 4.5, 2.5);
-      ctx.fill();
-      ctx.strokeStyle = '#4f2d0d';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      // Juicy dark patty + melted cheddar cheese + lettuce & tomato
-      ctx.fillStyle = '#592912';
-      ctx.beginPath();
-      ctx.roundRect(-11.5, 0.5, 23, 4.2, 2);
-      ctx.fill();
-      ctx.fillStyle = '#f7c931';
-      ctx.fillRect(-10.5, -0.5, 21, 2);
-      ctx.fillStyle = '#d93829';
-      ctx.fillRect(-9.5, -2, 19, 1.8);
-      ctx.fillStyle = '#5db837';
-      ctx.fillRect(-11, -3.2, 22, 2);
-      // Domed glossy top bun with sesame seeds
-      const bunGrad = ctx.createRadialGradient(-3, -7, 1, 0, -4, 12);
-      bunGrad.addColorStop(0, '#f5c76e');
-      bunGrad.addColorStop(0.6, '#d99636');
-      bunGrad.addColorStop(1, '#9c6219');
-      ctx.fillStyle = bunGrad;
-      ctx.beginPath();
-      ctx.ellipse(0, -2.5, 11, 7.2, 0, Math.PI, 0);
-      ctx.fill();
-      ctx.strokeStyle = '#522f0c';
-      ctx.stroke();
-      ctx.fillStyle = '#fff6d6';
-      for (const [sx, sy] of [
-        [-5, -6.5],
-        [-1, -8],
-        [3.5, -6.8],
-        [-2.5, -4.8],
-        [2, -4.6],
-      ]) {
-        ctx.fillRect(sx, sy, 1.5, 1);
-      }
-      ctx.restore();
-    } else if (id === 'lemonade_kiosk') {
-      // Giant tilted Red-and-White Striped Soda/Lemonade Cup with Bent Straw (just like photo-1.png!)
-      ctx.save();
-      ctx.translate(cx + 1, 18);
-      ctx.rotate(0.14);
-      // Bent white drinking straw
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2.4;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(1, -6);
-      ctx.lineTo(3, -14);
-      ctx.lineTo(9, -15.5);
-      ctx.stroke();
-      ctx.strokeStyle = '#9eaab2';
-      ctx.lineWidth = 0.7;
-      ctx.stroke();
-      // Tapered striped cup body
-      ctx.fillStyle = '#f7f3e8';
-      ctx.beginPath();
-      ctx.moveTo(-8, -6);
-      ctx.lineTo(8, -6);
-      ctx.lineTo(5.8, 9);
-      ctx.lineTo(-5.8, 9);
-      ctx.closePath();
-      ctx.fill();
-      // Bold classic red vertical stripes
-      ctx.fillStyle = '#d13429';
-      ctx.beginPath();
-      ctx.moveTo(-5.5, -6);
-      ctx.lineTo(-2.5, -6);
-      ctx.lineTo(-2, 9);
-      ctx.lineTo(-4.3, 9);
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(1.8, -6);
-      ctx.lineTo(4.8, -6);
-      ctx.lineTo(3.6, 9);
-      ctx.lineTo(1.2, 9);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#4a1b16';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(-8, -6);
-      ctx.lineTo(8, -6);
-      ctx.lineTo(5.8, 9);
-      ctx.lineTo(-5.8, 9);
-      ctx.closePath();
-      ctx.stroke();
-      // White dome lid + sunny yellow lemon slice garnish
-      ctx.fillStyle = '#eef4f7';
-      ctx.beginPath();
-      ctx.ellipse(0, -6, 9, 2.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#6c7c85';
-      ctx.stroke();
-      ctx.fillStyle = '#f5d236';
-      ctx.beginPath();
-      ctx.arc(-6.5, -6.5, 4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#9c7811';
-      ctx.stroke();
-      ctx.restore();
-    } else if (id === 'gift_shop') {
-      // Giant wrapped gold gift box with red ribbon bow on roof
-      ctx.save();
-      ctx.translate(cx, 17);
-      ctx.fillStyle = '#e8b948';
-      ctx.fillRect(-8, -4, 16, 12);
-      ctx.strokeStyle = '#5c3c0d';
-      ctx.lineWidth = 1.1;
-      ctx.strokeRect(-8, -4, 16, 12);
-      ctx.fillStyle = '#cf3529';
-      ctx.fillRect(-2, -4, 4, 12);
-      ctx.fillRect(-8, 0.5, 16, 3.2);
-      // Ribbon bow loops
-      ctx.beginPath();
-      ctx.ellipse(-3.5, -6, 3.8, 2.2, -0.3, 0, Math.PI * 2);
-      ctx.ellipse(3.5, -6, 3.8, 2.2, 0.3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    return canvas;
-  }
-
-  /**
-   * Renders crisp miniature isometric Fence, Electric Fence, Gate, and Tank Wall thumbnails
-   * so Exhibits drawers display real visual previews instead of plain text letters!
-   */
   private buildFenceThumbSprites(): void {
     for (const cfg of ALL_FENCES) {
       const c = createCanvas(56, 48);

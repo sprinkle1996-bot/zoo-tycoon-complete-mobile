@@ -117,6 +117,7 @@ export const MARINE_SCENERY: readonly (SceneryConfig & { pack: 'marineMania' })[
 export const MARINE_BUILDINGS: readonly (BuildingConfig & { pack: 'marineMania' })[] = [
   {
     id: 'show_grandstand',
+    category: 'attractions',
     name: 'Marine Show Grandstand',
     shortName: 'Grandstand',
     pack: 'marineMania',

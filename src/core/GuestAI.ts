@@ -28,10 +28,10 @@ export function evaluateGuestLowNeedThought(
     thought: string;
   }> = [
     { key: 'bathroom', val: guest.restroom, thought: "I really need to find a Restroom!" },
-    { key: 'hunger', val: guest.hunger, thought: "I'm hungry, I'll look for a Burger Stand." },
-    { key: 'thirst', val: guest.thirst, thought: "I'm thirsty — where is a Lemonade Kiosk?" },
-    { key: 'energy', val: guest.energy, thought: "My feet hurt! I'd love a Park Bench to sit on." },
-    { key: 'fun', val: guest.fun, thought: 'I want to see more exciting animals or a Marine Show!' },
+    { key: 'hunger', val: guest.hunger, thought: "I'm hungry. Where can I get a bite?" },
+    { key: 'thirst', val: guest.thirst, thought: "I'm thirsty. I'd love a cold drink." },
+    { key: 'energy', val: guest.energy, thought: "My feet hurt! Is there anywhere to sit?" },
+    { key: 'fun', val: guest.fun, thought: 'I want something exciting to see or do!' },
   ];
 
   meters.sort((a, b) => a.val - b.val);

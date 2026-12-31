@@ -11,6 +11,8 @@ export interface SceneryConfig {
   accentColor: string;
   /** Numeric shelter capacity (how many animals this shelter comfortably houses) */
   capacity?: number;
+  /** Item whose place it takes when animals judge their home. */
+  countsAs?: SceneryId;
   description: string;
 }
 

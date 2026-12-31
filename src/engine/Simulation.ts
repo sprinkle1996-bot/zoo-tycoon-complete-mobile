@@ -1,3 +1,4 @@
+import { distanceTo, frontDoor } from '../world/footprints';
 import { fenceHeightNeeded, maxCliffStep } from '../world/enclosureHeights';
 import { evaluateGuestLowNeedThought, rollDonationBoxAmount } from '../core/GuestAI';
 import { findDrtCaptureTarget, getTourGuideDonationMultiplier } from '../core/StaffSystem';
@@ -16,7 +17,7 @@ import type {
   StaffEntity,
   StaffRole,
 } from '../types/entities';
-import type { CardinalEdge, TileCoord } from '../types/grid';
+import type { CardinalEdge, FenceSegment, TileCoord } from '../types/grid';
 import { restoreExhibitPower, setSymmetricFence } from './ExhibitManager';
 import { evaluateSpeciesRampageRisk } from './SuitabilityEngine';
 import type { TileMap } from './TileMap';
@@ -582,29 +583,26 @@ export class SimulationEngine {
     callbacks: SimCallbacks,
   ): void {
     const edges: CardinalEdge[] = ['n', 'e', 's', 'w'];
+    const standing: { x: number; y: number; edge: CardinalEdge; seg: FenceSegment }[] = [];
     for (const tc of exhibit.tiles) {
       const tile = map.getTile(tc.x, tc.y);
       if (!tile) continue;
       for (const edge of edges) {
         const seg = tile.edges[edge];
-        if (seg && !seg.isGate && !seg.isPerimeterWall && seg.health > 0) {
-          const nextHealth = Math.max(0, seg.health - damage);
-          setSymmetricFence(
-            map,
-            tc.x,
-            tc.y,
-            edge,
-            nextHealth <= 0 ? null : { ...seg, health: nextHealth },
-          );
-          if (nextHealth <= 0) {
-            callbacks.onNotify(`A fence broke in ${exhibit.name}!`, 'error');
-            callbacks.onExhibitsDirty();
-          } else if (nextHealth < 55 && seg.health >= 55) {
-            callbacks.onExhibitsDirty();
-          }
-          return;
-        }
+        if (seg && !seg.isGate && !seg.isPerimeterWall && seg.health > 0) standing.push({ x: tc.x, y: tc.y, edge, seg });
       }
+    }
+    if (standing.length === 0) return;
+    // Wear lands anywhere; an animal that wants out keeps at the weakest spot
+    const { x, y, edge, seg } =
+      damage > 6 ? standing.reduce((low, f) => (f.seg.health < low.seg.health ? f : low)) : standing[Math.floor(Math.random() * standing.length)];
+    const health = Math.max(0, seg.health - damage);
+    setSymmetricFence(map, x, y, edge, health <= 0 ? null : { ...seg, health });
+    if (health <= 0) {
+      callbacks.onNotify(`A fence broke in ${exhibit.name}!`, 'error');
+      callbacks.onExhibitsDirty();
+    } else if (health < 55 && seg.health >= 55) {
+      callbacks.onExhibitsDirty();
     }
   }
 
@@ -739,11 +737,11 @@ export class SimulationEngine {
         g.emoteTimer = Math.max(0, g.emoteTimer - dt);
         if (g.emoteTimer === 0) g.emote = null;
       }
-      g.hunger = clamp(g.hunger - dt * 0.48, 0, 100);
-      g.thirst = clamp(g.thirst - dt * 0.56, 0, 100);
-      g.restroom = clamp(g.restroom - dt * 0.42, 0, 100);
+      g.hunger = clamp(g.hunger - dt * 0.72, 0, 100);
+      g.thirst = clamp(g.thirst - dt * 0.84, 0, 100);
+      g.restroom = clamp(g.restroom - dt * 0.5, 0, 100);
       g.energy = clamp(g.energy - dt * 0.3, 0, 100);
-      g.fun = clamp(g.fun - dt * 0.32, 0, 100);
+      g.fun = clamp(g.fun - dt * 0.42, 0, 100);
 
       for (const esc of escapedAnimals) {
         if (Math.hypot(esc.x - g.x, esc.y - g.y) < 6.5) {
@@ -819,11 +817,12 @@ export class SimulationEngine {
           dateLabel,
           callbacks,
         );
-        this.checkGuestBuildingUse(g, buildings, litter, dateLabel, callbacks);
+        this.checkGuestBuildingUse(g, map, buildings, litter, dateLabel, callbacks);
 
         g.moveTimer -= dt;
         if (g.moveTimer <= 0) {
           g.moveTimer = 0.22 + Math.random() * 0.4;
+          this.enjoySurroundings(g, buildings, dateLabel);
           const next = this.pickNextGuestStep(g, map, exhibits, buildings, leader);
           g.targetX = next.x + 0.25 + Math.random() * 0.5;
           g.targetY = next.y + 0.25 + Math.random() * 0.5;
@@ -871,8 +870,9 @@ export class SimulationEngine {
               : `The view of ${resident.name} is great!`;
         pushGuestThought(g, viewText, dateLabel, 'good');
       } else {
-        g.fun = clamp(g.fun + 2.2, 0, 100);
-        g.happiness = clamp(g.happiness + 0.8, 0, 100);
+        // Runs every tick while they watch, so this is a slow, steady pleasure
+        g.fun = clamp(g.fun + 0.06, 0, 100);
+        g.happiness = clamp(g.happiness + 0.035, 0, 100);
       }
 
       // Pathside Donation Box payout ($5-$50) when viewing an exhibit with >80% suitability
@@ -921,39 +921,77 @@ export class SimulationEngine {
     }
   }
 
+  /** Takes a guest's money for something and books it. */
+  private sell(g: GuestEntity, b: PlacedBuilding, price: number, ledger: 'admissions' | 'concessions' | 'gifts', callbacks: SimCallbacks): void {
+    g.cash -= price;
+    g.moneySpent += price;
+    b.totalVisits++;
+    b.totalRevenue += price;
+    b.monthlyRevenue = (b.monthlyRevenue ?? 0) + price;
+    callbacks.onRevenue(ledger, price);
+  }
+
+  /** Needs a building sees to besides its main one. */
+  private applyExtras(g: GuestEntity, cfg: (typeof BUILDING_CATALOG)[string]): void {
+    if (cfg.drink) g.thirst = clamp(g.thirst + cfg.drink, 0, 100);
+    if (cfg.thirstCost) g.thirst = clamp(g.thirst - cfg.thirstCost, 0, 100);
+    if (cfg.energy) g.energy = clamp(g.energy + cfg.energy, 0, 100);
+    if (cfg.toilet) g.restroom = clamp(g.restroom + cfg.toilet, 0, 100);
+    const fun = (cfg.fun ?? 0) + (g.ageGroup === 'Child' ? cfg.childBonus ?? 0 : 0);
+    if (fun) g.fun = clamp(g.fun + fun, 0, 100);
+  }
+
   private checkGuestBuildingUse(
     g: GuestEntity,
+    map: TileMap,
     buildings: readonly PlacedBuilding[],
     litter: LitterItem[],
     dateLabel: string,
     callbacks: SimCallbacks,
   ): void {
     for (const b of buildings) {
-      if (Math.hypot(b.x + 0.5 - g.x, b.y + 0.5 - g.y) > 2.5) continue;
       const cfg = BUILDING_CATALOG[b.buildingId];
-      if (!cfg) continue;
+      if (!cfg || cfg.serviceType === 'decor' || cfg.serviceType === 'compost') continue;
+      if (distanceTo(b, g.x, g.y) > 2.5) continue;
       const price = b.itemPrice ?? cfg.pricePerUse;
       const overpriced = cfg.pricePerUse > 0 && price > cfg.pricePerUse * 1.45;
+      const refuses = (what: string, chance = 0.65): boolean => {
+        if (!overpriced || Math.random() >= chance) return false;
+        pushGuestThought(g, what, dateLabel, 'bad');
+        return true;
+      };
 
       if (b.buildingId === 'show_grandstand' && g.cash >= price && Math.random() < 0.35) {
-        if (overpriced && Math.random() < 0.65) {
-          pushGuestThought(g, `${cfg.name} tickets are too expensive.`, dateLabel, 'bad');
-          return;
-        }
-        g.cash -= price;
-        g.moneySpent += price;
+        if (refuses(`${cfg.name} tickets are too expensive.`)) return;
         g.happiness = clamp(g.happiness + 12, 0, 100);
         g.fun = clamp(g.fun + 28, 0, 100);
-        b.totalVisits++;
-        b.totalRevenue += price;
-        b.monthlyRevenue = (b.monthlyRevenue ?? 0) + price;
         if (!g.inventory.includes('Show Ticket')) g.inventory.push('Show Ticket');
         pushGuestThought(g, 'Got front-row seats at the Marine Show Grandstand!', dateLabel, 'good');
-        callbacks.onRevenue('admissions', price);
+        this.sell(g, b, price, 'admissions', callbacks);
         return;
       }
 
-      if (cfg.serviceType === 'food' && g.hunger < 62) {
+      if (cfg.serviceType === 'attraction') {
+        // Everyone tours a place once
+        const ticket = `${cfg.name} Ticket`;
+        if (g.leaving || g.inventory.includes(ticket) || g.cash < price || Math.random() > 0.3) continue;
+        if (refuses(`The ${cfg.name} costs too much.`)) {
+          g.inventory.push(ticket);
+          return;
+        }
+        this.applyExtras(g, cfg);
+        const height = cfg.hilltop ? Math.max(0, map.heightAt(b.x + 0.5, b.y + 0.5)) : 0;
+        g.fun = clamp(g.fun + height * 4, 0, 100);
+        g.happiness = clamp(g.happiness + 6 + (cfg.fun ?? 0) * 0.2 + height * 1.5, 0, 100);
+        g.inventory.push(ticket);
+        g.plan = undefined;
+        pushGuestThought(g, cfg.thought ?? `The ${cfg.name} was great!`, dateLabel, 'good');
+        this.sell(g, b, price, 'admissions', callbacks);
+        return;
+      }
+
+      if ((cfg.serviceType === 'food' && g.hunger < 62) || (cfg.serviceType === 'drink' && g.thirst < 62)) {
+        const isFood = cfg.serviceType === 'food';
         if (g.cash < price) {
           if (g.cash < 5 && !g.leaving) {
             pushGuestThought(g, 'All out of spending money. What a day!', dateLabel, 'neutral');
@@ -961,52 +999,27 @@ export class SimulationEngine {
           }
           return;
         }
-        if (overpriced && Math.random() < 0.65) {
-          pushGuestThought(g, `The ${cfg.name} is too expensive.`, dateLabel, 'bad');
-          return;
-        }
-        g.hunger = clamp(g.hunger + cfg.needRestore, 0, 100);
-        g.happiness = clamp(g.happiness + 9, 0, 100);
-        g.cash -= price;
-        g.moneySpent += price;
-        b.totalVisits++;
-        b.totalRevenue += price;
-        b.monthlyRevenue = (b.monthlyRevenue ?? 0) + price;
-        g.inventory.push('Safari Burger');
-        pushGuestThought(g, 'That Safari Burger hit the spot!', dateLabel, 'good');
-        callbacks.onRevenue('concessions', price);
-        this.maybeDropLitter(g, buildings, litter);
-        return;
-      }
-
-      if (cfg.serviceType === 'drink' && g.thirst < 62) {
-        if (g.cash < price) {
-          if (g.cash < 5 && !g.leaving) {
-            pushGuestThought(g, 'All out of spending money. What a day!', dateLabel, 'neutral');
-            g.leaving = true;
-          }
-          return;
-        }
-        if (overpriced && Math.random() < 0.65) {
-          pushGuestThought(g, `The ${cfg.name} is too expensive.`, dateLabel, 'bad');
-          return;
-        }
-        g.thirst = clamp(g.thirst + cfg.needRestore, 0, 100);
-        g.happiness = clamp(g.happiness + 8, 0, 100);
-        g.cash -= price;
-        g.moneySpent += price;
-        b.totalVisits++;
-        b.totalRevenue += price;
-        b.monthlyRevenue = (b.monthlyRevenue ?? 0) + price;
-        g.inventory.push('Lemonade');
-        pushGuestThought(g, 'Ice-cold lemonade — refreshing!', dateLabel, 'good');
-        callbacks.onRevenue('concessions', price);
+        if (refuses(`The ${cfg.name} is too expensive.`)) return;
+        if (isFood) g.hunger = clamp(g.hunger + cfg.needRestore, 0, 100);
+        else g.thirst = clamp(g.thirst + cfg.needRestore, 0, 100);
+        this.applyExtras(g, cfg);
+        g.happiness = clamp(g.happiness + (isFood ? 9 : 8), 0, 100);
+        const item = cfg.item ?? cfg.shortName;
+        g.inventory.push(item);
+        pushGuestThought(
+          g,
+          b.buildingId === 'lemonade_kiosk' ? 'Ice-cold lemonade. Refreshing!' : isFood ? `That ${item} hit the spot!` : `Just what I needed: ${item}!`,
+          dateLabel,
+          'good',
+        );
+        this.sell(g, b, price, 'concessions', callbacks);
         this.maybeDropLitter(g, buildings, litter);
         return;
       }
 
       if (cfg.serviceType === 'restroom' && g.restroom < 58) {
         g.restroom = 100;
+        this.applyExtras(g, cfg);
         g.happiness = clamp(g.happiness + 7, 0, 100);
         b.totalVisits++;
         pushGuestThought(g, 'Glad I found a clean restroom!', dateLabel, 'good');
@@ -1015,37 +1028,51 @@ export class SimulationEngine {
 
       if (cfg.serviceType === 'bench' && g.energy < 65) {
         g.energy = clamp(g.energy + cfg.needRestore, 0, 100);
+        this.applyExtras(g, cfg);
         g.happiness = clamp(g.happiness + 5, 0, 100);
         b.totalVisits++;
-        pushGuestThought(g, 'Nice bench to rest my feet.', dateLabel, 'neutral');
+        pushGuestThought(g, b.buildingId === 'park_bench' ? 'Nice bench to rest my feet.' : `What a lovely spot to sit: a ${cfg.name.toLowerCase()}.`, dateLabel, 'neutral');
         return;
       }
 
       if (
         cfg.serviceType === 'gift' &&
-        b.buildingId === 'gift_shop' &&
+        b.buildingId !== 'show_grandstand' &&
         g.happiness >= 68 &&
         g.seenSpecies.length >= 1 &&
         g.cash >= price &&
         Math.random() < 0.35
       ) {
-        if (overpriced && Math.random() < 0.7) {
-          pushGuestThought(g, `The ${cfg.name} is too expensive.`, dateLabel, 'bad');
-          return;
-        }
-        g.cash -= price;
-        g.moneySpent += price;
+        const item = b.buildingId === 'gift_shop' && g.ageGroup === 'Child' ? 'Zoo Balloon' : cfg.item ?? cfg.shortName;
+        // The gift shop has something new every time; one giant plush is enough
+        const bought = g.inventory.filter((i) => i === item).length;
+        if (bought >= (b.buildingId === 'gift_shop' ? (g.ageGroup === 'Child' ? 2 : 3) : 1)) continue;
+        if (refuses(`The ${cfg.name} is too expensive.`, 0.7)) return;
+        this.applyExtras(g, cfg);
         g.happiness = clamp(g.happiness + 10, 0, 100);
-        g.fun = clamp(g.fun + 14, 0, 100);
-        b.totalVisits++;
-        b.totalRevenue += price;
-        b.monthlyRevenue = (b.monthlyRevenue ?? 0) + price;
-        const item = g.ageGroup === 'Child' ? 'Zoo Balloon' : 'Plush Souvenir';
         g.inventory.push(item);
-        pushGuestThought(g, `Bought a ${item} from the Gift Shop!`, dateLabel, 'good');
-        callbacks.onRevenue('gifts', price);
+        pushGuestThought(g, `Bought a ${item} from the ${cfg.name.replace(/^Zoo /, '')}!`, dateLabel, 'good');
+        this.sell(g, b, price, 'gifts', callbacks);
         return;
       }
+    }
+  }
+
+  /** Flowers, statues and fountains lift the mood of anyone strolling past. */
+  private enjoySurroundings(g: GuestEntity, buildings: readonly PlacedBuilding[], dateLabel: string): void {
+    let beauty = 0;
+    let best: PlacedBuilding | null = null;
+    for (const b of buildings) {
+      const cfg = BUILDING_CATALOG[b.buildingId];
+      if (!cfg?.beauty || distanceTo(b, g.x, g.y) > 3.5) continue;
+      beauty += cfg.beauty;
+      if (cfg.cooling) g.thirst = clamp(g.thirst + 0.15, 0, 100);
+      if (!best || cfg.beauty > (BUILDING_CATALOG[best.buildingId].beauty ?? 0)) best = b;
+    }
+    if (!best) return;
+    g.happiness = clamp(g.happiness + Math.min(0.5, beauty * 0.05), 0, 100);
+    if (Math.random() < 0.012) {
+      pushGuestThought(g, `The ${BUILDING_CATALOG[best.buildingId].name} is beautiful.`, dateLabel, 'good');
     }
   }
 
@@ -1107,6 +1134,22 @@ export class SimulationEngine {
       if (!goal && !leader && g.happiness >= 72 && g.seenSpecies.length > 0 && Math.random() < 0.3) {
         goal = this.findNearestBuilding(g, buildings, 'gift');
       }
+
+      // Now and then a guest sets out for an attraction and sticks with it
+      if (!goal && !leader) {
+        if (!g.plan && Math.random() < (g.fun < 60 ? 0.16 : 0.07)) {
+          const wanted = buildings.filter((b) => {
+            const cfg = BUILDING_CATALOG[b.buildingId];
+            return cfg?.serviceType === 'attraction' && !g.inventory.includes(`${cfg.name} Ticket`) && g.cash >= (b.itemPrice ?? cfg.pricePerUse);
+          });
+          if (wanted.length > 0) g.plan = { ...frontDoor(wanted[Math.floor(Math.random() * wanted.length)]), steps: 45 };
+        }
+        if (g.plan) {
+          goal = { x: g.plan.x, y: g.plan.y };
+          g.plan.steps--;
+          if (g.plan.steps <= 0) g.plan = undefined;
+        }
+      }
     }
 
     // Family members wander off for their own needs, then catch up with whoever they came with
@@ -1136,7 +1179,7 @@ export class SimulationEngine {
       const nx = cx + d.dx;
       const ny = cy + d.dy;
       const tile = map.getTile(nx, ny);
-      if (!tile || tile.exhibitId || TERRAIN_MAP[tile.terrain].isWater) continue;
+      if (!tile || tile.exhibitId) continue;
       if (tile.path && map.stepBetween(cx, cy, nx, ny) <= 1) walkable.push({ x: nx, y: ny });
     }
 
@@ -1207,11 +1250,17 @@ export class SimulationEngine {
     let bestDist = Infinity;
     for (const b of buildings) {
       const cfg = BUILDING_CATALOG[b.buildingId];
-      if (!cfg || cfg.serviceType !== serviceType) continue;
-      const dist = Math.hypot(b.x - g.x, b.y - g.y);
+      if (!cfg) continue;
+      const serves =
+        cfg.serviceType === serviceType
+          ? b.buildingId !== 'show_grandstand'
+          : (serviceType === 'drink' && (cfg.drink ?? 0) >= 50 && g.hunger < 62) ||
+            (serviceType === 'restroom' && (cfg.toilet ?? 0) >= 50 && g.hunger < 62);
+      if (!serves) continue;
+      const dist = distanceTo(b, g.x, g.y);
       if (dist < bestDist) {
         bestDist = dist;
-        best = { x: b.x, y: b.y };
+        best = frontDoor(b);
       }
     }
     return best;
@@ -1592,7 +1641,7 @@ export class SimulationEngine {
             continue;
           }
 
-          const damagedTile = this.findDamagedOrUnpoweredFenceTile(map);
+          const damagedTile = this.findDamagedOrUnpoweredFenceTile(map, member);
           if (damagedTile) {
             member.targetX = damagedTile.x + 0.5;
             member.targetY = damagedTile.y + 0.5;
@@ -1679,8 +1728,9 @@ export class SimulationEngine {
         if (!t) continue;
         for (const edge of edges) {
           const seg = t.edges[edge];
-          if (seg && (seg.health < 95 || seg.isPowered === false)) {
-            const isElec = Boolean(FENCE_CATALOG[seg.fenceId as FenceId]?.isElectrified);
+          if (!seg || seg.isPerimeterWall) continue;
+          const isElec = Boolean(FENCE_CATALOG[seg.fenceId as FenceId]?.isElectrified);
+          if (seg.health < 95 || (isElec && seg.isPowered === false)) {
             setSymmetricFence(map, t.x, t.y, edge, {
               ...seg,
               health: 100,
@@ -1694,16 +1744,24 @@ export class SimulationEngine {
     return false;
   }
 
-  private findDamagedOrUnpoweredFenceTile(map: TileMap): TileCoord | null {
+  /** The worst fence in the park, counting nearer ones as a little more urgent. */
+  private findDamagedOrUnpoweredFenceTile(map: TileMap, from: { x: number; y: number }): TileCoord | null {
     const edges: CardinalEdge[] = ['n', 'e', 's', 'w'];
+    let best: TileCoord | null = null;
+    let bestScore = Infinity;
     for (const tile of map.getAllTiles()) {
       for (const edge of edges) {
         const seg = tile.edges[edge];
-        if (seg && (seg.health < 90 || seg.isPowered === false)) {
-          return { x: tile.x, y: tile.y };
+        if (!seg || seg.isPerimeterWall) continue;
+        const dead = seg.isPowered === false && Boolean(FENCE_CATALOG[seg.fenceId as FenceId]?.isElectrified);
+        if (seg.health >= 90 && !dead) continue;
+        const score = (dead ? 0 : seg.health) + Math.hypot(tile.x - from.x, tile.y - from.y);
+        if (score < bestScore) {
+          bestScore = score;
+          best = { x: tile.x, y: tile.y };
         }
       }
     }
-    return null;
+    return best;
   }
 }

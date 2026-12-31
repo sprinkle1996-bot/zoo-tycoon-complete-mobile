@@ -23,10 +23,20 @@ export type AppView =
 
 export type BiomeTemplate =
   | 'grassy_plains'
+  | 'open_field'
+  | 'rolling_hills'
   | 'savannah_flats'
+  | 'red_canyon'
   | 'coastal_beach'
+  | 'lagoon_islands'
+  | 'jungle_river'
+  | 'marshland'
+  | 'great_lake'
+  | 'mountain_pass'
   | 'prehistoric_valley'
-  | 'arctic_tundra';
+  | 'old_volcano'
+  | 'arctic_tundra'
+  | 'ice_fjord';
 
 export interface EnabledPacks {
   base: true;
@@ -44,6 +54,7 @@ export type DockCategory =
   | 'bulldoze';
 
 export type ConstructionSubTab = 'terrain' | 'paths' | 'elevation';
+export type BuildingSubTab = 'food' | 'services' | 'attractions' | 'decor';
 export type ExhibitSubTab = 'fences' | 'tanks' | 'foliage' | 'rocks' | 'shelters' | 'toys';
 
 export type BrushSize = 1 | 2 | 3 | 5;
@@ -202,6 +213,13 @@ export type ScenarioId =
   | 'frostbite_point'
   | 'ember_ridge'
   | 'harbor_lights'
+  | 'hillcrest_gardens'
+  | 'red_mesa'
+  | 'river_camp'
+  | 'high_pass'
+  | 'lagoon_resort'
+  | 'sleeping_giant'
+  | 'lakeside_jubilee'
   | 'in_the_black';
 
 export interface ScenarioProgress {
@@ -329,6 +347,9 @@ export interface GameState {
   activeDock: DockCategory | null;
   constructionTab: ConstructionSubTab;
   exhibitTab: ExhibitSubTab;
+  buildingTab: BuildingSubTab;
+  /** How many building steps can be taken back. */
+  undoCount: number;
   animalPackTab: ExpansionPack;
   animalRosterTab: AnimalRosterTab;
   animalBiomeFilter: string;

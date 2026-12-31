@@ -17,46 +17,8 @@ export type FenceId =
 
 export type SceneryKind = 'foliage' | 'rock' | 'shelter' | 'toy' | 'marine_item';
 
-export type SceneryId =
-  | 'acacia_tree'
-  | 'bamboo_grove'
-  | 'rainforest_palm'
-  | 'deciduous_oak'
-  | 'snow_pine'
-  | 'savannah_rock'
-  | 'mossy_rock'
-  | 'glacier_rock'
-  | 'rock_cave'
-  | 'icy_shelter'
-  | 'wood_shelter'
-  // Enrichment Toys
-  | 'lion_rock'
-  | 'sunken_log'
-  | 'enrichment_ball'
-  | 'jungle_gym'
-  // Dinosaur Digs
-  | 'prehistoric_fern'
-  | 'cycad_palm'
-  | 'monkey_puzzle'
-  | 'volcanic_rock'
-  | 'dino_shelter'
-  | 'egg_incubator'
-  // Marine Mania
-  | 'water_filter'
-  | 'marine_buoy'
-  | 'show_hoop'
-  | 'coral_reef'
-  | 'mermaid_statue';
-
-export type BuildingId =
-  | 'burger_stand'
-  | 'lemonade_kiosk'
-  | 'gift_shop'
-  | 'restroom'
-  | 'park_bench'
-  | 'trash_can'
-  | 'donation_box'
-  | 'show_grandstand';
+export type SceneryId = string;
+export type BuildingId = string;
 
 export type StaffRole =
   | 'zookeeper'
@@ -86,7 +48,11 @@ export interface PlacedBuilding {
   totalRevenue: number;
   itemPrice?: number;
   monthlyRevenue?: number;
+  /** Which way the front looks: 0 south, 1 east, 2 north, 3 west. */
+  facing?: Facing;
 }
+
+export type Facing = 0 | 1 | 2 | 3;
 
 export type AnimalSex = 'M' | 'F';
 
@@ -193,6 +159,8 @@ export interface GuestEntity {
   decisionTimer: number;
   /** Set on family members: the guest they walk with. */
   leaderId?: string;
+  /** An attraction they have set out for. */
+  plan?: { x: number; y: number; steps: number };
 }
 
 export interface StaffDuties {
@@ -299,6 +267,7 @@ export interface PendingPlacement {
   coord: TileCoord;
   edge?: 'n' | 'e' | 's' | 'w';
   endCoord?: TileCoord;
+  facing?: Facing;
   segments?: StagedFenceEdge[];
   valid: boolean;
   invalidReason?: string;

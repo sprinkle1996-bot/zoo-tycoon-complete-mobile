@@ -20,6 +20,9 @@ export const PATH_TYPES = [
   'asphalt_path',
   'brick_path',
   'cobble_path',
+  'gravel_path',
+  'slate_path',
+  'boardwalk',
 ] as const;
 
 export type PathType = (typeof PATH_TYPES)[number];

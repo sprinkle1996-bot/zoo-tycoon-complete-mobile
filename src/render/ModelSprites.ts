@@ -1,12 +1,16 @@
-import type { GuestEntity, SceneryId, StaffRole } from '../types/entities';
+import type { BuildingId, GuestEntity, SceneryId, StaffRole } from '../types/entities';
+import type { CardinalEdge } from '../types/grid';
 import { buildAnimalModel, WALK_FRAMES, type Pose } from './animalModels';
 import { renderModel, type Sprite } from './model3d';
 import { buildPersonModel, PERSON_FRAMES, STAFF_LOOKS, type PersonLook } from './personModels';
+import { buildBuildingModel, footprintOf } from './buildingModels';
 import { buildSceneryModel } from './sceneryModels';
 
 export type Dir4 = 'NE' | 'NW' | 'SE' | 'SW';
 
 const HEADING: Record<Dir4, number> = { SE: 45, SW: 135, NW: 225, NE: 315 };
+/** Heading of a building whose front looks towards that side of the screen. */
+const FRONT: Record<CardinalEdge, number> = { s: 135, e: 45, n: 315, w: 225 };
 /** Most sprite memory to keep before dropping the least recently used. */
 const MAX_BYTES = 56 * 1024 * 1024;
 /** Time per frame that may go on rendering new sprites; the rest wait, so walking into view never stutters. */
@@ -94,6 +98,16 @@ export class ModelSprites {
 
   staff(role: StaffRole, dir: Dir4, frame: number, force = false): Sprite | null {
     return this.person(`staff_${role}`, STAFF_LOOKS[role], dir, frame, force);
+  }
+
+  /** A building with its front towards one side of the screen. */
+  building(id: BuildingId, front: CardinalEdge, force = false): Sprite | null {
+    return this.get(`b|${id}|${front}`, '', () => renderModel(buildBuildingModel(id), FRONT[front]), force);
+  }
+
+  buildingThumb(id: BuildingId): Sprite {
+    const [w, d] = footprintOf(id);
+    return renderModel(buildBuildingModel(id), FRONT.s, 1 / Math.max(1, (w + d) / 2.6));
   }
 
   /** null for items that have no model and keep their drawn sprite. */

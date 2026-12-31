@@ -6,22 +6,48 @@ export interface BuildingConfig {
   shortName: string;
   cost: number;
   monthlyUpkeep: number;
-  serviceType: 'food' | 'drink' | 'gift' | 'restroom' | 'bench' | 'trash' | 'donation';
+  serviceType: 'food' | 'drink' | 'gift' | 'restroom' | 'bench' | 'trash' | 'donation' | 'attraction' | 'compost' | 'decor';
   pricePerUse: number;
   needRestore: number;
   primaryColor: string;
   roofColor: string;
   description: string;
+  /** Drawer it is listed in. */
+  category?: 'food' | 'services' | 'attractions' | 'decor';
+  /** Tiles along the front, and tiles deep. One tile if left out. */
+  footprint?: readonly [number, number];
+  /** What a guest walks away with. */
+  item?: string;
+  /** What a guest says afterwards. */
+  thought?: string;
+  /** Further needs it sees to, in points. */
+  drink?: number;
+  energy?: number;
+  toilet?: number;
+  fun?: number;
+  thirstCost?: number;
+  /** Extra fun for children. */
+  childBonus?: number;
+  /** How much it pleases people walking past. */
+  beauty?: number;
+  /** Refreshes people nearby a little. */
+  cooling?: boolean;
+  /** Better the higher it stands. */
+  hilltop?: boolean;
+  /** Research project that has to be finished first. */
+  research?: string;
 }
 
 export const BASE_BUILDINGS: readonly BuildingConfig[] = [
   {
     id: 'burger_stand',
+    category: 'food',
     name: 'Safari Burger Stand',
     shortName: 'Burgers',
     cost: 450,
     monthlyUpkeep: 45,
     serviceType: 'food',
+    item: 'Safari Burger',
     pricePerUse: 10,
     needRestore: 65,
     primaryColor: '#f3e5c7',
@@ -30,11 +56,13 @@ export const BASE_BUILDINGS: readonly BuildingConfig[] = [
   },
   {
     id: 'lemonade_kiosk',
+    category: 'food',
     name: 'Lemonade Kiosk',
     shortName: 'Drinks',
     cost: 350,
     monthlyUpkeep: 35,
     serviceType: 'drink',
+    item: 'Lemonade',
     pricePerUse: 7,
     needRestore: 70,
     primaryColor: '#fff3c4',
@@ -43,11 +71,14 @@ export const BASE_BUILDINGS: readonly BuildingConfig[] = [
   },
   {
     id: 'gift_shop',
+    category: 'services',
     name: 'Zoo Gift Shop',
     shortName: 'Gift Shop',
     cost: 650,
     monthlyUpkeep: 55,
     serviceType: 'gift',
+    item: 'Plush Souvenir',
+    fun: 14,
     pricePerUse: 18,
     needRestore: 30,
     primaryColor: '#e8d7b5',
@@ -56,6 +87,7 @@ export const BASE_BUILDINGS: readonly BuildingConfig[] = [
   },
   {
     id: 'restroom',
+    category: 'services',
     name: 'Park Restroom',
     shortName: 'Restroom',
     cost: 320,
@@ -69,6 +101,7 @@ export const BASE_BUILDINGS: readonly BuildingConfig[] = [
   },
   {
     id: 'park_bench',
+    category: 'services',
     name: 'Wooden Bench',
     shortName: 'Bench',
     cost: 75,
@@ -82,6 +115,7 @@ export const BASE_BUILDINGS: readonly BuildingConfig[] = [
   },
   {
     id: 'trash_can',
+    category: 'services',
     name: 'Trash Bin',
     shortName: 'Trash Bin',
     cost: 50,
@@ -95,6 +129,7 @@ export const BASE_BUILDINGS: readonly BuildingConfig[] = [
   },
   {
     id: 'donation_box',
+    category: 'services',
     name: 'Donation Box',
     shortName: 'Donations',
     cost: 120,

@@ -1,3 +1,4 @@
+import { plotOf, plotSize, plotTiles, type PlotRect } from '../world/footprints';
 import { PERIOD } from '../render/groundTexture';
 import { LEVEL_LIGHTS, TerrainShaper } from '../render/terrainShape';
 import { fenceHeightPx } from '../world/enclosureHeights';
@@ -24,7 +25,7 @@ import {
   viewEdgeToMapEdge,
   viewToMapTile,
 } from '../engine/IsoMath';
-import type { TileMap } from '../engine/TileMap';
+import { BRIDGE_LIFT, type TileMap } from '../engine/TileMap';
 import { CharacterSpriteRenderer } from '../render/CharacterSprite';
 import { EnvironmentRenderer } from '../render/EnvironmentRenderer';
 import { modelSprites } from '../render/ModelSprites';
@@ -32,7 +33,6 @@ import { ParkAtmosphere } from '../render/ParkAtmosphere';
 import { SpriteFactory } from '../render/SpriteFactory';
 import type {
   AnimalEntity,
-  BuildingId,
   ExhibitInfo,
   FenceId,
   GuestEntity,
@@ -67,6 +67,10 @@ interface AmbientBird {
   size: number;
   tint: string;
 }
+
+/** Tank props that sit on the bottom rather than float. */
+const SUBMERGED = new Set(['coral_reef', 'kelp_forest', 'sunken_ship']);
+const FACING_EDGE = ['s', 'e', 'n', 'w'] as const;
 
 export class IsoRenderer {
   private canvas: HTMLCanvasElement;
@@ -178,7 +182,7 @@ export class IsoRenderer {
     }
 
     const buildingMap = new Map<string, PlacedBuilding>();
-    for (const b of store.buildings) buildingMap.set(`${b.x},${b.y}`, b);
+    for (const b of store.buildings) for (const t of plotTiles(plotOf(b))) buildingMap.set(`${t.x},${t.y}`, b);
 
     const litterMap = new Map<string, LitterItem[]>();
     for (const l of store.litter) {
@@ -307,7 +311,7 @@ export class IsoRenderer {
         if (scList) {
           for (const s of scList) {
             // Buoys, hoops and filters float; they are drawn once the water is in
-            if (isTankWater && s.sceneryId !== 'coral_reef') continue;
+            if (isTankWater && !SUBMERGED.has(s.sceneryId)) continue;
             const scCfg = SCENERY_CATALOG[s.sceneryId];
             if (scCfg && scCfg.kind !== 'marine_item') {
               const rx = scCfg.kind === 'shelter' ? 22 : scCfg.kind === 'foliage' ? 17 : 12;
@@ -334,12 +338,8 @@ export class IsoRenderer {
 
         const bldg = buildingMap.get(tileKey);
         if (bldg) {
-          this.drawIsoDropShadow(ctx, pos.x + 10, pos.y + HALF_H + 3.5, 24, 11.5, 0.28);
-          const sp = this.sprites.getBuildingSprite(bldg.buildingId);
-          ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
-          if (state.inspector?.kind === 'building' && state.inspector.buildingId === bldg.id) {
-            this.drawSelectionRing(ctx, pos.x, pos.y + HALF_H, 24, timeMs);
-          }
+          const selected = state.inspector?.kind === 'building' && state.inspector.buildingId === bldg.id;
+          this.drawBuildingPart(ctx, map, bldg, x, y, vx, vy, tile.elevation, rot, selected ? timeMs : null);
         }
 
         // SubLayer 5: Characters (Animals, Guests, Staff) strictly sorted by isometric depth zIndex = (vx + vy) * 10 + 5
@@ -432,7 +432,7 @@ export class IsoRenderer {
           const surface = quad.map((p) => ({ x: p.x, y: p.y - tile.tankLevel * ELEV_STEP + 4 }));
           this.envRenderer.drawTankSurface(ctx, map, tile, surface, rot, shimmerPhase, timeMs);
           for (const s of scList ?? []) {
-            if (s.sceneryId === 'coral_reef') continue;
+            if (SUBMERGED.has(s.sceneryId)) continue;
             const sp = this.sprites.getScenerySprite(s.sceneryId);
             this.envRenderer.drawSceneryWithSway(ctx, sp, surface[0], x, y, false, timeMs);
           }
@@ -697,6 +697,23 @@ export class IsoRenderer {
     // Seamless path rendering: only draw stone curb edges where touching non-path tiles!
     if (tile.path) {
       const pathSprite = this.sprites.getPathSprite(tile.path);
+      if (cfg.isWater) {
+        // A bridge: shadow on the water, posts at the front, then the deck
+        const up = BRIDGE_LIFT * ELEV_STEP;
+        ctx.fillStyle = 'rgba(8, 34, 52, 0.34)';
+        ctx.beginPath();
+        for (const p of quad) ctx.lineTo(p.x + 3, p.y + 2);
+        ctx.fill();
+        ctx.fillStyle = '#5a3d22';
+        for (const p of [pL, pB, pR]) ctx.fillRect(p.x - 1.4 + (p === pL ? 2.6 : p === pR ? -2.6 : 0), p.y - up, 2.8, up + 3);
+        ctx.fillStyle = '#7a5230';
+        ctx.beginPath();
+        for (const [px, py] of [[pL.x, pL.y - up], [pB.x, pB.y - up], [pR.x, pR.y - up], [pR.x, pR.y - up + 2.4], [pB.x, pB.y - up + 2.4], [pL.x, pL.y - up + 2.4]]) ctx.lineTo(px, py);
+        ctx.fill();
+        this.shaper.drawSurface(ctx, pathSprite, tile.path, view, baseX, baseY - up, lights);
+        this.drawBridgeRails(ctx, map, tile, quad, up, rot);
+        return;
+      }
       this.shaper.drawSurface(ctx, pathSprite, tile.path, view, baseX, baseY, lights);
 
       const pCfg = PATH_MAP[tile.path];
@@ -743,6 +760,77 @@ export class IsoRenderer {
       ctx.closePath();
       ctx.stroke();
     }
+  }
+
+  /** Rope rail on the sides of a bridge that drop to open water. */
+  private drawBridgeRails(ctx: CanvasRenderingContext2D, map: TileMap, tile: TileData, quad: readonly Point2D[], up: number, rot: MapRotation): void {
+    const [t, r, b, l] = quad;
+    for (const [edge, p, q] of [['n', t, r], ['w', l, t], ['e', r, b], ['s', b, l]] as const) {
+      const d = edgeNeighborDelta(viewEdgeToMapEdge(edge, rot));
+      if (map.getTile(tile.x + d.x, tile.y + d.y)?.path) continue;
+      ctx.fillStyle = '#6b4726';
+      for (const f of [0.04, 0.5, 0.96]) ctx.fillRect(p.x + (q.x - p.x) * f - 0.9, p.y + (q.y - p.y) * f - up - 8, 1.8, 8.5);
+      ctx.strokeStyle = '#d6bd8a';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - up - 7);
+      ctx.quadraticCurveTo((p.x * 3 + q.x) / 4, (p.y * 3 + q.y) / 4 - up - 4.6, (p.x + q.x) / 2, (p.y + q.y) / 2 - up - 7);
+      ctx.quadraticCurveTo((p.x + q.x * 3) / 4, (p.y + q.y * 3) / 4 - up - 4.6, q.x, q.y - up - 7);
+      ctx.stroke();
+    }
+  }
+
+  /** Screen point of the middle of a plot. */
+  private plotCentre(map: TileMap, plot: PlotRect, elevation: number, rot: MapRotation): Point2D {
+    const v = mapToViewFloat(plot.x + plot.w / 2, plot.y + plot.h / 2, map.width, map.height, rot);
+    const pos = tileToWorld(v.x, v.y, elevation);
+    return { x: pos.x, y: pos.y };
+  }
+
+  /**
+   * Draws the strip of a building that belongs to one of its front tiles. Cutting it up this way lets
+   * people walk behind one end of a long building and in front of the other.
+   */
+  private drawBuildingPart(
+    ctx: CanvasRenderingContext2D,
+    map: TileMap,
+    b: PlacedBuilding,
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    elevation: number,
+    rot: MapRotation,
+    selectedMs: number | null,
+  ): void {
+    const plot = plotOf(b);
+    const inPlot = (tx: number, ty: number) => tx >= plot.x && tx < plot.x + plot.w && ty >= plot.y && ty < plot.y + plot.h;
+    const next = (edge: CardinalEdge) => {
+      const d = edgeNeighborDelta(viewEdgeToMapEdge(edge, rot));
+      return inPlot(x + d.x, y + d.y);
+    };
+    const openS = !next('s');
+    const openE = !next('e');
+    const centre = this.plotCentre(map, plot, elevation, rot);
+    if (selectedMs !== null && !next('n') && !next('w')) {
+      this.drawSelectionRing(ctx, centre.x, centre.y, 20 + 14 * Math.max(plot.w, plot.h), selectedMs);
+    }
+    if (!openS && !openE) return;
+    const sprite = modelSprites.building(b.buildingId, mapEdgeToViewEdge(FACING_EDGE[b.facing ?? 0], rot));
+    if (!sprite) return;
+    if (plot.w * plot.h === 1) {
+      this.drawIsoDropShadow(ctx, centre.x + 8, centre.y + 3, 22, 10.5, 0.24);
+      modelSprites.draw(ctx, sprite, centre.x, centre.y);
+      return;
+    }
+    const mid = (vx - vy) * HALF_W;
+    const left = openS ? (next('w') ? mid - HALF_W : -Infinity) : mid;
+    const right = openE ? (next('n') ? mid + HALF_W : Infinity) : mid;
+    const x0 = Math.max(0, left - (centre.x - sprite.ax));
+    const x1 = Math.min(sprite.w, right - (centre.x - sprite.ax) + 0.5);
+    if (x1 <= x0) return;
+    const k = sprite.canvas.width / sprite.w;
+    ctx.drawImage(sprite.canvas, x0 * k, 0, (x1 - x0) * k, sprite.canvas.height, centre.x - sprite.ax + x0, centre.y - sprite.ay, x1 - x0, sprite.h);
   }
 
   /** Lit rim along the far side of a raised block, and shade at the foot of a cliff behind. */
@@ -1373,11 +1461,16 @@ export class IsoRenderer {
     ctx.fillStyle = p.valid ? validFill : badFill;
     ctx.strokeStyle = p.valid ? validStroke : badStroke;
     ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    for (const q of this.surfaceQuad(map, tile, rot)) ctx.lineTo(q.x, q.y);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    const plot = p.kind === 'building' ? { ...p.coord, ...plotSize(p.itemId, p.facing ?? 0) } : { ...p.coord, w: 1, h: 1 };
+    for (const c of plotTiles(plot)) {
+      const t = map.getTile(c.x, c.y);
+      if (!t) continue;
+      ctx.beginPath();
+      for (const q of this.surfaceQuad(map, t, rot)) ctx.lineTo(q.x, q.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
 
     ctx.save();
     ctx.globalAlpha = 0.78 + 0.14 * Math.sin(timeMs * 0.008);
@@ -1396,8 +1489,10 @@ export class IsoRenderer {
       if (model) modelSprites.draw(ctx, model, pos.x, pos.y + HALF_H);
       else ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
     } else if (p.kind === 'building') {
-      const sp = this.sprites.getBuildingSprite(p.itemId as BuildingId);
-      ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
+      const facing = p.facing ?? 0;
+      const sprite = modelSprites.building(p.itemId, mapEdgeToViewEdge(FACING_EDGE[facing], rot), true);
+      const at = this.plotCentre(map, { ...p.coord, ...plotSize(p.itemId, facing) }, tile.elevation, rot);
+      if (sprite) modelSprites.draw(ctx, sprite, at.x, at.y);
     } else if (p.kind === 'staff') {
       const sp = modelSprites.staff(p.itemId as StaffRole, 'SE', -1, true);
       if (sp) modelSprites.draw(ctx, sp, pos.x, pos.y + HALF_H);

@@ -18,7 +18,11 @@ A faithful, 100% browser-based clone of *Zoo Tycoon: Complete Collection* (2003)
 - Winning a scenario no longer stops time: choose **Keep Playing**.
 
 - **Pre-rendered 3D sprites:** all 120 species, guests, staff, trees and rocks are small 3D models (`src/render/animalModels.ts`, `personModels.ts`, `sceneryModels.ts`) rendered to shaded sprites in the browser by `src/render/model3d.ts`, with four facings, walk cycles, grazing and sleeping poses.
-- **Hills and cliffs:** every tile stores its four corner heights (−4 to 8). Raise Hill and Dig Valley form slopes by themselves; Raise Cliff and Dig Pit move a block with sheer sides. Animals and guests stop at cliffs, and fences, paths and shadows follow the land (`src/engine/TileMap.ts`, `src/render/terrainShape.ts`).
+- **Fifteen maps:** hills, canyon, islands, jungle river, marsh, lake, mountains, volcano, fjord and more, at 40 to 100 tiles a side (`src/world/mapLayouts.ts`). The menus show a picture of each. Boardwalk is the path that can cross water.
+- **Sixteen scenarios** in `src/data/scenarios.ts`.
+- **Buildings and decorations:** food, shops, attractions and gardens from 1×1 to 3×3 tiles, modelled in `src/render/buildingModels.ts` and seen from all four sides. They face the nearest path unless turned. Some need research first. Prices and effects are in `src/data/base/amenities.ts`.
+- **Undo** takes back the last 12 building steps, unless animals would lose their home.
+- **Hills and cliffs:** every tile stores its four corner heights (−4 to 12). Raise Hill and Dig Valley form slopes by themselves; Raise Cliff and Dig Pit move a block with sheer sides. Animals and guests stop at cliffs, and fences, paths and shadows follow the land (`src/engine/TileMap.ts`, `src/render/terrainShape.ts`).
 - **Enclosure heights:** fences come in Low, Standard, Tall and Extra tall, tanks in 1 to 6. Unhappy climbers and jumpers get over a fence that is too low for them (`src/world/enclosureHeights.ts`).
 - **Older saves** load as before; their stepped ground is smoothed into slopes.
 - **Seamless ground:** terrain texture continues from tile to tile (`src/render/groundTexture.ts`).

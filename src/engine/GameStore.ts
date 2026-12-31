@@ -1,3 +1,6 @@
+import { MAP_LAYOUT_BY_ID, naturalScenery } from '../world/mapLayouts';
+import { covers, doorstep, plotOf, plotSize, plotTiles, type PlotRect } from '../world/footprints';
+import { PATH_MAP } from '../data/paths';
 import {
   DEFAULT_FENCE_HEIGHT,
   DEFAULT_TANK_HEIGHT,
@@ -20,6 +23,7 @@ import type {
   BuildingId,
   ExhibitInfo,
   ExpansionPack,
+  Facing,
   FenceId,
   GuestEntity,
   LitterItem,
@@ -39,6 +43,7 @@ import type {
   AppView,
   BiomeTemplate,
   BrushSize,
+  BuildingSubTab,
   CameraState,
   ConstructionSubTab,
   DockCategory,
@@ -82,7 +87,6 @@ import {
   getViewDimensions,
   HALF_H,
   mapToViewFloat,
-  mapToViewTile,
   normalizeAngleRad,
   pickTileAtScreen,
   tileFloatToWorldCenter,
@@ -94,16 +98,26 @@ import {
 } from './IsoMath';
 import { markScenarioCompleted, type ZooSaveFile } from './SaveManager';
 import { createDefaultStaffDuties, SimulationEngine } from './Simulation';
-import { TileMap, type MapLayoutType } from './TileMap';
+import { TileMap, type MapLayoutType, type MapSnapshot } from './TileMap';
 
 type StateListener = (state: GameState) => void;
 type ToastListener = (toast: ToastMessage) => void;
 export type SfxEvent = 'coin' | 'hatch' | 'splash' | 'alert' | 'victory';
 type SfxListener = (event: SfxEvent) => void;
 
+interface UndoStep {
+  tiles: MapSnapshot;
+  scenery: PlacedScenery[];
+  buildings: PlacedBuilding[];
+  /** Money to hand back; negative when the change paid a refund. */
+  cost: number;
+}
+
+const MAX_UNDO = 12;
+
 export interface SandboxOptions {
   zooName: string;
-  mapSize: 40 | 60 | 80;
+  mapSize: 40 | 60 | 80 | 100;
   biome: BiomeTemplate;
   startingCash: number;
   unlimitedCash: boolean;
@@ -266,7 +280,44 @@ export const RESEARCH_PROJECTS: readonly ResearchProject[] = [
     bonusTag: '+$1,500 & Joy',
     cashGrant: 1500,
   },
+  // Second steps: these open up new things to build
+  {
+    id: 'res_guest_dining',
+    group: 'research',
+    category: 'shelters_buildings',
+    categoryLabel: 'Shelters & Buildings',
+    title: 'Fine Dining & Composting',
+    description: 'Unlocks the Garden Restaurant and the Compost Yard.',
+    pointsRequired: 115,
+    bonusTag: '2 New Buildings',
+  },
+  {
+    id: 'res_attractions',
+    group: 'research',
+    category: 'toys_education',
+    categoryLabel: 'Toys & Education',
+    title: 'Grand Attractions',
+    description: 'Unlocks the Grand Aviary, the Nocturnal House and the Wildlife Theater.',
+    pointsRequired: 120,
+    bonusTag: '3 New Attractions',
+  },
+  {
+    id: 'cons_gardens',
+    group: 'conservation',
+    category: 'scenery',
+    categoryLabel: 'Scenery',
+    title: 'Formal Gardens',
+    description: 'Unlocks the Clock Tower, the Rock Garden and the Rose Arch.',
+    pointsRequired: 110,
+    bonusTag: '3 New Decorations',
+  },
 ];
+
+/** The project a category is working on, or its last one once everything is done. */
+export function currentProject(category: ProgramCategoryId, unlockedIds: readonly string[]): ResearchProject | undefined {
+  const all = RESEARCH_PROJECTS.filter((p) => p.category === category);
+  return all.find((p) => !unlockedIds.includes(p.id)) ?? all[all.length - 1];
+}
 
 export function createDefaultAwards(): ZooAward[] {
   return [
@@ -303,6 +354,27 @@ export function createDefaultAwards(): ZooAward[] {
       title: 'Master Conservator',
       description: 'Exhibit at least 6 different animal species simultaneously.',
       cashGrant: 4000,
+      unlocked: false,
+    },
+    {
+      id: 'garden_zoo',
+      title: 'Zoo in Bloom',
+      description: 'Collect 40 beauty points from flowers, statues, fountains and gardens.',
+      cashGrant: 2000,
+      unlocked: false,
+    },
+    {
+      id: 'day_out',
+      title: 'Best Day Out',
+      description: 'Run 4 different attractions with guest happiness above 75.',
+      cashGrant: 4000,
+      unlocked: false,
+    },
+    {
+      id: 'world_zoo',
+      title: 'World-Class Zoo',
+      description: 'Exhibit 15 species and reach a zoo rating of 85.',
+      cashGrant: 8000,
       unlocked: false,
     },
     {
@@ -409,6 +481,12 @@ export class GameStore {
   private bannerSeq = 1;
   private entitySeq = 1;
   private sculptTarget = 0;
+  /** Direction the player turned the building to, or null to face the nearest path. */
+  private chosenFacing: Facing | null = null;
+  private lastBuildingTap: TileCoord | null = null;
+  private undoSteps: UndoStep[] = [];
+  /** Undo step shared by the current drag. */
+  private stroke: UndoStep | null = null;
 
   constructor(initialScenarioId: ScenarioDefinition['id'] = 'small_zoo') {
     const sc = SCENARIO_MAP[initialScenarioId];
@@ -457,7 +535,7 @@ export class GameStore {
           if (!t || t.isLocked || t.path) continue;
           t.terrain = pen.terrain;
           this.scenery = this.scenery.filter((s) => s.x !== t.x || s.y !== t.y);
-          this.buildings = this.buildings.filter((b) => b.x !== t.x || b.y !== t.y);
+          this.buildings = this.buildings.filter((b) => !covers(b, t.x, t.y));
         }
       }
       for (const s of computeFenceRectSegments(pen.x, pen.y, pen.x + size - 1, pen.y + size - 1)) {
@@ -488,24 +566,14 @@ export class GameStore {
       this.scenery.push({ id: `scenery_${this.entitySeq++}`, sceneryId, x, y });
     };
 
-    const primaryTree: SceneryId =
-      layout === 'small_dino_zoo' || layout === 'prehistoric_valley'
-        ? 'monkey_puzzle'
-        : layout === 'beach_resort_zoo' || layout === 'coastal_beach'
-          ? 'rainforest_palm'
-          : layout === 'savannah_flats'
-            ? 'acacia_tree'
-            : layout === 'arctic_tundra'
-              ? 'snow_pine'
-              : 'deciduous_oak';
-    const secondaryTree: SceneryId =
-      layout === 'small_dino_zoo' || layout === 'prehistoric_valley'
-        ? 'prehistoric_fern'
-        : layout === 'arctic_tundra'
-          ? 'glacier_rock'
-          : layout === 'beach_resort_zoo' || layout === 'coastal_beach'
-            ? 'savannah_rock'
-            : 'acacia_tree';
+    const def = MAP_LAYOUT_BY_ID.get(layout);
+    const [primaryTree, secondaryTree]: readonly [SceneryId, SceneryId] =
+      def?.trees ??
+      (layout === 'small_dino_zoo'
+        ? ['monkey_puzzle', 'prehistoric_fern']
+        : layout === 'beach_resort_zoo'
+          ? ['rainforest_palm', 'savannah_rock']
+          : ['deciduous_oak', 'acacia_tree']);
 
     // Decorate the unbuildable exterior border outside the concrete Zoo Perimeter Wall
     for (let y = 0; y < this.map.height; y++) {
@@ -531,6 +599,8 @@ export class GameStore {
     addTree(ex + 4, plazaY - 3, primaryTree);
     addTree(ex - 7, plazaY + 3, secondaryTree);
     addTree(ex + 7, plazaY + 3, primaryTree);
+
+    if (def) for (const n of naturalScenery(this.map, def)) addTree(n.x, n.y, n.sceneryId);
 
     // Classic paired Burger Stand & Drink Kiosk + Park Bench flanking the central fountain plaza (photo-1.png style!)
     const standTile = this.map.getTile(ex - 3, plazaY + 2);
@@ -670,6 +740,8 @@ export class GameStore {
       animalFilterExhibitId: null,
       activeDock: null,
       constructionTab: 'terrain',
+      buildingTab: 'food',
+      undoCount: 0,
       exhibitTab: sc.pack === 'marineMania' && enabledPacks.marineMania ? 'tanks' : 'fences',
       animalPackTab: defaultPackTab,
       animalRosterTab:
@@ -752,6 +824,7 @@ export class GameStore {
     this.simAccumulator = 0;
     this.uiRefreshAccumulator = 0;
     this.resetRotationState();
+    this.clearUndo();
 
     const preservedMute = this.state.isMuted;
     const preservedGrid = this.state.showGrid;
@@ -788,6 +861,7 @@ export class GameStore {
     this.simAccumulator = 0;
     this.uiRefreshAccumulator = 0;
     this.resetRotationState();
+    this.clearUndo();
 
     const preservedMute = this.state.isMuted;
     const preservedGrid = this.state.showGrid;
@@ -874,6 +948,7 @@ export class GameStore {
     this.simAccumulator = 0;
     this.uiRefreshAccumulator = 0;
     this.resetRotationState();
+    this.clearUndo();
 
     // Ensure new IDs never collide with loaded IDs
     this.entitySeq = Math.max(
@@ -1228,6 +1303,8 @@ export class GameStore {
             this.state.economy.cash += 500;
             birthMsg += ' (+$500 Conservation Grant!)';
           }
+          const births = this.state.scenario.objectives.find((o) => o.id === 'births');
+          if (births && this.state.scenario.status === 'active') births.current += 1;
           this.showBanner(birthMsg, 'success', { kind: 'animal', animalId: baby.id });
           this.notify(birthMsg, 'success');
           this.exhibitsDirty = true;
@@ -1248,7 +1325,7 @@ export class GameStore {
       if (funding === 'none') return;
       const activeCats = cats.filter((c) => {
         if (!research.activeCategories[c.id]) return false;
-        const proj = RESEARCH_PROJECTS.find((p) => p.category === c.id);
+        const proj = currentProject(c.id, research.unlockedIds);
         return Boolean(proj && !research.unlockedIds.includes(proj.id));
       });
       if (activeCats.length === 0) return;
@@ -1259,7 +1336,7 @@ export class GameStore {
 
       for (const cat of activeCats) {
         research.categoryPoints[cat.id] = (research.categoryPoints[cat.id] ?? 0) + perCatDelta;
-        const proj = RESEARCH_PROJECTS.find((p) => p.category === cat.id);
+        const proj = currentProject(cat.id, research.unlockedIds);
         if (!proj) continue;
         if (
           research.categoryPoints[cat.id] >= proj.pointsRequired &&
@@ -1373,6 +1450,16 @@ export class GameStore {
     for (const b of this.buildings) {
       buildingUpkeep += BUILDING_CATALOG[b.buildingId]?.monthlyUpkeep ?? 15;
       b.monthlyRevenue = 0;
+    }
+    // One compost yard handles the whole park
+    const compost = this.buildings.find((b) => b.buildingId === 'compost_yard');
+    if (compost) {
+      const earned = this.animals.filter((a) => !a.isEgg && !a.isEscaped && !ANIMAL_CATALOG[a.speciesId]?.requiresTank).length * 7;
+      if (!econ.unlimitedCash) econ.cash += earned;
+      econ.currentMonthLedger.concessions += earned;
+      compost.monthlyRevenue = earned;
+      compost.totalRevenue += earned;
+      compost.totalVisits++;
     }
     let staffSalaries = 0;
     for (const s of this.staff) {
@@ -1491,6 +1578,16 @@ export class GameStore {
     }
     const avgAppeal = allSpecies.size > 0 ? appealSum / allSpecies.size : 0;
     const showLift = bestShowRating * 0.04;
+    let beauty = 0;
+    const attractionKinds = new Set<string>();
+    for (const b of this.buildings) {
+      const cfg = BUILDING_CATALOG[b.buildingId];
+      beauty += cfg?.beauty ?? 0;
+      if (cfg?.serviceType === 'attraction') attractionKinds.add(b.buildingId);
+    }
+    beauty = Math.round(beauty);
+    const attractions = attractionKinds.size;
+    const parkLift = Math.min(2, beauty * 0.04) + Math.min(2, attractions * 0.5);
     const researchLift =
       (this.state.research.unlockedIds.includes('res_toys_education') ||
       this.state.research.unlockedIds.includes('guest_hospitality')
@@ -1502,6 +1599,7 @@ export class GameStore {
       allSpecies.size * 2.6 +
         (avgAppeal / 100) * Math.min(4.5, allSpecies.size * 1.1) +
         showLift +
+        parkLift +
         researchLift,
     );
 
@@ -1538,6 +1636,12 @@ export class GameStore {
         achieved = m.guestCount >= 15 && m.guestHappiness >= 85;
       } else if (award.id === 'master_conservator') {
         achieved = m.speciesCount >= 6;
+      } else if (award.id === 'garden_zoo') {
+        achieved = beauty >= 40;
+      } else if (award.id === 'day_out') {
+        achieved = attractions >= 4 && m.guestCount >= 10 && m.guestHappiness > 75;
+      } else if (award.id === 'world_zoo') {
+        achieved = m.speciesCount >= 15 && m.zooRating >= 85;
       } else if (award.id === 'showstopper_marine') {
         achieved = m.bestShowRating >= 70;
       }
@@ -1557,7 +1661,7 @@ export class GameStore {
     // The display zoo behind the main menu must not earn anything either
     if (sc.status !== 'active' || this.state.appView !== 'PLAYING') return;
     const econ = this.state.economy;
-    const tundraSpecies = [...allSpecies].filter((id) => ANIMAL_CATALOG[id]?.biome === 'Tundra').length;
+    const speciesFrom = (...biomes: string[]) => [...allSpecies].filter((id) => biomes.includes(ANIMAL_CATALOG[id]?.biome)).length;
     for (const obj of sc.objectives) {
       if (obj.id === 'base_species') {
         obj.current = m.baseSpeciesCount;
@@ -1587,7 +1691,25 @@ export class GameStore {
         obj.current = m.guestHappiness;
         obj.completed = obj.current >= obj.target;
       } else if (obj.id === 'tundra_species') {
-        obj.current = tundraSpecies;
+        obj.current = speciesFrom('Tundra');
+        obj.completed = obj.current >= obj.target;
+      } else if (obj.id === 'desert_species') {
+        obj.current = speciesFrom('Desert', 'Savannah');
+        obj.completed = obj.current >= obj.target;
+      } else if (obj.id === 'rainforest_species') {
+        obj.current = speciesFrom('Rainforest');
+        obj.completed = obj.current >= obj.target;
+      } else if (obj.id === 'highland_species') {
+        obj.current = speciesFrom('Highland', 'Coniferous Forest', 'Tundra');
+        obj.completed = obj.current >= obj.target;
+      } else if (obj.id === 'beauty') {
+        obj.current = beauty;
+        obj.completed = obj.current >= obj.target;
+      } else if (obj.id === 'attraction_count') {
+        obj.current = attractions;
+        obj.completed = obj.current >= obj.target;
+      } else if (obj.id === 'births') {
+        // Counted as each baby arrives
         obj.completed = obj.current >= obj.target;
       } else if (obj.id === 'guest_count') {
         obj.current = m.guestCount;
@@ -1731,18 +1853,12 @@ export class GameStore {
       };
     }
     if (tool.kind === 'path') {
-      if (tile.isLocked || tile.isExterior || TERRAIN_MAP[tile.terrain].isWater) {
+      if (tile.isLocked || tile.isExterior || (TERRAIN_MAP[tile.terrain].isWater && (tool.path !== 'boardwalk' || tile.tankLevel > 0))) {
         return { x: coord.x + 0.5, y: coord.y + 0.5, text: 'Blocked', tone: 'invalid' };
       }
       if (tile.path === tool.path) return null;
       const pathCost =
-        tool.path === 'dirt_path'
-          ? 10
-          : tool.path === 'asphalt_path'
-            ? 15
-            : tool.path === 'brick_path'
-              ? 25
-              : 30;
+        PATH_MAP[tool.path].cost;
       return { x: coord.x + 0.5, y: coord.y + 0.5, text: `-$${pathCost}`, tone: 'cost' };
     }
     if (tool.kind === 'elevation') {
@@ -1762,14 +1878,15 @@ export class GameStore {
     if (tool.kind === 'bulldoze') {
       const coords = this.map.getBrushCoords(coord.x, coord.y, tool.brushSize);
       let refund = 0;
+      const counted = new Set<string>();
       let clearTiles = 0;
       for (const c of coords) {
         const t = this.map.getTile(c.x, c.y);
         if (!t || t.isLocked) continue;
         const sc = this.scenery.find((s) => s.x === c.x && s.y === c.y);
         if (sc) refund += Math.round((SCENERY_CATALOG[sc.sceneryId]?.cost ?? 40) * 0.4);
-        const b = this.buildings.find((item) => item.x === c.x && item.y === c.y);
-        if (b) refund += Math.round((BUILDING_CATALOG[b.buildingId]?.cost ?? 100) * 0.4);
+        const b = this.buildings.find((item) => covers(item, c.x, c.y));
+        if (b && !counted.has(b.id)) refund += Math.round((BUILDING_CATALOG[b.buildingId]?.cost ?? 100) * 0.4);
         const hasRemovableFence = (['n', 'e', 's', 'w'] as const).some(
           (e) => t.edges[e] && !t.edges[e]!.isPerimeterWall,
         );
@@ -2241,19 +2358,18 @@ export class GameStore {
 
     // 4. Buildings (generous 30px hitbox)
     for (const b of this.buildings) {
-      const tile = this.map.getTile(b.x, b.y);
-      const v = mapToViewTile(b.x, b.y, this.map.width, this.map.height, rot);
-      const pos = tileToWorld(v.x, v.y, tile?.elevation ?? 0);
-      const sp = worldToScreen(pos.x, pos.y + HALF_H - 10, cam, viewportW, viewportH, visualAngle);
+      const plot = plotOf(b);
+      const reach = Math.max(plot.w, plot.h);
+      const sp = projectFloat(b.x + plot.w / 2, b.y + plot.h / 2, -8 * reach);
       const dist = Math.hypot(sp.x - sx, sp.y - sy);
-      if (dist <= Math.max(30, 28 * cam.zoom)) {
+      if (dist <= Math.max(30, 28 * cam.zoom) * (0.55 + reach * 0.45)) {
         scored.push({
           candidate: {
             target: { kind: 'building', buildingId: b.id },
             label: BUILDING_CATALOG[b.buildingId]?.shortName ?? 'Building',
-            kindLabel: 'Shop',
+            kindLabel: 'Building',
           },
-          score: dist - 2,
+          score: dist / reach - 2,
         });
       }
     }
@@ -2339,7 +2455,7 @@ export class GameStore {
       this.setInspector({ kind: 'staff', staffId: staff.id });
       return;
     }
-    const building = this.buildings.find((b) => b.x === coord.x && b.y === coord.y);
+    const building = this.buildings.find((b) => covers(b, coord.x, coord.y));
     if (building) {
       this.setInspector({ kind: 'building', buildingId: building.id });
       return;
@@ -2361,7 +2477,7 @@ export class GameStore {
 
   /** Shifts a preset pen a few tiles, if needed, so it doesn't fence off paths, shops or another exhibit. */
   private nearestClearPlot(sx: number, sy: number, size: number): TileCoord {
-    const built = new Set(this.buildings.map((b) => `${b.x},${b.y}`));
+    const built = new Set(this.buildings.flatMap((b) => plotTiles(plotOf(b)).map((t) => `${t.x},${t.y}`)));
     const isClear = (x0: number, y0: number): boolean => {
       for (let y = y0; y < y0 + size; y++) {
         for (let x = x0; x < x0 + size; x++) {
@@ -2513,7 +2629,7 @@ export class GameStore {
       const cfg = SCENERY_CATALOG[tool.sceneryId];
       const occupied =
         this.scenery.some((s) => s.x === coord.x && s.y === coord.y) ||
-        this.buildings.some((b) => b.x === coord.x && b.y === coord.y);
+        this.buildings.some((b) => covers(b, coord.x, coord.y));
       const isWater = TERRAIN_MAP[tile.terrain].isWater;
       const isMarineItem = cfg.kind === 'marine_item';
       const valid =
@@ -2541,38 +2657,7 @@ export class GameStore {
                   : undefined,
       };
     } else if (tool.kind === 'building') {
-      const cfg = BUILDING_CATALOG[tool.buildingId];
-      const occupied =
-        this.buildings.some((b) => b.x === coord.x && b.y === coord.y) ||
-        this.scenery.some((s) => s.x === coord.x && s.y === coord.y);
-      const isWater = TERRAIN_MAP[tile.terrain].isWater;
-      const inExhibit = Boolean(tile.exhibitId);
-      const allowOnPath = cfg.serviceType === 'bench' || cfg.serviceType === 'trash';
-      const valid =
-        !occupied &&
-        !isWater &&
-        !tile.isLocked &&
-        !inExhibit &&
-        (allowOnPath ? true : !tile.path);
-      pending = {
-        kind: 'building',
-        itemId: cfg.id,
-        label: cfg.name,
-        cost: cfg.cost,
-        coord,
-        valid,
-        invalidReason: inExhibit
-          ? 'Place guest amenities outside exhibits & tanks.'
-          : occupied
-            ? 'Tile is already occupied.'
-            : isWater
-              ? 'Place on dry land beside a path or tank.'
-              : !allowOnPath && tile.path
-                ? 'Place beside paths rather than on top.'
-                : tile.isExterior
-                  ? 'Stay inside the Zoo Perimeter Wall.'
-                  : undefined,
-      };
+      pending = this.planBuilding(tool.buildingId, coord);
     } else if (tool.kind === 'staff') {
       const cfg = STAFF_CATALOG[tool.role];
       const isWater = TERRAIN_MAP[tile.terrain].isWater;
@@ -2592,6 +2677,153 @@ export class GameStore {
     }
 
     this.state.pendingPlacement = pending;
+    this.emit();
+  }
+
+  private canStandOnPath(id: BuildingId): boolean {
+    const type = BUILDING_CATALOG[id]?.serviceType;
+    return (type === 'bench' || type === 'trash' || id === 'lamp_post' || id === 'flower_arch') && !BUILDING_CATALOG[id].footprint;
+  }
+
+  /** Whether a building may be bought yet. */
+  isBuildingUnlocked(id: BuildingId): boolean {
+    const need = BUILDING_CATALOG[id]?.research;
+    return !need || this.state.unlockAllSpecies || this.state.research.unlockedIds.includes(need);
+  }
+
+  private buildingProblem(id: BuildingId, plot: PlotRect): string | undefined {
+    const onPath = this.canStandOnPath(id);
+    for (const c of plotTiles(plot)) {
+      const t = this.map.getTile(c.x, c.y);
+      if (!t || t.isExterior || t.isLocked) return 'Stay inside the Zoo Perimeter Wall.';
+      if (t.exhibitId) return 'Place this outside exhibits and tanks.';
+      if (this.buildings.some((b) => covers(b, c.x, c.y)) || this.scenery.some((s) => s.x === c.x && s.y === c.y)) {
+        return plot.w * plot.h > 1 ? 'Something is in the way.' : 'Tile is already occupied.';
+      }
+      if (TERRAIN_MAP[t.terrain].isWater) return 'Place on dry land.';
+      if (t.path && !onPath) return 'Place beside paths rather than on top.';
+      // A fence may not run through the middle
+      if ((c.x > plot.x && t.edges.w) || (c.y > plot.y && t.edges.n)) return 'A fence is in the way.';
+    }
+    return undefined;
+  }
+
+  /** Centres a building on the tapped tile. Until the player turns it, it faces the nearest path. */
+  private planBuilding(id: BuildingId, tap: TileCoord): PendingPlacement {
+    const cfg = BUILDING_CATALOG[id];
+    const at = (facing: Facing): PlotRect => {
+      const size = plotSize(id, facing);
+      return { x: tap.x - Math.floor((size.w - 1) / 2), y: tap.y - Math.floor((size.h - 1) / 2), ...size };
+    };
+    let facing: Facing = this.chosenFacing ?? 0;
+    if (this.chosenFacing === null) {
+      let best = -1;
+      for (const f of [0, 1, 2, 3] as const) {
+        const plot = at(f);
+        const steps = doorstep(plot, f);
+        const paved = steps.filter((c) => this.map.getTile(c.x, c.y)?.path).length / steps.length;
+        const score = paved * 2 + (this.buildingProblem(id, plot) ? 0 : 1);
+        if (score > best) {
+          best = score;
+          facing = f;
+        }
+      }
+    }
+    const plot = at(facing);
+    const invalidReason = this.buildingProblem(id, plot);
+    this.lastBuildingTap = { ...tap };
+    return {
+      kind: 'building',
+      itemId: id,
+      label: cfg.name,
+      cost: cfg.cost,
+      coord: { x: plot.x, y: plot.y },
+      facing,
+      valid: !invalidReason,
+      invalidReason,
+    };
+  }
+
+  /** Quarter turn of the building about to be placed. */
+  turnPendingBuilding(): void {
+    const p = this.state.pendingPlacement;
+    if (p?.kind !== 'building' || !this.lastBuildingTap) return;
+    this.chosenFacing = (((p.facing ?? 0) + 1) % 4) as Facing;
+    this.state.pendingPlacement = this.planBuilding(p.itemId, this.lastBuildingTap);
+    this.emit();
+  }
+
+  /** Brings the ground under a building to one height. */
+  private levelPlot(plot: PlotRect): void {
+    const tiles = plotTiles(plot).map((c) => this.map.getTile(c.x, c.y)).filter((t) => t !== null);
+    if (tiles.length === 0) return;
+    const h = Math.round(tiles.reduce((sum, t) => sum + t.elevation, 0) / tiles.length);
+    if (tiles.every((t) => t.corners.every((c) => c === h))) return;
+    for (const t of tiles) this.map.levelTile(t.x, t.y, h);
+  }
+
+  setBuildingTab(tab: BuildingSubTab): void {
+    this.state.buildingTab = tab;
+    this.emit();
+  }
+
+  /** Remembers the park as it is, so that the change about to be made can be taken back. */
+  private takeSnapshot(): UndoStep {
+    return {
+      tiles: this.map.snapshot(this.undoSteps[this.undoSteps.length - 1]?.tiles),
+      scenery: this.scenery.map((s) => ({ ...s })),
+      buildings: this.buildings.map((b) => ({ ...b })),
+      cost: 0,
+    };
+  }
+
+  /** Runs a change that can be undone. All changes of one stroke share a step. */
+  private undoable(step: UndoStep, change: () => boolean): boolean {
+    const before = this.state.economy.cash;
+    const changed = change();
+    if (!changed) return false;
+    step.cost += before - this.state.economy.cash;
+    if (this.undoSteps[this.undoSteps.length - 1] !== step) {
+      this.undoSteps.push(step);
+      if (this.undoSteps.length > MAX_UNDO) this.undoSteps.shift();
+      this.state.undoCount = this.undoSteps.length;
+      this.emit();
+    }
+    return true;
+  }
+
+  private clearUndo(): void {
+    this.undoSteps = [];
+    this.stroke = null;
+    this.state.undoCount = 0;
+  }
+
+  undo(): void {
+    const step = this.undoSteps.pop();
+    if (!step) return;
+    const now = this.takeSnapshot();
+    const animals = this.animals.map((a) => ({ a, exhibitId: a.exhibitId, isEscaped: a.isEscaped, aiState: a.aiState }));
+    const put = (snap: UndoStep) => {
+      this.map.restore(snap.tiles);
+      this.scenery = snap.scenery.map((x) => ({ ...x }));
+      this.buildings = snap.buildings.map((x) => ({ ...x }));
+      this.recomputeExhibits();
+    };
+    this.state.pendingPlacement = null;
+    this.stroke = null;
+    put(step);
+    if (animals.some(({ a, exhibitId, isEscaped }) => exhibitId && !isEscaped && (!a.exhibitId || a.isEscaped))) {
+      for (const { a, ...was } of animals) Object.assign(a, was);
+      put(now);
+      this.undoSteps.push(step);
+      this.notify('Animals live there now. Move them before undoing this.', 'warning');
+      return;
+    }
+    if (!this.state.economy.unlimitedCash) this.state.economy.cash += step.cost;
+    this.state.undoCount = this.undoSteps.length;
+    if (this.state.inspector?.kind === 'building' || this.state.inspector?.kind === 'exhibit') this.state.inspector = null;
+    this.state.hasUnsavedChanges = true;
+    this.notify('Undone.', 'info');
     this.emit();
   }
 
@@ -2837,6 +3069,12 @@ export class GameStore {
   }
 
   confirmPendingPlacement(skipSafetyCheck = false): boolean {
+    const kind = this.state.pendingPlacement?.kind;
+    if (!kind || kind === 'animal' || kind === 'staff') return this.commitPendingPlacement(skipSafetyCheck);
+    return this.undoable(this.takeSnapshot(), () => this.commitPendingPlacement(skipSafetyCheck));
+  }
+
+  private commitPendingPlacement(skipSafetyCheck: boolean): boolean {
     const p = this.state.pendingPlacement;
     if (!p) return false;
     if (!p.valid) {
@@ -3034,13 +3272,14 @@ export class GameStore {
       }
     } else if (p.kind === 'building') {
       const bId = p.itemId as BuildingId;
-      const plot = this.map.getTile(p.coord.x, p.coord.y);
-      if (plot) this.map.levelTile(plot.x, plot.y, Math.round(plot.elevation));
+      const facing = p.facing ?? 0;
+      this.levelPlot({ ...p.coord, ...plotSize(bId, facing) });
       this.buildings.push({
         id: `bldg_${this.entitySeq++}`,
         buildingId: bId,
         x: p.coord.x,
         y: p.coord.y,
+        facing,
         totalVisits: 0,
         totalRevenue: 0,
         itemPrice: BUILDING_CATALOG[bId]?.pricePerUse ?? 0,
@@ -3709,8 +3948,12 @@ export class GameStore {
   }
 
   demolishBuilding(buildingId: string): void {
+    this.undoable(this.takeSnapshot(), () => this.removeBuilding(buildingId));
+  }
+
+  private removeBuilding(buildingId: string): boolean {
     const idx = this.buildings.findIndex((b) => b.id === buildingId);
-    if (idx < 0) return;
+    if (idx < 0) return false;
     const b = this.buildings.splice(idx, 1)[0];
     const refund = Math.round((BUILDING_CATALOG[b.buildingId]?.cost ?? 100) * 0.4);
     this.state.economy.cash += refund;
@@ -3719,6 +3962,7 @@ export class GameStore {
     this.recomputeExhibits();
     this.notify(`Demolished building (+$${refund})`, 'info');
     this.emit();
+    return true;
   }
 
   setAdmissionPrice(delta: number): void {
@@ -3756,6 +4000,7 @@ export class GameStore {
   beginToolStroke(coord: TileCoord): void {
     const tile = this.map.getTile(coord.x, coord.y);
     const tool = this.state.activeTool;
+    this.stroke = this.takeSnapshot();
     if (tile && tool.kind === 'elevation') {
       this.sculptTarget = this.map.sculptTarget(coord.x, coord.y, tool.action);
     }
@@ -3819,7 +4064,7 @@ export class GameStore {
         refund += Math.round((SCENERY_CATALOG[removed.sceneryId]?.cost ?? 40) * 0.4);
         didRemoveEntity = true;
       }
-      const bIdx = this.buildings.findIndex((b) => b.x === c.x && b.y === c.y);
+      const bIdx = this.buildings.findIndex((b) => covers(b, c.x, c.y));
       if (bIdx >= 0) {
         const removed = this.buildings.splice(bIdx, 1)[0];
         refund += Math.round((BUILDING_CATALOG[removed.buildingId]?.cost ?? 100) * 0.4);
@@ -3840,12 +4085,24 @@ export class GameStore {
   }
 
   applyActiveToolAt(coord: TileCoord): boolean {
+    this.stroke ??= this.takeSnapshot();
+    return this.undoable(this.stroke, () => this.applyTool(coord));
+  }
+
+  private applyTool(coord: TileCoord): boolean {
     const tool = this.state.activeTool;
     const econ = this.state.economy;
 
     if (tool.kind === 'terrain') {
       const est = this.map.estimateTerrainCost(coord.x, coord.y, tool.terrain, tool.brushSize);
       if (est.count === 0) return false;
+      if (
+        TERRAIN_MAP[tool.terrain].isWater &&
+        this.map.getBrushCoords(coord.x, coord.y, tool.brushSize).some((c) => this.buildings.some((b) => covers(b, c.x, c.y)))
+      ) {
+        this.notify('A building stands there.', 'warning');
+        return false;
+      }
       if (!econ.unlimitedCash && econ.cash < est.cost) {
         this.notify(`Not enough funds (need $${est.cost.toLocaleString()})`, 'error');
         return false;
@@ -3865,14 +4122,13 @@ export class GameStore {
     if (tool.kind === 'path') {
       const target = this.map.getTile(coord.x, coord.y);
       if (!target || target.path === tool.path) return false;
+      const standing = this.buildings.find((b) => covers(b, coord.x, coord.y));
+      if (standing && !target.path && !this.canStandOnPath(standing.buildingId)) {
+        this.notify('A building stands there.', 'warning');
+        return false;
+      }
       const pathCost =
-        tool.path === 'dirt_path'
-          ? 10
-          : tool.path === 'asphalt_path'
-            ? 15
-            : tool.path === 'brick_path'
-              ? 25
-              : 30;
+        PATH_MAP[tool.path].cost;
       if (!econ.unlimitedCash && econ.cash < pathCost) {
         this.notify(`Not enough funds (need $${pathCost})`, 'error');
         return false;
@@ -3897,15 +4153,14 @@ export class GameStore {
         this.notify(`Not enough funds (need $${minNeeded})`, 'error');
         return false;
       }
-      const shops = new Set(this.buildings.map((b) => `${b.x},${b.y}`));
       const res = this.map.sculptElevation(
         coord.x,
         coord.y,
         tool.action,
         tool.brushSize,
         this.sculptTarget,
-        (x, y) => shops.has(`${x},${y}`),
       );
+      if (res.changed) for (const b of this.buildings) this.levelPlot(plotOf(b));
       if (res.blockedReason) this.notify(res.blockedReason, 'warning');
       if (res.changed) {
         if (!econ.unlimitedCash) econ.cash = Math.max(0, econ.cash - res.cost);

@@ -834,12 +834,13 @@ export function detectAndEvaluateExhibits(
           for (const item of items) {
             const cfg = SCENERY_CATALOG[item.sceneryId];
             if (!cfg) continue;
+            const as = cfg.countsAs ?? item.sceneryId;
             if (cfg.kind === 'foliage') {
               foliageCount++;
-              foliageById[item.sceneryId] = (foliageById[item.sceneryId] ?? 0) + 1;
+              foliageById[as] = (foliageById[as] ?? 0) + 1;
             } else if (cfg.kind === 'rock') {
               rockCount++;
-              rockById[item.sceneryId] = (rockById[item.sceneryId] ?? 0) + 1;
+              rockById[as] = (rockById[as] ?? 0) + 1;
             } else if (cfg.kind === 'shelter') {
               shelters.push(item.sceneryId);
               if (item.sceneryId === 'egg_incubator') {
@@ -850,10 +851,10 @@ export function detectAndEvaluateExhibits(
             } else if (cfg.kind === 'toy') {
               toyCount++;
             } else if (cfg.kind === 'marine_item') {
-              if (item.sceneryId === 'water_filter') filterCount++;
-              else if (item.sceneryId === 'marine_buoy') toyCount++;
-              else if (item.sceneryId === 'show_hoop') hoopCount++;
-              else if (item.sceneryId === 'coral_reef') {
+              if (as === 'water_filter') filterCount++;
+              else if (as === 'marine_buoy') toyCount++;
+              else if (as === 'show_hoop') hoopCount++;
+              else if (as === 'coral_reef') {
                 foliageCount++;
                 foliageById.coral_reef = (foliageById.coral_reef ?? 0) + 1;
               }

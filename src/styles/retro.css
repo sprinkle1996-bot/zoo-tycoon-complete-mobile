@@ -278,3 +278,71 @@
   font-size: 11px;
   font-weight: 600;
 }
+
+/* Map pictures in the menus */
+.zt-map-photo {
+  background: linear-gradient(#a8cfe4, #dbe9e2 70%, #24392a);
+  overflow: hidden;
+}
+.zt-map-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.zt-map-photo img:not([src]) {
+  visibility: hidden;
+}
+.zt-biome-swatch.zt-map-photo {
+  height: 104px;
+  padding: 0;
+  position: relative;
+}
+.zt-biome-swatch.zt-map-photo .zt-biome-tag {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+}
+.zt-biome-swatch.zt-map-photo .zt-biome-check {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+}
+.zt-scen-photo {
+  width: 100%;
+  height: 120px;
+  border: 2px solid #3b2508;
+  border-radius: 6px;
+  margin: 4px 0 6px;
+}
+.zt-scen-card.locked .zt-scen-photo {
+  filter: grayscale(0.8) brightness(0.7);
+}
+.zt-swatch-card.locked .zt-sprite-frame {
+  filter: grayscale(0.9);
+  opacity: 0.6;
+}
+.zt-swatch-cost svg {
+  width: 11px;
+  height: 11px;
+  vertical-align: -1px;
+}
+.zt-cancel-btn.zt-turn-btn {
+  background: linear-gradient(#ffe9a8, #e2b64c);
+  border-color: #6b4715;
+  color: #3b2508;
+  text-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.zt-dir-subtabs {
+  flex-wrap: wrap;
+}
+
+.zt-setup-panel .zt-segmented {
+  grid-template-columns: repeat(auto-fit, minmax(66px, 1fr));
+}
+.zt-setup-panel .zt-seg-btn {
+  padding-inline: 4px;
+}

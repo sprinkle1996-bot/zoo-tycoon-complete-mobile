@@ -11,53 +11,9 @@ import {
   saveImportedZoo,
 } from '../engine/SaveManager';
 import type { BiomeTemplate, GameState } from '../types/game';
+import { MAP_LAYOUTS } from '../world/mapLayouts';
 import { ICONS } from './Icons';
-
-interface BiomeCardSpec {
-  id: BiomeTemplate;
-  name: string;
-  subtitle: string;
-  tag: string;
-  swatchGradient: string;
-}
-
-const BIOME_TEMPLATES: readonly BiomeCardSpec[] = [
-  {
-    id: 'grassy_plains',
-    name: 'Grassy Plains',
-    subtitle: 'Classic flat emerald meadow with central fountain avenue.',
-    tag: 'Classic',
-    swatchGradient: 'linear-gradient(135deg, #689f38 0%, #4b7d26 55%, #37611b 100%)',
-  },
-  {
-    id: 'savannah_flats',
-    name: 'Savannah Flats',
-    subtitle: 'Sunlit savannah & warm dirt plains with an oasis watering hole.',
-    tag: 'Safari',
-    swatchGradient: 'linear-gradient(135deg, #d7b65b 0%, #b38938 62%, #3a8da8 100%)',
-  },
-  {
-    id: 'coastal_beach',
-    name: 'Coastal Beach',
-    subtitle: 'Golden sand shoreline & deep saltwater cove, ready for Marine Mania.',
-    tag: 'Marine Mania',
-    swatchGradient: 'linear-gradient(135deg, #e7d195 0%, #c8b074 45%, #1d6f96 100%)',
-  },
-  {
-    id: 'prehistoric_valley',
-    name: 'Prehistoric Valley',
-    subtitle: 'Lush coniferous & rainforest ridges with a stream for Dinosaur Digs.',
-    tag: 'Dinosaur Digs',
-    swatchGradient: 'linear-gradient(135deg, #2d5d34 0%, #1d4a32 58%, #3c7852 100%)',
-  },
-  {
-    id: 'arctic_tundra',
-    name: 'Arctic Tundra',
-    subtitle: 'Crisp snow plains, glacial pools, and frost-dusted pine ridges.',
-    tag: 'Ice Age',
-    swatchGradient: 'linear-gradient(135deg, #eef6fa 0%, #c1dae8 58%, #38799e 100%)',
-  },
-];
+import { cachedMapPreview, fillMapPreviews } from './mapPreview';
 
 const CASH_PRESETS = [15000, 50000, 100000, 250000, 500000] as const;
 
@@ -78,6 +34,12 @@ function formatSavedTimestamp(iso: string): string {
     hour: 'numeric',
     minute: '2-digit',
   });
+}
+
+/** Bird's-eye picture of a map; drawn after the menu is up if it isn't ready yet. */
+function mapPhoto(layout: string, name: string): string {
+  const src = cachedMapPreview(layout);
+  return `<img data-map="${layout}" ${src ? `src="${src}"` : ''} alt="Map of ${name}" width="256" height="150" />`;
 }
 
 export class MenuController {
@@ -123,6 +85,7 @@ export class MenuController {
         if (activeId === 'ff-zoo-name' || activeId === 'ff-cash-slider') return;
       }
       this.render(state);
+      if (state.appView === 'FREEFORM_SETUP' || state.appView === 'SCENARIO_SELECT') fillMapPreviews(this.root);
     });
   }
 
@@ -217,7 +180,7 @@ export class MenuController {
         break;
       }
       case 'ff-size':
-        this.draft.mapSize = Number(target.dataset.val) as 40 | 60 | 80;
+        this.draft.mapSize = Number(target.dataset.val) as SandboxOptions['mapSize'];
         this.render(this.store.getState());
         break;
       case 'ff-biome':
@@ -440,6 +403,7 @@ export class MenuController {
                     { size: 40, name: 'Small', dim: '40×40' },
                     { size: 60, name: 'Medium', dim: '60×60' },
                     { size: 80, name: 'Large', dim: '80×80' },
+                    { size: 100, name: 'Huge', dim: '100×100' },
                   ] as const
                 )
                   .map(
@@ -463,9 +427,9 @@ export class MenuController {
             </div>
 
             <div class="zt-setup-panel zt-span-full">
-              <span class="zt-setup-label">Map Type / Biome Template</span>
-              <div class="zt-biome-grid" role="radiogroup" aria-label="Biome Template">
-                ${BIOME_TEMPLATES.map(
+              <span class="zt-setup-label">Map</span>
+              <div class="zt-biome-grid" role="radiogroup" aria-label="Map">
+                ${MAP_LAYOUTS.map(
                   (b) => `
                   <button
                     type="button"
@@ -476,7 +440,8 @@ export class MenuController {
                     aria-checked="${d.biome === b.id}"
                     role="radio"
                   >
-                    <div class="zt-biome-swatch" style="background:${b.swatchGradient};">
+                    <div class="zt-biome-swatch zt-map-photo">
+                      ${mapPhoto(b.id, b.name)}
                       <span class="zt-biome-tag">${b.tag}</span>
                       ${d.biome === b.id ? `<span class="zt-biome-check">${ICONS.check}</span>` : ''}
                     </div>
@@ -683,6 +648,7 @@ export class MenuController {
                       <span class="zt-pack-chip ${packClass}">${packLabel}</span>
                     </div>
 
+                    <div class="zt-map-photo zt-scen-photo">${mapPhoto(sc.layout ?? sc.id, sc.title)}</div>
                     <h3 class="zt-scen-title">${sc.title}</h3>
                     <p class="zt-scen-desc">${sc.description}</p>
 

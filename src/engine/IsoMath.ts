@@ -6,7 +6,7 @@ export const TILE_H = 32;
 export const HALF_W = TILE_W / 2;
 export const HALF_H = TILE_H / 2;
 export const ELEV_STEP = 12;
-export const MAX_ELEVATION = 8;
+export const MAX_ELEVATION = 12;
 export const MIN_ELEVATION = -4;
 
 const EDGE_ORDER: readonly CardinalEdge[] = ['n', 'e', 's', 'w'];
