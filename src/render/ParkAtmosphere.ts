@@ -1,6 +1,5 @@
 import type { TileData } from '../types/grid';
 
-const HALF_W = 32;
 const HALF_H = 16;
 
 /** Light tint per month. Kept faint: it should read as weather, not a filter. */
@@ -82,24 +81,11 @@ export class ParkAtmosphere {
     this.cloud = canvas;
   }
 
-  /** Broad light and dark drifts across lawns, so open ground doesn't look like one repeated tile. */
+  /** Scattered wildflowers and grass tufts. */
   drawGroundVariation(ctx: CanvasRenderingContext2D, tile: TileData, pos: { x: number; y: number }): void {
     if (tile.path) return;
     if (tile.terrain !== 'grass' && tile.terrain !== 'savannah') return;
     const { x, y } = tile;
-    const wave = Math.sin(x * 0.41 + y * 0.17) + Math.sin(y * 0.37 - x * 0.13 + 1.7) + Math.sin((x + y) * 0.71) * 0.5;
-    const strength = Math.round(Math.max(-1, Math.min(1, wave / 2)) * 3) / 3;
-    if (strength !== 0) {
-      ctx.fillStyle = strength > 0 ? `rgba(226, 232, 120, ${strength * 0.13})` : `rgba(18, 44, 12, ${-strength * 0.17})`;
-      ctx.beginPath();
-      ctx.moveTo(pos.x, pos.y);
-      ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H);
-      ctx.lineTo(pos.x, pos.y + HALF_H * 2);
-      ctx.lineTo(pos.x - HALF_W, pos.y + HALF_H);
-      ctx.closePath();
-      ctx.fill();
-    }
-
     const h = tileHash(x, y);
     const roll = h % 100;
     const dx = ((h >>> 8) % 18) - 9;

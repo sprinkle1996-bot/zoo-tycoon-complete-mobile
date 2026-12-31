@@ -201,6 +201,7 @@ export class HudController {
   private showOverviewModal = false;
   private showMessageList = false;
   private mapToolsOpen = false;
+  private guideHidden = false;
   private pressing = false;
   private renderQueued = false;
   private lastHtml = '';
@@ -521,6 +522,7 @@ export class HudController {
         ${this.renderOverlapPicker(state)}
         ${this.renderInspector(state)}
         ${this.renderActiveToolOrConfirmPill(state)}
+        ${this.renderGuide(state)}
         ${this.renderBottomDock(state)}
       </div>
       ${modalHtml}
@@ -751,6 +753,40 @@ export class HudController {
             <button type="button" id="btn-confirm-modal-cancel" class="zt-action-btn secondary" data-action="confirm-modal-cancel">Keep Fence</button>
           </div>
         </div>
+      </div>
+    `;
+  }
+
+  /** The single most useful thing to do next, or null when the zoo is in good shape. */
+  private nextStep(state: GameState): { text: string; button: string; step: string; id?: string } | null {
+    const { exhibits, animals, staff, buildings } = this.store;
+    if (exhibits.length === 0) return { text: 'Fence in a home for your first animals.', button: 'Fences', step: 'fences' };
+    if (animals.length === 0) return { text: 'Your exhibit is ready. Choose who moves in.', button: 'Animals', step: 'animals' };
+    if (!staff.some((s) => s.role !== 'maintenance' && s.role !== 'tour_guide')) {
+      return { text: 'Animals need feeding. Hire a zookeeper.', button: 'Staff', step: 'staff' };
+    }
+    if (!buildings.some((b) => b.buildingId === 'restroom')) {
+      return { text: 'Guests will need a restroom near the path.', button: 'Buildings', step: 'buildings' };
+    }
+    if (state.metrics.guestCount >= 15 && !staff.some((s) => s.role === 'maintenance')) {
+      return { text: 'Litter is piling up. Hire a maintenance worker.', button: 'Staff', step: 'staff' };
+    }
+    const poor = exhibits.filter((e) => e.animalIds.length > 0).sort((a, b) => a.overallSuitability - b.overallSuitability)[0];
+    if (poor && poor.overallSuitability < 60) {
+      return { text: `${poor.name} doesn't suit its animals yet.`, button: 'See why', step: 'exhibit', id: poor.id };
+    }
+    return null;
+  }
+
+  private renderGuide(state: GameState): string {
+    if (this.guideHidden || state.activeDock || state.inspector || state.pendingPlacement || state.activeTool.kind !== 'pan') return '';
+    const next = this.nextStep(state);
+    if (!next) return '';
+    return `
+      <div class="zt-guide" id="zt-guide" role="status">
+        <span class="zt-guide-text">${escapeHtml(next.text)}</span>
+        <button type="button" id="btn-guide-go" class="zt-guide-go" data-action="guide-go" data-step="${next.step}" data-id="${next.id ?? ''}">${next.button}</button>
+        <button type="button" id="btn-guide-hide" class="zt-guide-hide" data-action="guide-hide" aria-label="Hide suggestions">${ICONS.close}</button>
       </div>
     `;
   }
@@ -3275,6 +3311,17 @@ export class HudController {
       case 'set-speed':
         this.store.setSpeed(Number(target.dataset.speed) as GameSpeed);
         break;
+      case 'guide-hide':
+        this.guideHidden = true;
+        this.render(this.store.getState());
+        break;
+      case 'guide-go': {
+        const step = target.dataset.step;
+        if (step === 'fences') this.store.setExhibitTab('fences');
+        else if (step === 'exhibit') this.store.setInspector({ kind: 'exhibit', exhibitId: target.dataset.id ?? '' });
+        else this.store.setActiveDock(step as DockCategory);
+        break;
+      }
       case 'toggle-map-tools':
         this.mapToolsOpen = !this.mapToolsOpen;
         this.render(this.store.getState());
@@ -3588,6 +3635,10 @@ export class HudController {
     if (list.length === 0) {
       return `<div class="zt-phase-banner">No species match "${escapeHtml(q || biomeFilter)}"${filterEx ? ` in ${escapeHtml(filterEx.name)}` : ''}.</div>`;
     }
+
+    // What can be adopted now comes first
+    const open = new Map(list.map((a) => [a.id, this.store.getAnimalUnlock(a.id).unlocked]));
+    list = [...list].sort((a, b) => Number(open.get(b.id)) - Number(open.get(a.id)));
 
     return list
       .map((a) => {

@@ -662,7 +662,7 @@ export class GameStore {
       research: createDefaultResearchState(),
       triggeredEasterEggs: [],
       animalFilterExhibitId: null,
-      activeDock: 'exhibits',
+      activeDock: null,
       constructionTab: 'terrain',
       exhibitTab: sc.pack === 'marineMania' && enabledPacks.marineMania ? 'tanks' : 'fences',
       animalPackTab: defaultPackTab,
@@ -1630,6 +1630,11 @@ export class GameStore {
     if (this.state.activeDock !== 'animals') {
       this.state.animalFilterExhibitId = null;
     }
+    // Opening another drawer puts the last tool away, so a stray tap can't build with it
+    if (dock !== null && dock !== 'bulldoze') {
+      this.state.activeTool = { kind: 'pan' };
+      this.state.pendingPlacement = null;
+    }
     if (dock === 'bulldoze') {
       this.state.activeTool = { kind: 'bulldoze', brushSize: 1 };
       this.state.pendingPlacement = null;
@@ -1798,6 +1803,7 @@ export class GameStore {
       this.state.inspector = null;
     }
     this.emit();
+    this.suggestPlacement();
   }
 
   setBrushSize(size: BrushSize): void {
@@ -2322,6 +2328,64 @@ export class GameStore {
     this.setInspector({ kind: 'tile', coord });
   }
 
+  /** Shifts a preset pen a few tiles, if needed, so it doesn't fence off paths, shops or another exhibit. */
+  private nearestClearPlot(sx: number, sy: number, size: number): TileCoord {
+    const built = new Set(this.buildings.map((b) => `${b.x},${b.y}`));
+    const isClear = (x0: number, y0: number): boolean => {
+      for (let y = y0; y < y0 + size; y++) {
+        for (let x = x0; x < x0 + size; x++) {
+          const t = this.map.getTile(x, y);
+          if (!t || t.isLocked || t.isExterior || t.path || t.exhibitId || built.has(`${x},${y}`)) return false;
+        }
+      }
+      return true;
+    };
+    let best: TileCoord = { x: sx, y: sy };
+    let bestDist = Infinity;
+    const reach = 9;
+    for (let dy = -reach; dy <= reach; dy++) {
+      for (let dx = -reach; dx <= reach; dx++) {
+        const dist = dx * dx + dy * dy;
+        if (dist < bestDist && isClear(sx + dx, sy + dy)) {
+          bestDist = dist;
+          best = { x: sx + dx, y: sy + dy };
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Lines up a spot straight away when there is an obvious one, so placing takes a single tap. */
+  private suggestPlacement(): void {
+    const tool = this.state.activeTool;
+    if (tool.kind === 'staff') {
+      const f = this.map.fountainCenter ?? this.map.entranceCenter;
+      this.stagePlacement({ x: f.x, y: f.y + 1 });
+      return;
+    }
+    if (tool.kind !== 'animal') return;
+    const cfg = ANIMAL_CATALOG[tool.speciesId];
+    const chosen = this.exhibits.find((e) => e.id === this.state.animalFilterExhibitId);
+    const home =
+      chosen ??
+      this.exhibits.find((e) => e.animalIds.some((id) => this.animals.find((a) => a.id === id)?.speciesId === tool.speciesId)) ??
+      this.exhibits.find((e) => e.animalIds.length === 0 && e.isTank === Boolean(cfg?.requiresTank));
+    if (!home) return;
+    const cx = home.tiles.reduce((n, t) => n + t.x, 0) / home.tiles.length;
+    const cy = home.tiles.reduce((n, t) => n + t.y, 0) / home.tiles.length;
+    const spots = [...home.tiles].sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy));
+    for (const spot of spots) {
+      this.stagePlacement(spot);
+      if (this.state.pendingPlacement?.valid) {
+        // Aim a little below the exhibit so the open drawer doesn't cover it
+        this.jumpCameraToTile(spot.x + 4, spot.y + 4);
+        this.emit();
+        return;
+      }
+    }
+    this.cancelPendingPlacement();
+  }
+
   stagePlacement(coord: TileCoord, endCoord?: TileCoord): void {
     const tool = this.state.activeTool;
     const tile = this.map.getTile(coord.x, coord.y);
@@ -2358,8 +2422,8 @@ export class GameStore {
           const maxStartY = Math.max(minBound, this.map.height - 2 - size);
           const sx = Math.max(minBound, Math.min(maxStart, coord.x - Math.floor(size / 2)));
           const sy = Math.max(minBound, Math.min(maxStartY, coord.y - Math.floor(size / 2)));
-          start = { x: sx, y: sy };
-          end = { x: sx + size - 1, y: sy + size - 1 };
+          start = this.nearestClearPlot(sx, sy, size);
+          end = { x: start.x + size - 1, y: start.y + size - 1 };
         }
 
         const est = estimateFenceRectCost(this.map, start.x, start.y, end.x, end.y, tool.fenceId);
@@ -2988,6 +3052,8 @@ export class GameStore {
     this.state.confirmModal = null;
 
     if (modal.kind === 'name_exhibit') {
+      this.state.activeTool = { kind: 'pan' };
+      this.state.activeDock = null;
       if (confirm && customName && customName.trim()) {
         this.renameExhibit(modal.exhibitId, customName.trim());
         return;

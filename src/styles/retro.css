@@ -171,3 +171,52 @@
 
 #hud-root .zt-action-btn.danger, #hud-root .zt-action-btn.danger svg { color: #fff; }
 #hud-root .zt-action-btn.danger { border: 1px solid var(--rt-edge); box-shadow: var(--rt-out); }
+
+/* ---------- next-step guide ---------- */
+.zt-guide {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left));
+  padding: 6px 6px 6px 12px;
+  background: linear-gradient(180deg, #f7efd8, #e6d6ac);
+  border: 1px solid var(--rt-edge);
+  border-radius: 3px;
+  box-shadow: inset 1px 1px 0 #fffdf4, inset -2px -2px 0 rgba(120, 92, 44, 0.35), 2px 2px 0 rgba(0, 0, 0, 0.3);
+  color: #33240f;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.zt-guide-text { flex: 1 1 auto; min-width: 0; }
+#hud-root .zt-guide-go {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 14px;
+  background: linear-gradient(180deg, #6f9430, #4c6c1e);
+  border: 1px solid var(--rt-edge);
+  border-radius: 3px;
+  box-shadow: var(--rt-out);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+#hud-root .zt-guide-hide { flex: 0 0 auto; width: 40px; min-height: 44px; background: none; color: #6b5128; display: inline-flex; align-items: center; justify-content: center; }
+
+/* Notices sit above the map but never on top of an open window */
+.zt-toast-stack { z-index: 19; }
+
+/* ---------- thumb-sized controls ---------- */
+.zt-stat-pill { min-height: 44px; }
+.zt-speed-btn { min-height: 42px; }
+.zt-speed-cluster { min-height: 44px; }
+@media (max-width: 560px) {
+  .zt-stat-pill { min-height: 44px; min-width: 40px; justify-content: center; font-size: 11px; }
+  .zt-speed-btn { min-width: 30px; min-height: 42px; }
+  .zt-top-btn { min-width: 42px; }
+}
+.zt-biome-pill, .zt-animal-search-input, .zt-sex-btn { border-radius: 3px !important; min-height: 40px; }
+.zt-biome-pill { background: var(--rt-btn); border: 1px solid var(--rt-edge); box-shadow: var(--rt-out); color: var(--zt-text-light); }
+.zt-biome-pill.active { background: var(--rt-btn-on); color: #2b1d0e; }
+/* The open drawer already offers these sizes */
+.zt-bottom-zone:has(#drawer-preset-6) .zt-active-pill .zt-preset-group { display: none; }

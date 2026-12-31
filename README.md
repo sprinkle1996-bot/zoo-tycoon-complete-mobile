@@ -17,6 +17,10 @@ A faithful, 100% browser-based clone of *Zoo Tycoon: Complete Collection* (2003)
 - **Park atmosphere:** wildflowers, lawn variation, cloud shadows and a light seasonal tint (`src/render/ParkAtmosphere.ts`), plus generated music, birdsong, crowd noise and animal calls.
 - Winning a scenario no longer stops time: choose **Keep Playing**.
 
+- **Pre-rendered 3D sprites:** all 120 species, guests, staff, trees and rocks are small 3D models (`src/render/animalModels.ts`, `personModels.ts`, `sceneryModels.ts`) rendered to shaded sprites in the browser by `src/render/model3d.ts`, with four facings, walk cycles, grazing and sleeping poses.
+- **Seamless ground:** terrain texture continues from tile to tile (`src/render/groundTexture.ts`).
+- **Made for thumbs:** a next-step guide, pens that avoid paths and shops, animals and staff lined up for a single confirm, and larger buttons.
+
 The scenarios, artwork, interface and music added here are original to this project.
 
 ## Quick Start

@@ -1,21 +1,19 @@
+import { WALK_FRAMES } from './animalModels';
+import { modelSprites } from './ModelSprites';
+import { PERSON_FRAMES } from './personModels';
 import { ANIMAL_CATALOG } from '../data/catalog';
 import { HALF_H, mapToViewFloat, tileToWorld } from '../engine/IsoMath';
 import type { TileMap } from '../engine/TileMap';
-import type { SpriteCache } from '../renderer/SpriteCache';
 import type { AnimalEntity, GuestEntity, StaffEntity } from '../types/entities';
 import type { MapRotation } from '../types/game';
 import {
   SpriteFactory,
   type EmoteKind,
-  type FacingVertical,
-  type GuestArchetype,
   type HeldPropKind,
 } from './SpriteFactory';
 
 export type IsoFacing4 = 'NE' | 'NW' | 'SE' | 'SW';
 
-const GUEST_PANTS_PALETTE = ['#31435c', '#4b5563', '#5c4b36', '#2c3d4f', '#6b5c4a', '#3c4d3e'];
-const GUEST_HAIR_PALETTE = ['#2b1e14', '#5c3c1e', '#a87c3e', '#1c1c1e', '#8c4327', '#7a7570'];
 
 /**
  * Computes classic 4-directional isometric facing (NE, NW, SE, SW) from a map-space velocity
@@ -50,16 +48,6 @@ export function resolveIsoFacing4(
   return sx >= 0 ? 'NE' : 'NW';
 }
 
-export function facingToVerticalAndMirror(dir: IsoFacing4): {
-  vertical: FacingVertical;
-  mirrorX: boolean;
-} {
-  if (dir === 'SE') return { vertical: 'front', mirrorX: false };
-  if (dir === 'SW') return { vertical: 'front', mirrorX: true };
-  if (dir === 'NE') return { vertical: 'back', mirrorX: false };
-  return { vertical: 'back', mirrorX: true };
-}
-
 function hashString(str: string): number {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
@@ -67,13 +55,6 @@ function hashString(str: string): number {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
-}
-
-export function getGuestArchetype(g: GuestEntity): GuestArchetype {
-  if (g.ageGroup === 'Child') return 'child';
-  if (g.gender === 'F') return 'woman';
-  if (g.gender === 'M') return 'man';
-  return hashString(g.id) % 2 === 0 ? 'man' : 'woman';
 }
 
 export function getGuestHeldProp(g: GuestEntity): HeldPropKind {
@@ -171,53 +152,37 @@ export class CharacterSpriteRenderer {
     }
 
     const h = hashString(guest.id);
-    const archetype = getGuestArchetype(guest);
-    const pantsColor = guest.pantsColor ?? GUEST_PANTS_PALETTE[h % GUEST_PANTS_PALETTE.length];
-    const hairColor = guest.hairColor ?? GUEST_HAIR_PALETTE[(h >> 4) % GUEST_HAIR_PALETTE.length];
-    const hasHat = h % 3 === 0 ? guest.hatColor : null;
-
+    const child = guest.ageGroup === 'Child';
     const dx = guest.targetX - guest.x;
     const dy = guest.targetY - guest.y;
     const moving = Math.hypot(dx, dy) > 0.04;
     const dir = resolveIsoFacing4(dx, dy, rot, guest.facingDir ?? 'SE');
-    const { vertical, mirrorX } = facingToVerticalAndMirror(dir);
-    const frame = moving ? Math.floor(timeMs * 0.0085 + (h % 7)) % 4 : 0;
+    const frame = moving ? Math.floor(modelSprites.time * 0.011 + (h % 7)) % PERSON_FRAMES : -1;
 
-    // Soft elliptical ground shadow directly beneath feet
-    const shadowRx = archetype === 'child' ? 5.2 : 6.6;
-    this.drawSoftGroundShadow(ctx, cx + 2.5, footY + 1.2, shadowRx, shadowRx * 0.44, 0.3);
+    this.drawSoftGroundShadow(ctx, cx + 2.5, footY + 0.6, child ? 5 : 6.6, child ? 2.2 : 2.9, 0.3);
+    const sprite = modelSprites.guest(guest, dir, frame);
+    if (sprite) modelSprites.draw(ctx, sprite, cx, footY);
 
-    const sprite = this.factory.getGuestSprite(
-      archetype,
-      guest.shirtColor,
-      pantsColor,
-      hairColor,
-      hasHat,
-      vertical,
-      frame,
-    );
-
-    ctx.save();
-    ctx.translate(cx, footY);
-    if (mirrorX) ctx.scale(-1, 1);
-    ctx.drawImage(sprite, -sprite.width * 0.5, -sprite.height + 4);
-
-    // Draw held purchased prop (balloon, burger, drink, gift bag)
+    // Whatever they last bought, held on the near side
     const propKind = getGuestHeldProp(guest);
     const propSprite = this.factory.getPropSprite(propKind);
     if (propSprite) {
+      const side = dir === 'SE' || dir === 'NE' ? 1 : -1;
+      const lift = child ? 0.72 : 1;
+      ctx.save();
+      ctx.translate(cx, footY);
+      ctx.scale(side, 1);
       if (propKind === 'balloon') {
-        const sway = Math.sin(timeMs * 0.005 + h) * 1.5;
-        ctx.drawImage(propSprite, 3 + sway, -42);
+        ctx.drawImage(propSprite, 3 + Math.sin(modelSprites.time * 0.005 + h) * 1.5, -44 * lift);
       } else {
-        ctx.drawImage(propSprite, 3, -21);
+        ctx.drawImage(propSprite, 3, -20 * lift);
       }
+      ctx.restore();
     }
-    ctx.restore();
 
     const emote = resolveGuestEmote(guest);
     if (emote) {
-      this.drawEmoteBubble(ctx, cx, footY - (archetype === 'child' ? 28 : 34), emote, timeMs, h % 19);
+      this.drawEmoteBubble(ctx, cx, footY - (child ? 26 : 35), emote, timeMs, h % 19);
     }
   }
 
@@ -245,17 +210,11 @@ export class CharacterSpriteRenderer {
     const dy = staff.targetY - staff.y;
     const moving = Math.hypot(dx, dy) > 0.04;
     const dir = resolveIsoFacing4(dx, dy, rot, staff.facingDir ?? 'SE');
-    const { vertical, mirrorX } = facingToVerticalAndMirror(dir);
-    const frame = moving ? Math.floor(timeMs * 0.0095 + (h % 5)) % 4 : 0;
+    const frame = moving ? Math.floor(modelSprites.time * 0.011 + (h % 5)) % PERSON_FRAMES : -1;
 
-    this.drawSoftGroundShadow(ctx, cx + 2.8, footY + 1.2, 7.4, 3.3, 0.32);
-
-    const sprite = this.factory.getStaffSprite(staff.role, vertical, frame);
-    ctx.save();
-    ctx.translate(cx, footY);
-    if (mirrorX) ctx.scale(-1, 1);
-    ctx.drawImage(sprite, -sprite.width * 0.5, -sprite.height + 4);
-    ctx.restore();
+    this.drawSoftGroundShadow(ctx, cx + 2.8, footY + 0.6, 7.2, 3.1, 0.32);
+    const sprite = modelSprites.staff(staff.role, dir, frame);
+    if (sprite) modelSprites.draw(ctx, sprite, cx, footY);
 
     // Subtle DRT urgent badge when Scientist is actively pursuing an escaped dinosaur
     if (staff.role === 'scientist' && staff.status.startsWith('DRT')) {
@@ -272,7 +231,7 @@ export class CharacterSpriteRenderer {
     timeMs: number,
     isSelected: boolean,
     inLiveShow: boolean,
-    sprites: SpriteCache,
+    eggSprite: HTMLCanvasElement,
     drawSelectionRing: (ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, t: number) => void,
   ): void {
     const v = mapToViewFloat(animal.x, animal.y, map.width, map.height, rot);
@@ -286,7 +245,7 @@ export class CharacterSpriteRenderer {
 
     if (animal.isEgg) {
       this.drawSoftGroundShadow(ctx, cx + 4, footY + 1.5, 9, 4.2, 0.28);
-      const eggSp = sprites.dinoEggSprite;
+      const eggSp = eggSprite;
       ctx.drawImage(eggSp, cx - eggSp.width * 0.5, footY - eggSp.height + 10);
       ctx.fillStyle = 'rgba(20, 32, 22, 0.78)';
       ctx.fillRect(cx - 14, pos.y - 12, 28, 5);
@@ -296,7 +255,6 @@ export class CharacterSpriteRenderer {
     }
 
     const cfg = ANIMAL_CATALOG[animal.speciesId];
-    const sprite = sprites.getAnimalSprite(animal.speciesId);
     const h = hashString(animal.id);
 
     // Baby animals render at exact 0.6x scale!
@@ -312,8 +270,6 @@ export class CharacterSpriteRenderer {
       rot,
       animal.facingDir ?? (animal.facingLeft ? 'SW' : 'SE'),
     );
-    const { vertical, mirrorX } = facingToVerticalAndMirror(dir);
-
     // State-based animations
     const isSleeping = animal.aiState === 'Sleeping';
     const isGrazing = animal.aiState === 'Eating' || animal.aiState === 'Drinking';
@@ -321,36 +277,22 @@ export class CharacterSpriteRenderer {
     const isAgitated = animal.aiState === 'Angry' || animal.isEscaped;
 
     const leap = inLiveShow ? Math.abs(Math.sin(timeMs * 0.009 + animal.x)) * 18 : 0;
-    const walkFrame = moving ? Math.floor(timeMs * 0.008 + (h % 7)) % 4 : 0;
-    const strideBob =
-      inLiveShow
-        ? -leap
-        : isSleeping
-          ? 2.2
-          : isGrazing
-            ? Math.abs(Math.sin(timeMs * 0.0055 + h)) * 1.6
-            : isSwimming
-              ? Math.sin(timeMs * 0.0045 + h) * 2.2
-              : walkFrame === 1 || walkFrame === 3
-                ? -1.6
-                : 0;
-    const strideTilt =
-      isAgitated
-        ? Math.sin(timeMs * 0.028 + h) * 0.1
-        : isGrazing
-          ? 0.07 * Math.sin(timeMs * 0.0055 + h)
-          : moving
-            ? (walkFrame === 1 ? 0.045 : walkFrame === 3 ? -0.045 : 0)
-            : 0;
+    const swimming = isSwimming && !isSleeping;
+    const walkFrame = moving || swimming ? Math.floor(modelSprites.time * (swimming ? 0.006 : 0.01) + (h % 7)) % WALK_FRAMES : -1;
+    const pose = isSleeping ? 'sleep' : isGrazing && !moving ? 'graze' : 'walk';
+    const strideBob = inLiveShow ? -leap : swimming ? Math.sin(modelSprites.time * 0.0045 + h) * 1.8 : 0;
+    const strideTilt = isAgitated ? Math.sin(modelSprites.time * 0.02 + h) * 0.045 : 0;
+    const sprite = modelSprites.animal(animal.speciesId, pose, dir, isSleeping ? -1 : walkFrame);
+    const reach = sprite ? Math.max(8, Math.min(30, sprite.w * 0.3)) : 14;
 
     // Soft elliptical ground shadow (shrinks when leaping during marine shows)
     const leapFactor = Math.max(0.55, 1 - leap / 38);
     this.drawSoftGroundShadow(
       ctx,
-      cx + 5 * baseScale,
-      footY + 2,
-      14 * baseScale * leapFactor,
-      6.2 * baseScale * leapFactor,
+      cx + 4 * baseScale,
+      footY + 1,
+      reach * baseScale * leapFactor,
+      reach * 0.46 * baseScale * leapFactor,
       0.26 * leapFactor,
     );
 
@@ -370,15 +312,7 @@ export class CharacterSpriteRenderer {
     ctx.save();
     ctx.translate(cx, footY + strideBob);
     if (strideTilt !== 0) ctx.rotate(strideTilt);
-    const sx = mirrorX ? -baseScale : baseScale;
-    const sy = isSleeping ? baseScale * 0.78 : baseScale;
-    ctx.scale(sx, sy);
-
-    // Subtle back-3/4 depth contrast when animal walks away (NE / NW)
-    if (vertical === 'back') {
-      ctx.filter = 'brightness(0.91)';
-    }
-    ctx.drawImage(sprite, -sprite.width * 0.5, -sprite.height + 11);
+    if (sprite) modelSprites.draw(ctx, sprite, 0, 0, baseScale);
     ctx.restore();
 
     if (inLiveShow && leap > 6) {
@@ -391,7 +325,7 @@ export class CharacterSpriteRenderer {
 
     const emote = resolveAnimalEmote(animal);
     if (emote) {
-      this.drawEmoteBubble(ctx, cx, footY - 30 * baseScale, emote, timeMs, h % 23);
+      this.drawEmoteBubble(ctx, cx, footY - (sprite ? Math.min(62, sprite.ay + 3) : 30) * baseScale, emote, timeMs, h % 23);
     }
   }
 }

@@ -20,6 +20,7 @@ import {
 import type { TileMap } from '../engine/TileMap';
 import { CharacterSpriteRenderer } from '../render/CharacterSprite';
 import { EnvironmentRenderer } from '../render/EnvironmentRenderer';
+import { modelSprites } from '../render/ModelSprites';
 import { ParkAtmosphere } from '../render/ParkAtmosphere';
 import { SpriteFactory } from '../render/SpriteFactory';
 import type {
@@ -151,6 +152,7 @@ export class IsoRenderer {
     // Crisp retro pixel-art edges (nearest-neighbor equivalent)
     ctx.imageSmoothingEnabled = false;
 
+    modelSprites.beginFrame(timeMs, state.speed, camera.zoom * this.dpr);
     this.drawMapBaseSkirt(ctx, viewW, viewH);
 
     const bounds = getVisibleTileBounds(camera, vw, vh, viewW, viewH, visualAngle);
@@ -253,6 +255,8 @@ export class IsoRenderer {
           map,
           tile,
           pos,
+          vx,
+          vy,
           rot,
           showTileGrid,
           shimmerPhase,
@@ -293,6 +297,11 @@ export class IsoRenderer {
               const rx = scCfg.kind === 'shelter' ? 22 : scCfg.kind === 'foliage' ? 17 : 12;
               const ry = scCfg.kind === 'shelter' ? 10.5 : scCfg.kind === 'foliage' ? 8 : 5.5;
               this.drawIsoDropShadow(ctx, pos.x + 8, pos.y + HALF_H + 3, rx, ry, 0.25);
+            }
+            const model = modelSprites.sceneryItem(s.sceneryId);
+            if (model) {
+              this.envRenderer.drawModelScenery(ctx, model, pos, x, y, scCfg?.kind === 'foliage', timeMs);
+              continue;
             }
             const sp = this.sprites.getScenerySprite(s.sceneryId);
             this.envRenderer.drawSceneryWithSway(
@@ -346,7 +355,7 @@ export class IsoRenderer {
                     timeMs,
                     selected,
                     inLiveShow,
-                    this.sprites,
+                    this.sprites.dinoEggSprite,
                     this.drawSelectionRing,
                   ),
               });
@@ -539,6 +548,8 @@ export class IsoRenderer {
     map: TileMap,
     tile: TileData,
     pos: { x: number; y: number },
+    viewX: number,
+    viewY: number,
     rot: MapRotation,
     showGrid: boolean,
     shimmerPhase: number,
@@ -556,8 +567,10 @@ export class IsoRenderer {
     this.envRenderer.drawElevationSlopes(ctx, map, tile, pos, rot, cfg);
 
     // Draw seamless bleed-padded terrain sprite (-1px offset compensates for 1px bleed)
-    const terrainSprite = this.sprites.getTerrainSprite(tile.terrain, tile.variant);
-    ctx.drawImage(terrainSprite, pos.x - HALF_W - 1, pos.y - 1);
+    // Paths cover their whole tile; drawing grass beneath them would leave green seams
+    if (!tile.path) {
+      ctx.drawImage(this.sprites.getGroundTile(tile.terrain, viewX, viewY), pos.x - HALF_W - 1, pos.y - 1);
+    }
 
     this.atmosphere.drawGroundVariation(ctx, tile, pos);
 
@@ -1210,19 +1223,24 @@ export class IsoRenderer {
     ctx.globalAlpha = 0.78 + 0.14 * Math.sin(timeMs * 0.008);
     if (p.kind === 'animal') {
       const cfg = ANIMAL_CATALOG[p.itemId as keyof typeof ANIMAL_CATALOG];
-      const sp = cfg?.hatchedFromEgg
-        ? this.sprites.dinoEggSprite
-        : this.sprites.getAnimalSprite(p.itemId);
-      ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + HALF_H - sp.height + 11);
+      if (cfg?.hatchedFromEgg) {
+        const sp = this.sprites.dinoEggSprite;
+        ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + HALF_H - sp.height + 11);
+      } else {
+        const sp = modelSprites.animal(p.itemId, 'walk', 'SE', -1, true);
+        if (sp) modelSprites.draw(ctx, sp, pos.x, pos.y + HALF_H);
+      }
     } else if (p.kind === 'scenery') {
+      const model = modelSprites.sceneryItem(p.itemId as SceneryId);
       const sp = this.sprites.getScenerySprite(p.itemId as SceneryId);
-      ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
+      if (model) modelSprites.draw(ctx, model, pos.x, pos.y + HALF_H);
+      else ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
     } else if (p.kind === 'building') {
       const sp = this.sprites.getBuildingSprite(p.itemId as BuildingId);
       ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + TILE_H - sp.height + 9);
     } else if (p.kind === 'staff') {
-      const sp = this.spriteFactory.getStaffSprite(p.itemId as StaffRole, 'front', 0);
-      ctx.drawImage(sp, pos.x - sp.width * 0.5, pos.y + HALF_H - sp.height + 4);
+      const sp = modelSprites.staff(p.itemId as StaffRole, 'SE', -1, true);
+      if (sp) modelSprites.draw(ctx, sp, pos.x, pos.y + HALF_H);
     }
     ctx.restore();
 

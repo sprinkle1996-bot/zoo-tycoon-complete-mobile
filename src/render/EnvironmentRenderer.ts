@@ -1,3 +1,5 @@
+import type { Sprite } from './model3d';
+import { modelSprites } from './ModelSprites';
 import { TERRAIN_MAP } from '../data/terrain';
 import { edgeNeighborDelta, ELEV_STEP, HALF_H, HALF_W, TILE_H, viewEdgeToMapEdge } from '../engine/IsoMath';
 import type { TileMap } from '../engine/TileMap';
@@ -407,6 +409,24 @@ export class EnvironmentRenderer {
     // Horizontal shear keeps trunk base firmly planted while canopy sways gently
     ctx.transform(1, 0, sway, 1, 0, 0);
     ctx.drawImage(sp, -sp.width * 0.5, -sp.height);
+    ctx.restore();
+  }
+
+  /** Plants vary a little in size from tile to tile and lean with the wind; rocks stay put. */
+  drawModelScenery(
+    ctx: CanvasRenderingContext2D,
+    sprite: Sprite,
+    pos: { x: number; y: number },
+    tileX: number,
+    tileY: number,
+    isFoliage: boolean,
+    timeMs: number,
+  ): void {
+    const scale = 0.94 + (((tileX * 73 + tileY * 151) >>> 0) % 7) * 0.045;
+    ctx.save();
+    ctx.translate(pos.x, pos.y + HALF_H + 3);
+    if (isFoliage) ctx.transform(1, 0, computeFoliageSway(tileX, tileY, timeMs) * 0.7, 1, 0, 0);
+    modelSprites.draw(ctx, sprite, 0, 0, scale);
     ctx.restore();
   }
 
