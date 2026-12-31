@@ -1,0 +1,173 @@
+/*
+ * Timber & brass skin: square corners, hard bevels, no blur or glow.
+ * Loaded last, so it re-tones the shared tokens and overrides the shapes set in hud.css and menus.css.
+ */
+:root {
+  --zt-forest-950: #17120c;
+  --zt-forest-900: #241b12;
+  --zt-forest-850: #2e2318;
+  --zt-forest-800: #3a2c1d;
+  --zt-forest-700: #523f29;
+  --zt-forest-600: #6a5236;
+
+  --zt-olive-border: #a3814f;
+  --zt-well-bg: #21190f;
+  --zt-well-border-dark: #120d07;
+  --zt-well-border-light: #86693f;
+  --zt-panel-grad: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.13) 0 1px, transparent 1px 7px), linear-gradient(180deg, #674e32, #4a3722);
+  --zt-panel-dark-grad: linear-gradient(180deg, #4e3b26, #35281a);
+
+  --zt-brass-700: #7d5f2e;
+  --zt-brass-600: #a3814f;
+  --zt-brass-500: #c49d58;
+  --zt-brass-400: #e2bd70;
+  --zt-brass-300: #f6e0a6;
+  --zt-text-muted: #dccdb2;
+
+  --zt-font-display: 'Trebuchet MS', 'Lucida Grande', Verdana, sans-serif;
+  --zt-font-ui: Verdana, 'Trebuchet MS', Geneva, sans-serif;
+
+  --zt-radius-sm: 2px;
+  --zt-radius-md: 3px;
+  --zt-radius-lg: 4px;
+
+  --rt-out: inset 2px 2px 0 rgba(255, 226, 168, 0.34), inset -2px -2px 0 rgba(0, 0, 0, 0.42);
+  --rt-in: inset 2px 2px 0 rgba(0, 0, 0, 0.5), inset -1px -1px 0 rgba(255, 226, 168, 0.2);
+  --rt-btn: linear-gradient(180deg, #7b5e3c, #5b442a);
+  --rt-btn-on: linear-gradient(180deg, #f0cf85, #cda256);
+  --rt-edge: #1d140b;
+  --zt-bevel-out: var(--rt-out);
+  --zt-bevel-in: var(--rt-in);
+}
+
+/* ---------- shared shapes ---------- */
+.zt-stat-pill, .zt-top-btn, .zt-map-btn, .zt-speed-cluster, .zt-speed-btn, .zt-message-ticker,
+.zt-active-pill, .zt-subtab, .zt-preset-btn, .zt-brush-btn, .zt-swatch-card, .zt-drawer-collapse,
+.zt-modal, .zt-modal-tab, .zt-action-btn, .zt-mini-btn, .zt-inspector, .zt-inspector-tab,
+.zt-inspector-close, .zt-overview-card, .zt-info-tile, .zt-obj-row, .zt-scenario-card, .zt-pill-header,
+.zt-toast, .zt-minimap-shell, .zt-minimap-canvas, .zt-palette-strip, .zt-sprite-frame, .zt-badge,
+.zt-meter-bar, .zt-meter-fill, .zt-progress-track, .zt-progress-fill, .zt-message-list-panel,
+.zt-plaque-btn, .zt-plaque-icon, .zt-title-crest, .zt-logo-ribbon, .zt-pack-chip, .zt-edition-pill,
+.zt-menu-icon-btn, .zt-menu-back-icon, .zt-menu-cta, .zt-setup-panel, .zt-seg-btn, .zt-segmented,
+.zt-biome-card, .zt-cash-pill, .zt-scen-card, .zt-scen-stat, .zt-diff-badge, .zt-menu-input,
+.zt-save-slot-card, .zt-slot-btn, .zt-confirm-btn, .zt-cancel-btn, .zt-done-btn, .zt-ticker-count {
+  border-radius: 3px !important;
+}
+
+.zt-topbar, .zt-dock-shell {
+  background: var(--zt-panel-grad);
+  border-color: var(--rt-edge);
+  box-shadow: inset 0 2px 0 rgba(255, 226, 168, 0.3), inset 0 -2px 0 rgba(0, 0, 0, 0.35);
+}
+
+.zt-top-btn, .zt-map-btn, .zt-subtab, .zt-preset-btn, .zt-brush-btn, .zt-drawer-collapse,
+.zt-mini-btn.secondary, .zt-action-btn.secondary, .zt-modal-tab, .zt-inspector-tab,
+.zt-inspector-close, .zt-menu-icon-btn, .zt-menu-back-icon, .zt-seg-btn, .zt-cash-pill,
+.zt-menu-cta.secondary, .zt-swatch-card, .zt-scenario-card {
+  background: var(--rt-btn);
+  border: 1px solid var(--rt-edge);
+  box-shadow: var(--rt-out);
+  color: var(--zt-text-light);
+}
+
+.zt-top-btn.active, .zt-map-btn.active, .zt-subtab.active, .zt-preset-btn.active, .zt-brush-btn.active,
+.zt-modal-tab.active, .zt-inspector-tab.active, .zt-seg-btn.active, .zt-cash-pill.active, .zt-speed-btn.active,
+.zt-action-btn:not(.secondary):not(.danger), .zt-mini-btn:not(.secondary):not(.danger), .zt-menu-cta.primary {
+  background: var(--rt-btn-on);
+  border: 1px solid var(--rt-edge);
+  box-shadow: var(--rt-out);
+  color: #2b1d0e;
+}
+
+.zt-seg-btn.active span, .zt-seg-btn.active strong { color: #2b1d0e; }
+
+/* Pressed-in look instead of shrinking */
+#hud-root button:active, #menu-root button:active {
+  transform: translateY(1px);
+  box-shadow: var(--rt-in);
+}
+
+.zt-swatch-card.active {
+  background: linear-gradient(180deg, #8f7044, #6d5230);
+  box-shadow: inset 0 0 0 2px var(--zt-brass-300);
+}
+
+.zt-palette-strip { background: var(--zt-well-bg); box-shadow: var(--rt-in); border: 1px solid var(--rt-edge); }
+.zt-sprite-frame { background: linear-gradient(180deg, #8fa35a, #66793b); border: 1px solid var(--rt-edge); box-shadow: var(--rt-in); }
+
+.zt-modal, .zt-inspector, .zt-active-pill, .zt-minimap-shell, .zt-message-list-panel {
+  border: 2px solid var(--rt-edge);
+  box-shadow: var(--rt-out), 3px 3px 0 rgba(0, 0, 0, 0.35);
+}
+
+.zt-modal-head h2 { font-family: var(--zt-font-display); letter-spacing: 0; }
+.zt-modal-backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(15, 11, 6, 0.55); }
+.zt-toast { box-shadow: var(--rt-out); border: 1px solid var(--rt-edge); }
+
+/* ---------- dock ---------- */
+.zt-dock-label { font-family: var(--zt-font-ui); font-size: 10px; letter-spacing: -0.02em; }
+
+/* ---------- news strip with calendar ---------- */
+.zt-ticker-wrap { gap: 4px; }
+.zt-ticker-row { display: flex; gap: 4px; align-items: stretch; pointer-events: auto; }
+.zt-ticker-row .zt-message-ticker { flex: 1 1 auto; min-width: 0; width: auto; border: 1px solid var(--rt-edge); box-shadow: var(--rt-out); }
+.zt-message-ticker, .zt-message-ticker.success { background: linear-gradient(180deg, #4f6a34, #384e24); color: #f7f4dc; }
+.zt-message-ticker.alert { background: linear-gradient(180deg, #a13a28, #742316); }
+.zt-ticker-dot, .zt-ticker-dot.success { border-radius: 0; box-shadow: none; }
+
+.zt-calendar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 78px;
+  padding: 3px 8px 5px;
+  background: linear-gradient(180deg, #f7efd8, #e6d6ac);
+  border: 1px solid var(--rt-edge);
+  border-radius: 3px;
+  box-shadow: inset 1px 1px 0 #fffdf4, inset -2px -2px 0 rgba(120, 92, 44, 0.35);
+  color: #33240f;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.zt-calendar.late { color: #9b2413; }
+.zt-calendar small { font-size: 10px; font-weight: 400; }
+.zt-calendar-bar { height: 3px; margin-top: 2px; background: rgba(80, 56, 20, 0.25); }
+.zt-calendar-bar i { display: block; height: 100%; background: #6f9430; }
+
+/* ---------- compact view tools ---------- */
+.zt-map-controls { gap: 3px; }
+.zt-map-btn { width: 44px; height: 44px; color: var(--zt-text-gold); }
+.zt-map-btn.active { color: #2b1d0e; }
+.zt-speed-btn { font-size: 9px; letter-spacing: -0.12em; }
+
+/* ---------- finance history ---------- */
+.zt-history svg { display: block; width: 100%; height: auto; background: #f4ead0; border: 1px solid var(--rt-edge); }
+.zt-history-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 11px; }
+.zt-history-key i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; }
+
+/* ---------- menus ---------- */
+.zt-menu-screen {
+  background: linear-gradient(180deg, rgba(23, 16, 8, 0.5), rgba(23, 16, 8, 0.72));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.zt-home-screen { background: linear-gradient(180deg, rgba(23, 16, 8, 0) 0%, rgba(23, 16, 8, 0.1) 40%, rgba(23, 16, 8, 0.55) 100%); }
+.zt-title-crest, .zt-setup-panel, .zt-scen-card, .zt-save-slot-card, .zt-menu-header, .zt-menu-sticky-bar {
+  background: var(--zt-panel-grad);
+  border: 2px solid var(--rt-edge);
+  box-shadow: var(--rt-out);
+}
+.zt-plaque-btn, .zt-plaque-btn.primary { border: 2px solid var(--rt-edge); box-shadow: var(--rt-out), 3px 3px 0 rgba(0, 0, 0, 0.35); }
+.zt-plaque-btn { background: var(--rt-btn); }
+.zt-plaque-btn.primary { background: var(--rt-btn-on); }
+.zt-game-logo { font-family: var(--zt-font-display); letter-spacing: 0.02em; }
+.zt-home-footer { color: #f3e6c8; text-shadow: 1px 1px 0 #000; }
+.zt-scen-card.locked { filter: saturate(0.35); opacity: 0.75; cursor: default; }
+.zt-scen-card.locked .zt-scen-launch-hint { color: var(--zt-text-muted); }
+
+#hud-root .zt-action-btn.danger, #hud-root .zt-action-btn.danger svg { color: #fff; }
+#hud-root .zt-action-btn.danger { border: 1px solid var(--rt-edge); box-shadow: var(--rt-out); }

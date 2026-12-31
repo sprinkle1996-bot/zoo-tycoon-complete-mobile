@@ -1,3 +1,4 @@
+import type { BiomeTemplate, ScenarioId } from '../types/game';
 import type { ExpansionPack } from '../types/registry';
 
 export interface ScenarioObjectiveSpec {
@@ -8,7 +9,7 @@ export interface ScenarioObjectiveSpec {
 }
 
 export interface ScenarioDefinition {
-  id: 'freeform' | 'small_zoo' | 'small_dino_zoo' | 'beach_resort_zoo';
+  id: ScenarioId;
   title: string;
   pack: 'freeform' | ExpansionPack;
   difficulty: 'Sandbox' | 'Beginner' | 'Intermediate' | 'Advanced';
@@ -20,6 +21,12 @@ export interface ScenarioDefinition {
   availableInPhase: 2 | 3;
   description: string;
   objectives: ScenarioObjectiveSpec[];
+  /** Terrain template, when the scenario has no hand-built layout of its own. */
+  layout?: BiomeTemplate;
+  zooName?: string;
+  startingLoan?: number;
+  /** Number of other scenarios that must be completed first. */
+  unlockAfter?: number;
 }
 
 export const SCENARIOS: readonly ScenarioDefinition[] = [
@@ -81,6 +88,135 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
     ],
   },
   {
+    id: 'maple_hollow',
+    title: 'Maple Hollow Reopens',
+    pack: 'base',
+    difficulty: 'Beginner',
+    mapWidth: 40,
+    mapHeight: 40,
+    startingCash: 24000,
+    startingLoan: 10000,
+    monthLimit: 14,
+    availableInPhase: 2,
+    layout: 'grassy_plains',
+    zooName: 'Maple Hollow Zoo',
+    description:
+      'The town zoo closed ten years ago and left a bank loan behind. Bring the crowds back and prove the place can pay its own way.',
+    objectives: [
+      { id: 'base_species', label: 'Exhibit 5 different species', target: 5 },
+      { id: 'guest_count', label: 'Have 35 guests in the park at once', target: 35 },
+      { id: 'monthly_profit', label: 'Finish a month $1,500 in profit', target: 1500, unit: '$' },
+    ],
+  },
+  {
+    id: 'dust_creek',
+    title: 'Dust Creek Safari',
+    pack: 'base',
+    difficulty: 'Intermediate',
+    mapWidth: 60,
+    mapHeight: 60,
+    startingCash: 38000,
+    monthLimit: 18,
+    availableInPhase: 2,
+    layout: 'savannah_flats',
+    zooName: 'Dust Creek Safari Park',
+    unlockAfter: 1,
+    description:
+      'Dry plains, one watering hole, and a long drive from the city. Guests only come this far for animals that look at home.',
+    objectives: [
+      { id: 'base_species', label: 'Exhibit 6 different species', target: 6 },
+      { id: 'animal_happiness', label: 'Reach 78% Animal Happiness', target: 78, unit: '%' },
+      { id: 'guest_count', label: 'Have 50 guests in the park at once', target: 50 },
+      { id: 'zoo_rating', label: 'Reach a 65% Zoo Rating', target: 65, unit: '%' },
+    ],
+  },
+  {
+    id: 'frostbite_point',
+    title: 'Frostbite Point',
+    pack: 'base',
+    difficulty: 'Intermediate',
+    mapWidth: 50,
+    mapHeight: 50,
+    startingCash: 34000,
+    monthLimit: 16,
+    availableInPhase: 2,
+    layout: 'arctic_tundra',
+    zooName: 'Frostbite Point Wildlife Station',
+    unlockAfter: 1,
+    description:
+      'A research outpost at the edge of the ice opens its doors to visitors. Keep cold-weather animals thriving and the walkways spotless.',
+    objectives: [
+      { id: 'tundra_species', label: 'Exhibit 3 tundra species', target: 3 },
+      { id: 'animal_happiness', label: 'Reach 80% Animal Happiness', target: 80, unit: '%' },
+      { id: 'cleanliness', label: 'Keep the park 90% clean', target: 90, unit: '%' },
+    ],
+  },
+  {
+    id: 'ember_ridge',
+    title: 'Ember Ridge',
+    pack: 'dinoDigs',
+    difficulty: 'Advanced',
+    mapWidth: 60,
+    mapHeight: 60,
+    startingCash: 60000,
+    monthLimit: 24,
+    availableInPhase: 3,
+    layout: 'prehistoric_valley',
+    zooName: 'Ember Ridge Preserve',
+    unlockAfter: 3,
+    description:
+      'The investors want giants, the insurers want zero incidents, and the fences are your problem.',
+    objectives: [
+      { id: 'dino_species', label: 'Exhibit 4 prehistoric species', target: 4 },
+      { id: 'dino_suitability', label: 'Reach 80% prehistoric exhibit suitability', target: 80, unit: '%' },
+      { id: 'zero_escapes', label: 'No animals on the loose', target: 0 },
+      { id: 'monthly_profit', label: 'Finish a month $750 in profit', target: 750, unit: '$' },
+    ],
+  },
+  {
+    id: 'harbor_lights',
+    title: 'Harbor Lights',
+    pack: 'marineMania',
+    difficulty: 'Advanced',
+    mapWidth: 60,
+    mapHeight: 60,
+    startingCash: 70000,
+    monthLimit: 24,
+    availableInPhase: 3,
+    layout: 'coastal_beach',
+    zooName: 'Harbor Lights Aquarium',
+    unlockAfter: 3,
+    description:
+      'The old fishing pier is now yours. Fill the tanks, train a show worth the ticket, and keep the water clear.',
+    objectives: [
+      { id: 'marine_species', label: 'Exhibit 4 marine species', target: 4 },
+      { id: 'show_rating', label: 'Run a show rated 75%', target: 75, unit: '%' },
+      { id: 'guest_count', label: 'Have 60 guests in the park at once', target: 60 },
+    ],
+  },
+  {
+    id: 'in_the_black',
+    title: 'In the Black',
+    pack: 'base',
+    difficulty: 'Advanced',
+    mapWidth: 60,
+    mapHeight: 60,
+    startingCash: 28000,
+    startingLoan: 25000,
+    monthLimit: 30,
+    availableInPhase: 2,
+    layout: 'grassy_plains',
+    zooName: 'Millbrook City Zoo',
+    unlockAfter: 4,
+    description:
+      'The city council hands you a maxed-out loan and thirty months. Clear the debt, build a reserve, and keep the zoo worth visiting.',
+    objectives: [
+      { id: 'loan_free', label: 'Owe the bank nothing', target: 0, unit: '$' },
+      { id: 'cash_on_hand', label: 'Hold $25,000 in cash', target: 25000, unit: '$' },
+      { id: 'zoo_rating', label: 'Reach a 70% Zoo Rating', target: 70, unit: '%' },
+    ],
+  },
+  {
     id: 'freeform',
     title: 'Freeform Sandbox',
     pack: 'freeform',
@@ -102,3 +238,7 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
 export const SCENARIO_MAP = Object.fromEntries(
   SCENARIOS.map((s) => [s.id, s]),
 ) as Record<ScenarioDefinition['id'], ScenarioDefinition>;
+
+export function isScenarioUnlocked(sc: ScenarioDefinition, completed: ReadonlySet<string>): boolean {
+  return completed.has(sc.id) || completed.size >= (sc.unlockAfter ?? 0);
+}

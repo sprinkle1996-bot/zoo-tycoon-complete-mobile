@@ -13,7 +13,7 @@ import {
   STAFF_CATALOG,
 } from '../data/catalog';
 import { PATH_LIST, PATH_MAP } from '../data/paths';
-import { SCENARIOS } from '../data/scenarios';
+import { isScenarioUnlocked, SCENARIOS } from '../data/scenarios';
 import { TERRAIN_LIST, TERRAIN_MAP } from '../data/terrain';
 import {
   CONSERVATION_CATEGORIES,
@@ -24,6 +24,7 @@ import {
   type GameStore,
 } from '../engine/GameStore';
 import {
+  getCompletedScenarios,
   downloadZooJson,
   getSavedZooSummary,
   loadFromLocalStorage,
@@ -48,6 +49,7 @@ import type {
   EnclosurePreset,
   ExhibitSubTab,
   GameSpeed,
+  MonthlyHistoryEntry,
   GameState,
   InspectorTarget,
   ProgramCategoryId,
@@ -120,6 +122,59 @@ function getAdmissionFeedback(price: number, zooRating: number): { label: string
   return { label: 'Too steep! Guests think admission is overpriced.', tone: 'danger' };
 }
 
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Bars for income and running costs, with bank balance drawn over them on its own scale. */
+function renderFinanceHistory(history: readonly MonthlyHistoryEntry[]): string {
+  if (history.length === 0) {
+    return `<p class="zt-modal-desc">Your first month is still open. Past months appear here once it closes.</p>`;
+  }
+  const W = 320;
+  const H = 130;
+  const base = 108;
+  const plot = 94;
+  const shown = history.slice(-12);
+  const slot = (W - 16) / Math.max(6, shown.length);
+  const barW = Math.min(11, slot * 0.36);
+  const peak = Math.max(1, ...shown.flatMap((h) => [h.income, h.expenses]));
+  const cashMax = Math.max(1, ...shown.map((h) => h.cash));
+  const cashMin = Math.min(0, ...shown.map((h) => h.cash));
+  const money = (n: number) => `${n < 0 ? '-' : ''}$${Math.abs(Math.round(n)).toLocaleString()}`;
+
+  const bars = shown
+    .map((h, i) => {
+      const cx = 8 + slot * (i + 0.5);
+      const inc = (Math.max(0, h.income) / peak) * plot;
+      const exp = (Math.max(0, h.expenses) / peak) * plot;
+      return `<g><title>${MONTH_NAMES[h.month - 1]}, year ${h.year}: in ${money(h.income)}, out ${money(h.expenses)}, bank ${money(h.cash)}</title>
+        <rect x="${(cx - barW - 0.5).toFixed(1)}" y="${(base - inc).toFixed(1)}" width="${barW.toFixed(1)}" height="${inc.toFixed(1)}" fill="#5c8a2a"/>
+        <rect x="${(cx + 0.5).toFixed(1)}" y="${(base - exp).toFixed(1)}" width="${barW.toFixed(1)}" height="${exp.toFixed(1)}" fill="#b4472f"/>
+        <text x="${cx.toFixed(1)}" y="122" text-anchor="middle" font-size="9" fill="#4a3517">${MONTH_NAMES[h.month - 1]}</text></g>`;
+    })
+    .join('');
+  const line = shown
+    .map((h, i) => {
+      const y = base - ((h.cash - cashMin) / (cashMax - cashMin)) * plot;
+      return `${(8 + slot * (i + 0.5)).toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+  const last = shown[shown.length - 1];
+  return `
+    <div class="zt-history">
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Monthly income, running costs and bank balance">
+        <line x1="8" x2="${W - 8}" y1="${base}" y2="${base}" stroke="#8a6d3c"/>
+        ${bars}
+        <polyline points="${line}" fill="none" stroke="#274f7d" stroke-width="2"/>
+      </svg>
+      <div class="zt-history-key">
+        <span><i style="background:#5c8a2a"></i>Income ${money(last.income)}</span>
+        <span><i style="background:#b4472f"></i>Running costs ${money(last.expenses)}</span>
+        <span><i style="background:#274f7d"></i>Bank ${money(last.cash)} (own scale)</span>
+      </div>
+    </div>
+  `;
+}
+
 function meterBar(label: string, value: number, iconKey?: StatIconKey): string {
   const pct = Math.max(0, Math.min(100, Math.round(value)));
   const cls = pct < 35 ? 'danger' : pct < 65 ? 'warn' : '';
@@ -145,6 +200,10 @@ export class HudController {
   private showPauseModal = false;
   private showOverviewModal = false;
   private showMessageList = false;
+  private mapToolsOpen = false;
+  private pressing = false;
+  private renderQueued = false;
+  private lastHtml = '';
   private overviewTab: OverviewTabId = 'finances';
   private programSubTab: ProgramGroup = 'research';
   private directorySubTab: DirectorySubTabId = 'animals';
@@ -204,6 +263,19 @@ export class HudController {
     this.root.addEventListener('keydown', this.onKeyDown);
     this.root.addEventListener('pointerdown', this.onSheetPointerDown);
     this.root.addEventListener('pointerup', this.onSheetPointerUp);
+    // Rebuilding the HUD between finger-down and finger-up would swallow the tap, so hold redraws until it lands
+    this.root.addEventListener('pointerdown', () => {
+      this.pressing = true;
+    });
+    const release = () => {
+      if (!this.pressing) return;
+      window.setTimeout(() => {
+        this.pressing = false;
+        if (this.renderQueued) this.render(this.store.getState());
+      }, 0);
+    };
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
     this.store.subscribe((state) => {
       if (this.suppressSliderRender) return;
       const activeId = document.activeElement?.id;
@@ -215,6 +287,10 @@ export class HudController {
         activeId === 'admission-price-slider' ||
         activeId === 'animal-search-input'
       ) {
+        return;
+      }
+      if (this.pressing && state.appView === 'PLAYING') {
+        this.renderQueued = true;
         return;
       }
       this.render(state);
@@ -368,7 +444,32 @@ export class HudController {
     this.render(this.store.getState());
   }
 
+  /** Swaps in new markup, skipping no-op redraws and keeping every scrolled panel where it was. */
+  private paint(html: string): void {
+    if (html === this.lastHtml) return;
+    const scrolled: { cls: string; nth: number; top: number; left: number }[] = [];
+    const seen = new Map<string, number>();
+    for (const el of this.root.querySelectorAll<HTMLElement>('div, section, nav')) {
+      const cls = el.classList[0];
+      if (!cls) continue;
+      const nth = seen.get(cls) ?? 0;
+      seen.set(cls, nth + 1);
+      if (el.scrollTop > 0 || el.scrollLeft > 0) {
+        scrolled.push({ cls, nth, top: el.scrollTop, left: el.scrollLeft });
+      }
+    }
+    this.root.innerHTML = html;
+    this.lastHtml = html;
+    for (const s of scrolled) {
+      const el = this.root.querySelectorAll<HTMLElement>(`.${s.cls}`)[s.nth];
+      if (!el) continue;
+      el.scrollTop = s.top;
+      el.scrollLeft = s.left;
+    }
+  }
+
   private render(state: GameState): void {
+    this.renderQueued = false;
     if (state.appView !== 'PLAYING') {
       this.canvas.classList.remove('tool-active');
       this.showPauseModal = false;
@@ -381,6 +482,7 @@ export class HudController {
       this.inspectorExpanded = false;
       this.lastInspectorKey = '';
       this.root.innerHTML = '';
+      this.lastHtml = '';
       return;
     }
 
@@ -411,7 +513,7 @@ export class HudController {
               ? this.renderObjectivesModal(state)
               : '';
 
-    this.root.innerHTML = `
+    this.paint(`
       ${this.renderTopBar(state)}
       ${this.renderMessageTicker(state)}
       ${this.renderMapControls(state)}
@@ -422,7 +524,7 @@ export class HudController {
         ${this.renderBottomDock(state)}
       </div>
       ${modalHtml}
-    `;
+    `);
 
     const nextConfirmKey =
       state.confirmModal?.kind === 'name_exhibit'
@@ -522,6 +624,8 @@ export class HudController {
 
     return `
       <div class="zt-ticker-wrap">
+        <div class="zt-ticker-row">
+        ${this.renderCalendar(state)}
         <button
           type="button"
           id="zt-message-ticker"
@@ -538,6 +642,7 @@ export class HudController {
             <span class="zt-ticker-caret">${this.showMessageList ? '▴' : '▾'}</span>
           </span>
         </button>
+        </div>
         ${listHtml}
       </div>
     `;
@@ -650,6 +755,19 @@ export class HudController {
     `;
   }
 
+  private renderCalendar(state: GameState): string {
+    const { year, month, day } = state.date;
+    const sc = state.scenario;
+    const left = sc.monthLimit !== null && sc.status === 'active' ? sc.monthLimit - sc.elapsedMonths : null;
+    return `
+      <div class="zt-calendar ${left !== null && left <= 2 ? 'late' : ''}" id="hud-calendar">
+        <span>${MONTH_NAMES[month - 1]} ${day}, Yr ${year}</span>
+        ${left !== null ? `<small>${left} month${left === 1 ? '' : 's'} left</small>` : ''}
+        <div class="zt-calendar-bar"><i style="width:${Math.round((day / 30) * 100)}%"></i></div>
+      </div>
+    `;
+  }
+
   private renderTopBar(state: GameState): string {
     const compactMobile = typeof window !== 'undefined' && window.innerWidth <= 440;
     const cash = state.economy.cash;
@@ -660,8 +778,6 @@ export class HudController {
           ? `${Math.round(cash / 1000)}k`
           : cash.toLocaleString()
         : `$${cash.toLocaleString()}`;
-    const limitSuffix = state.scenario.monthLimit ? `/${state.scenario.monthLimit}` : '';
-    const dateText = `Y${state.date.year}·M${state.date.month}${limitSuffix}`;
 
     return `
       <header class="zt-topbar" aria-label="Zoo Status Bar">
@@ -693,21 +809,11 @@ export class HudController {
             <span class="btn-text">Goals</span>
           </button>
 
-          <button
-            type="button"
-            id="btn-mute"
-            class="zt-top-btn ${state.isMuted ? 'muted' : ''}"
-            data-action="toggle-mute"
-            aria-label="${state.isMuted ? 'Unmute Audio' : 'Mute Audio'}"
-          >
-            ${state.isMuted ? ICONS.soundOff : ICONS.soundOn}
-          </button>
-
           <div class="zt-speed-cluster" role="group" aria-label="Simulation Speed">
-            <span class="zt-date-label" id="hud-date">${dateText}</span>
             <button type="button" id="btn-speed-0" class="zt-speed-btn ${state.speed === 0 ? 'active' : ''}" data-action="set-speed" data-speed="0" aria-label="Pause">${ICONS.pause}</button>
-            <button type="button" id="btn-speed-1" class="zt-speed-btn ${state.speed === 1 ? 'active' : ''}" data-action="set-speed" data-speed="1" aria-label="Normal Speed 1x">1x</button>
-            <button type="button" id="btn-speed-2" class="zt-speed-btn ${state.speed === 2 ? 'active' : ''}" data-action="set-speed" data-speed="2" aria-label="Fast Speed 2x">2x</button>
+            <button type="button" id="btn-speed-1" class="zt-speed-btn ${state.speed === 1 ? 'active' : ''}" data-action="set-speed" data-speed="1" aria-label="Normal Speed">▶</button>
+            <button type="button" id="btn-speed-2" class="zt-speed-btn ${state.speed === 2 ? 'active' : ''}" data-action="set-speed" data-speed="2" aria-label="Fast Speed">▶▶</button>
+            <button type="button" id="btn-speed-4" class="zt-speed-btn ${state.speed === 4 ? 'active' : ''}" data-action="set-speed" data-speed="4" aria-label="Fastest Speed">▶▶▶</button>
           </div>
 
           <button
@@ -730,11 +836,13 @@ export class HudController {
       <aside class="zt-map-controls" aria-label="Map Controls">
         <button type="button" id="btn-zoom-in" class="zt-map-btn" data-action="zoom-in" aria-label="Zoom In" title="Zoom In">${ICONS.plus}</button>
         <button type="button" id="btn-zoom-out" class="zt-map-btn" data-action="zoom-out" aria-label="Zoom Out" title="Zoom Out">${ICONS.minus}</button>
+        <button type="button" id="btn-map-tools" class="zt-map-btn ${this.mapToolsOpen ? 'active' : ''}" data-action="toggle-map-tools" aria-expanded="${this.mapToolsOpen}" aria-label="More View Tools" title="More View Tools">${this.mapToolsOpen ? ICONS.close : ICONS.compass}</button>
+        ${this.mapToolsOpen ? `
         <button type="button" id="btn-rotate-ccw" class="zt-map-btn" data-action="rotate-ccw" aria-label="Rotate Map Left" title="Rotate Map Left (Q)">${ICONS.rotateLeft}</button>
         <button type="button" id="btn-rotate-cw" class="zt-map-btn" data-action="rotate-cw" aria-label="Rotate Map Right" title="Rotate Map Right (E)">${ICONS.rotateRight}</button>
         <button type="button" id="btn-minimap-toggle" class="zt-map-btn ${state.showMiniMap ? 'active' : ''}" data-action="toggle-minimap" aria-label="Toggle Mini-Map" title="Toggle Mini-Map">${ICONS.map}</button>
         <button type="button" id="btn-grid-toggle" class="zt-map-btn ${state.showGrid ? 'active' : ''}" data-action="toggle-grid" aria-label="Toggle Grid" title="Toggle Grid">${ICONS.grid}</button>
-        <button type="button" id="btn-center-home" class="zt-map-btn" data-action="center-home" aria-label="Center on Zoo Entrance" title="Center on Zoo Entrance">${ICONS.home}</button>
+        <button type="button" id="btn-center-home" class="zt-map-btn" data-action="center-home" aria-label="Center on Zoo Entrance" title="Center on Zoo Entrance">${ICONS.home}</button>` : ''}
       </aside>
     `;
   }
@@ -2278,6 +2386,11 @@ export class HudController {
         </div>
 
         <div class="zt-overview-card">
+          <div class="zt-overview-card-title">Past Months</div>
+          ${renderFinanceHistory(e.history ?? [])}
+        </div>
+
+        <div class="zt-overview-card">
           <div class="zt-overview-card-title">Monthly Profit &amp; Loss (P&amp;L)</div>
           <table class="zt-pnl-table" aria-label="Monthly Financial Statement">
             <thead>
@@ -2683,7 +2796,13 @@ export class HudController {
           <div class="zt-pause-section">
             <h3>Settings (Audio &amp; Zoom)</h3>
             <div class="zt-pause-row">
-              <span>Retro Sound Effects</span>
+              <span>Music</span>
+              <button type="button" id="btn-pause-music" class="zt-mini-btn ${this.sound.isMusicOn() ? '' : 'secondary'}" data-action="toggle-music">
+                ${this.sound.isMusicOn() ? 'On' : 'Off'}
+              </button>
+            </div>
+            <div class="zt-pause-row">
+              <span>All Sound</span>
               <button
                 type="button"
                 id="btn-pause-audio"
@@ -2732,6 +2851,7 @@ export class HudController {
 
   private renderObjectivesModal(state: GameState): string {
     const sc = state.scenario;
+    const completedScenarios = new Set(getCompletedScenarios());
     const statusBanner =
       sc.status === 'won'
         ? `<div class="zt-status-banner won">Victory! You completed ${sc.title} and earned the Zoo Director Award!</div>`
@@ -2752,15 +2872,18 @@ export class HudController {
           ${sc.objectives
             .map((o) => {
               const isZeroRule = o.id === 'zero_escapes';
-              const pct = isZeroRule
+              const pct = isZeroRule || o.id === 'loan_free'
                 ? o.completed
                   ? 100
                   : 0
-                : Math.min(100, Math.round((o.current / Math.max(1, o.target)) * 100));
-              const unit = o.unit ?? '';
+                : Math.max(0, Math.min(100, Math.round((o.current / Math.max(1, o.target)) * 100)));
+              const fmtVal = (n: number) =>
+                o.unit === '$' ? `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString()}` : `${n}${o.unit ?? ''}`;
               const rightText = isZeroRule
                 ? `${o.current} active`
-                : `${o.current}${unit} / ${o.target}${unit}`;
+                : o.id === 'loan_free'
+                  ? `${fmtVal(o.current)} owed`
+                  : `${fmtVal(o.current)} / ${fmtVal(o.target)}`;
               return `
                 <div class="zt-obj-row ${o.completed ? 'done' : ''}">
                   <div class="zt-obj-top">
@@ -2777,7 +2900,7 @@ export class HudController {
         </div>
 
         <div class="zt-scenario-switcher">
-          ${SCENARIOS.filter((item) => item.id !== 'freeform')
+          ${SCENARIOS.filter((item) => item.id !== 'freeform' && isScenarioUnlocked(item, completedScenarios))
             .map((item) => {
               const isCurrent = item.id === sc.id;
               return `
@@ -2800,6 +2923,7 @@ export class HudController {
           sc.status !== 'active'
             ? `
               <div class="zt-btn-row" style="margin-top:12px;">
+                ${sc.status === 'won' ? `<button type="button" id="btn-keep-playing" class="zt-action-btn" data-action="close-objectives">Keep Playing</button>` : ''}
                 <button type="button" class="zt-action-btn secondary" data-action="open-main-menu-direct">Main Menu</button>
               </div>
             `
@@ -3149,7 +3273,15 @@ export class HudController {
         break;
       }
       case 'set-speed':
-        this.store.setSpeed(Number(target.dataset.speed) as 0 | 1 | 2);
+        this.store.setSpeed(Number(target.dataset.speed) as GameSpeed);
+        break;
+      case 'toggle-map-tools':
+        this.mapToolsOpen = !this.mapToolsOpen;
+        this.render(this.store.getState());
+        break;
+      case 'toggle-music':
+        this.sound.setMusicOn(!this.sound.isMusicOn());
+        this.render(this.store.getState());
         break;
       case 'zoom-in':
         this.store.adjustZoom(1.22);

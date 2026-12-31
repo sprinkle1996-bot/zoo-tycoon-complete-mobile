@@ -191,6 +191,8 @@ export interface GuestEntity {
   seenSpecies: string[];
   moveTimer: number;
   decisionTimer: number;
+  /** Set on family members: the guest they walk with. */
+  leaderId?: string;
 }
 
 export interface StaffDuties {
