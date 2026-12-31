@@ -32,6 +32,7 @@ export interface FenceSegment {
   isGate?: boolean;
   isPowered?: boolean; // Dinosaur Digs electrified fences
   isTankWall?: boolean; // Marine Mania tank walls
+  h?: number; // Chosen fence height, 1..4 (2 = standard). Tank walls follow the tank's depth instead.
   isPerimeterWall?: boolean; // Outer Zoo Perimeter Wall (indestructible, valid exhibit boundary)
 }
 
@@ -42,15 +43,20 @@ export interface TileEdges {
   w: FenceSegment | null;
 }
 
+/** Ground height at the tile's corners: (x,y), (x+1,y), (x+1,y+1), (x,y+1). */
+export type Corners = [number, number, number, number];
+
 export interface TileData {
   x: number;
   y: number;
   terrain: TerrainType;
-  elevation: number; // 0..6
+  corners: Corners;
+  elevation: number; // Average of the corners; set through TileMap, never directly
   path: PathType | null;
   waterDepth: number; // 0 for land/shallow, 1..6 for Marine Mania tanks
   edges: TileEdges;
   exhibitId: string | null;
+  tankLevel: number; // Wall height of the marine tank this tile is part of, 0 elsewhere
   isEntrance: boolean;
   isLocked: boolean; // Entrance / border tiles that cannot be bulldozed
   isExterior?: boolean; // Decorative unbuildable exterior border outside the Zoo Perimeter Wall

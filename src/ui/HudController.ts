@@ -1,3 +1,9 @@
+import {
+  fenceHeightInfo,
+  fenceHeightPx,
+  MAX_FENCE_HEIGHT,
+  MAX_TANK_HEIGHT,
+} from '../world/enclosureHeights';
 import type { SoundManager } from '../audio/SoundManager';
 import { getShowStarRating } from '../core/StaffSystem';
 import {
@@ -32,15 +38,7 @@ import {
   saveZooSlot,
 } from '../engine/SaveManager';
 import type { SpriteCache } from '../renderer/SpriteCache';
-import type {
-  AnimalId,
-  BuildingId,
-  ExpansionPack,
-  FenceId,
-  SceneryId,
-  StaffDuties,
-  StaffRole,
-} from '../types/entities';
+import type { AnimalId, BuildingId, ExhibitInfo, ExpansionPack, FenceId, SceneryId, StaffDuties, StaffRole } from '../types/entities';
 import type {
   AnimalRosterTab,
   BrushSize,
@@ -189,6 +187,14 @@ function meterBar(label: string, value: number, iconKey?: StatIconKey): string {
     </div>
   `;
 }
+
+const ELEVATION_TOOLS: readonly { id: ElevationAction; name: string; icon: string; hint: string }[] = [
+  { id: 'raise', name: 'Raise Hill', icon: ICONS.raise, hint: 'Tap or drag · slopes form by themselves' },
+  { id: 'lower', name: 'Dig Valley', icon: ICONS.lower, hint: 'Tap or drag · goes below ground too' },
+  { id: 'cliff_up', name: 'Raise Cliff', icon: ICONS.cliffUp, hint: 'Lifts a block with sheer sides' },
+  { id: 'cliff_down', name: 'Dig Pit', icon: ICONS.cliffDown, hint: 'Sinks a block with sheer sides' },
+  { id: 'flatten', name: 'Flatten', icon: ICONS.flatten, hint: 'Matches the first tile you touch' },
+];
 
 export class HudController {
   private root: HTMLElement;
@@ -904,9 +910,90 @@ export class HudController {
     `;
   }
 
+  /** Height − Tall + for walls that are about to be built. */
+  private renderHeightStepper(state: GameState, fenceId: FenceId, idPrefix: string): string {
+    const cfg = FENCE_CATALOG[fenceId];
+    if (!cfg || cfg.isGate) return '';
+    const isTank = Boolean(cfg.isTankWall);
+    const level = isTank ? state.tankHeight : state.fenceHeight;
+    const max = isTank ? MAX_TANK_HEIGHT : MAX_FENCE_HEIGHT;
+    let note: string;
+    if (isTank) {
+      const marine = ALL_ANIMALS.filter((a) => a.requiresTank);
+      const fits = marine.filter((a) => (a.minWaterDepth ?? 1) <= level).length;
+      note = `Deep enough for ${fits} of ${marine.length} marine species`;
+    } else {
+      note = this.fenceHeightNote(fenceHeightPx(cfg.heightPx, { h: level }));
+    }
+    return this.renderStepperRow({
+      idPrefix,
+      caption: isTank ? 'Tank height' : 'Fence height',
+      value: isTank ? `${level}` : fenceHeightInfo(level).name,
+      note,
+      down: level > 1 ? `data-action="build-height" data-tank="${isTank ? 1 : 0}" data-level="${level - 1}"` : null,
+      up: level < max ? `data-action="build-height" data-tank="${isTank ? 1 : 0}" data-level="${level + 1}"` : null,
+    });
+  }
+
+  private fenceHeightNote(px: number): string {
+    if (px < 14) return 'Goats, wolves and antelope can clear this';
+    if (px < 18) return 'Kangaroos and cats can clear this';
+    if (px < 22) return 'Big cats and apes can climb this';
+    if (px < 25) return 'Holds everything but raptors';
+    return 'Holds every climber and jumper';
+  }
+
+  private renderStepperRow(o: {
+    idPrefix: string;
+    caption: string;
+    value: string;
+    note: string;
+    down: string | null;
+    up: string | null;
+    upNote?: string;
+  }): string {
+    return `
+      <div class="zt-height-row">
+        <div class="zt-height-text">
+          <strong>${o.caption}</strong>
+          <span>${o.note}</span>
+        </div>
+        <div class="zt-height-stepper" role="group" aria-label="${o.caption}">
+          <button type="button" id="${o.idPrefix}-down" ${o.down ?? 'disabled'} aria-label="Lower">−</button>
+          <output>${o.value}${o.upNote ? `<small>${o.upNote}</small>` : ''}</output>
+          <button type="button" id="${o.idPrefix}-up" ${o.up ?? 'disabled'} aria-label="Higher">+</button>
+        </div>
+      </div>
+    `;
+  }
+
+  /** The same control for an exhibit that already stands. */
+  private renderExhibitHeightStepper(ex: ExhibitInfo, minDepth: number | undefined): string {
+    const level = ex.isTank ? Math.round(ex.avgWaterDepth) : ex.fenceHeight;
+    const max = ex.isTank ? MAX_TANK_HEIGHT : MAX_FENCE_HEIGHT;
+    const cost = this.store.wallHeightChangeCost(ex, 1);
+    return this.renderStepperRow({
+      idPrefix: 'exhibit-height',
+      caption: ex.isTank ? 'Tank height' : 'Fence height',
+      value: ex.isTank ? `${level}` : fenceHeightInfo(level).name,
+      note: ex.isTank
+        ? minDepth
+          ? `These animals need ${minDepth} or more`
+          : 'Taller tanks hold deeper water'
+        : this.fenceHeightNote(ex.lowestFencePx),
+      down: level > 1 ? `data-action="exhibit-height" data-id="${ex.id}" data-delta="-1"` : null,
+      up: level < max ? `data-action="exhibit-height" data-id="${ex.id}" data-delta="1"` : null,
+      upNote: level < max ? `+1: $${cost.toLocaleString()}` : 'Highest',
+    });
+  }
+
   private renderActiveToolOrConfirmPill(state: GameState): string {
     if (state.pendingPlacement) {
       const p = state.pendingPlacement;
+      const heightRow =
+        p.kind === 'fence_rect' || p.kind === 'fence_segments'
+          ? this.renderHeightStepper(state, p.itemId as FenceId, 'confirm-height')
+          : '';
       const liveResizeRow =
         p.kind === 'fence_rect'
           ? this.renderEnclosurePresetButtons(state.enclosurePreset, false, 'live-preset')
@@ -939,6 +1026,7 @@ export class HudController {
               </div>
             </div>
             ${liveResizeRow}
+            ${heightRow}
           </div>
         </div>
       `;
@@ -965,12 +1053,8 @@ export class HudController {
       hint = `$${cfg.cost}/tile`;
     } else if (tool.kind === 'elevation') {
       label =
-        tool.action === 'raise'
-          ? 'Raise Terrain'
-          : tool.action === 'lower'
-            ? 'Lower Terrain'
-            : 'Flatten';
-      hint = '$15/tile';
+        ELEVATION_TOOLS.find((t) => t.id === tool.action)?.name ?? '';
+      hint = ELEVATION_TOOLS.find((t) => t.id === tool.action)?.hint ?? '';
       hasBrush = true;
       currentBrush = tool.brushSize;
     } else if (tool.kind === 'bulldoze') {
@@ -1041,7 +1125,8 @@ export class HudController {
       : '';
 
     const presetRowHtml = showEnclosurePresets
-      ? this.renderEnclosurePresetButtons(state.enclosurePreset, true, 'pill-preset')
+      ? this.renderEnclosurePresetButtons(state.enclosurePreset, true, 'pill-preset') +
+        this.renderHeightStepper(state, (tool as { fenceId: FenceId }).fenceId, 'pill-height')
       : '';
 
     return `
@@ -1483,7 +1568,7 @@ export class HudController {
         ? primary.tips
         : ex.isTank
           ? [
-              'Salt Water Tank ready! Install a Water Filter, adjust depth (3+ Dolphin, 4+ Great White, 5+ Orca), and add a Show Grandstand beside it.',
+              'Salt Water Tank ready! Install a Water Filter, set the tank height (3+ Dolphin, 4+ Great White, 5+ Orca), and add a Show Grandstand beside it.',
             ]
           : [
               'Empty enclosed exhibit! Paint matching biome terrain, add foliage & shelter, then adopt animals or place dinosaur eggs inside.',
@@ -1635,8 +1720,8 @@ export class HudController {
                     <strong class="${ex.filterCount > 0 ? 'good' : 'warn'}">${ex.filterCount > 0 ? `Installed (${ex.filterCount})` : 'Missing'}</strong>
                   </div>
                   <div class="zt-breakdown-card">
-                    <span>Tank Depth</span>
-                    <strong>Depth ${Math.round(ex.avgWaterDepth)}${primaryCfg?.minWaterDepth ? ` (min ${primaryCfg.minWaterDepth})` : ''}</strong>
+                    <span>Tank Height</span>
+                    <strong>${Math.round(ex.avgWaterDepth)}${primaryCfg?.minWaterDepth ? ` (min ${primaryCfg.minWaterDepth})` : ''}</strong>
                   </div>
                 `
                 : ''
@@ -1655,12 +1740,6 @@ export class HudController {
             </button>
             <button type="button" id="btn-adopt-compatible" class="zt-action-btn secondary" data-action="adopt-compatible" data-id="${ex.id}">Adopt Compatible Species</button>
             ${
-              ex.isTank
-                ? `<button type="button" id="btn-tank-deeper" class="zt-action-btn secondary" data-action="tank-depth-up" data-id="${ex.id}">Deepen +1 ($120)</button>
-                   <button type="button" id="btn-tank-shallower" class="zt-action-btn secondary" data-action="tank-depth-down" data-id="${ex.id}">Shallower -1</button>`
-                : ''
-            }
-            ${
               ex.isElectrified && !ex.isPowered
                 ? `<button type="button" id="btn-restore-power" class="zt-action-btn danger" data-action="restore-power" data-id="${ex.id}">⚡ Restore Power ($150)</button>`
                 : ''
@@ -1674,9 +1753,10 @@ export class HudController {
             <span class="zt-badge">${ex.animalIds.length} residents</span>
             <span class="zt-badge">Fence ${ex.avgFenceHealth}%</span>
             ${ex.isElectrified ? `<span class="zt-badge" style="background:${ex.isPowered ? '#e5f5e8' : '#fde8e5'};color:${ex.isPowered ? '#1d6630' : '#a82a20'};">${ex.isPowered ? '⚡ Power ON' : '⚡ POWER OUT!'}</span>` : ''}
-            ${ex.isTank ? `<span class="zt-badge">Depth ${Math.round(ex.avgWaterDepth)}</span><span class="zt-badge">Clean ${Math.round(ex.waterCleanliness)}%</span>` : ''}
+            ${ex.isTank ? `<span class="zt-badge">Clean ${Math.round(ex.waterCleanliness)}%</span>` : ''}
             ${ex.hasGrandstand ? `<span class="zt-badge" style="background:#dff0fa;color:#14567a;">Show Rating ${ex.showRating}%</span>` : ''}
           </div>
+          ${this.renderExhibitHeightStepper(ex, primaryCfg?.minWaterDepth)}
           ${
             primary
               ? `
@@ -1846,7 +1926,7 @@ export class HudController {
         <div class="zt-sheet-body">
           <div class="zt-inspector-meta">
             <span class="zt-badge">Tile (${tile.x}, ${tile.y})</span>
-            <span class="zt-badge">Elev ${tile.elevation}</span>
+            <span class="zt-badge">Height ${Math.round(tile.elevation * 10) / 10}</span>
             <span class="zt-badge">${zoneLabel}</span>
             ${pCfg ? `<span class="zt-badge">${pCfg.name}</span>` : ''}
           </div>
@@ -1951,15 +2031,10 @@ export class HudController {
           </div>
         `;
       } else {
-        const elevActions: { id: ElevationAction; name: string; icon: string }[] = [
-          { id: 'raise', name: 'Raise Hill', icon: ICONS.raise },
-          { id: 'lower', name: 'Lower Land', icon: ICONS.lower },
-          { id: 'flatten', name: 'Flatten', icon: ICONS.flatten },
-        ];
         content = `
           ${brushBar}
           <div class="zt-palette-strip" role="listbox" aria-label="Elevation Tools">
-            ${elevActions
+            ${ELEVATION_TOOLS
               .map((a) => {
                 const active =
                   state.activeTool.kind === 'elevation' && state.activeTool.action === a.id;
@@ -3541,11 +3616,11 @@ export class HudController {
       case 'adopt-compatible':
         this.store.openCompatibleAdoptionForExhibit(target.dataset.id!);
         break;
-      case 'tank-depth-up':
-        this.store.adjustExhibitTankDepth(target.dataset.id!, 1);
+      case 'exhibit-height':
+        this.store.changeExhibitWallHeight(target.dataset.id!, Number(target.dataset.delta));
         break;
-      case 'tank-depth-down':
-        this.store.adjustExhibitTankDepth(target.dataset.id!, -1);
+      case 'build-height':
+        this.store.setBuildHeight(target.dataset.tank === '1', Number(target.dataset.level));
         break;
       case 'restore-power':
         this.store.manualRestorePower(target.dataset.id!);

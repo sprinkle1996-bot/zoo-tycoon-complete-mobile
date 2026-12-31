@@ -220,3 +220,61 @@
 .zt-biome-pill.active { background: var(--rt-btn-on); color: #2b1d0e; }
 /* The open drawer already offers these sizes */
 .zt-bottom-zone:has(#drawer-preset-6) .zt-active-pill .zt-preset-group { display: none; }
+
+/* Wall height control */
+.zt-height-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin-top: 6px;
+}
+.zt-height-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.25;
+}
+.zt-height-text strong {
+  font-size: 13px;
+}
+.zt-height-stepper {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+}
+.zt-height-stepper button {
+  width: 44px;
+  height: 44px;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  color: #3b2508;
+  background: linear-gradient(#ffe9a8, #e2b64c);
+  border: 2px solid #6b4715;
+  border-radius: 8px;
+  touch-action: manipulation;
+}
+.zt-height-stepper button:active {
+  background: #d3a236;
+}
+.zt-height-stepper button:disabled {
+  opacity: 0.4;
+}
+.zt-height-stepper output {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 78px;
+  padding: 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.zt-height-stepper small {
+  font-size: 11px;
+  font-weight: 600;
+}

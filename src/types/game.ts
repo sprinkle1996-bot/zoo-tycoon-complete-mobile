@@ -47,7 +47,7 @@ export type ConstructionSubTab = 'terrain' | 'paths' | 'elevation';
 export type ExhibitSubTab = 'fences' | 'tanks' | 'foliage' | 'rocks' | 'shelters' | 'toys';
 
 export type BrushSize = 1 | 2 | 3 | 5;
-export type ElevationAction = 'raise' | 'lower' | 'flatten';
+export type ElevationAction = 'raise' | 'lower' | 'cliff_up' | 'cliff_down' | 'flatten';
 export type EnclosurePreset = 'single' | 'drag' | 6 | 8 | 10 | 12 | 14;
 
 export interface FloatingFeedback {
@@ -335,6 +335,10 @@ export interface GameState {
   animalSearchQuery: string;
   adoptSex: 'M' | 'F';
   enclosurePreset: EnclosurePreset;
+  /** Height for the next fence, 1..4. */
+  fenceHeight: number;
+  /** Height and water depth for the next marine tank, 1..6. */
+  tankHeight: number;
   activeTool: ActiveTool;
   pendingPlacement: PendingPlacement | null;
   confirmModal: ConfirmModalState | null;

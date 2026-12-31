@@ -252,6 +252,11 @@ export interface ExhibitInfo {
   gateCoord: TileCoord | null;
   minFenceStrength: number;
   avgFenceHealth: number; // 0..100
+  /** Lowest fence section, in world pixels: what a climber or jumper has to clear. */
+  lowestFencePx: number;
+  /** Chosen height of the lowest section, 1..4. */
+  fenceHeight: number;
+  avgElevation: number;
   damagedFenceCount: number;
   isElectrified: boolean;
   isPowered: boolean;

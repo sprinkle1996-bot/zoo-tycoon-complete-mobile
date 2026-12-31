@@ -1,12 +1,13 @@
 import type { CameraState, MapRotation } from '../types/game';
-import type { CardinalEdge, TileCoord, TileData } from '../types/grid';
+import type { CardinalEdge, Corners, TileCoord, TileData } from '../types/grid';
 
 export const TILE_W = 64;
 export const TILE_H = 32;
 export const HALF_W = TILE_W / 2;
 export const HALF_H = TILE_H / 2;
 export const ELEV_STEP = 12;
-export const MAX_ELEVATION = 6;
+export const MAX_ELEVATION = 8;
+export const MIN_ELEVATION = -4;
 
 const EDGE_ORDER: readonly CardinalEdge[] = ['n', 'e', 's', 'w'];
 
@@ -114,6 +115,33 @@ export function viewEdgeToMapEdge(viewEdge: CardinalEdge, rotation: MapRotation)
 export function mapEdgeToViewEdge(mapEdge: CardinalEdge, rotation: MapRotation): CardinalEdge {
   const idx = EDGE_ORDER.indexOf(mapEdge);
   return EDGE_ORDER[(idx + rotation) % 4];
+}
+
+/** Corner heights as they sit on screen: top, right, bottom, left. */
+export function viewCorners(c: Readonly<Corners>, rotation: MapRotation): Corners {
+  if (rotation === 0) return [c[0], c[1], c[2], c[3]];
+  return [c[(4 - rotation) % 4], c[(5 - rotation) % 4], c[(6 - rotation) % 4], c[(7 - rotation) % 4]];
+}
+
+/** Screen-facing outline of a tile's surface: top, right, bottom, left points in world pixels. */
+export function tileQuad(vx: number, vy: number, view: Readonly<Corners>, lift = 0): Point2D[] {
+  const x = (vx - vy) * HALF_W;
+  const y = (vx + vy) * HALF_H;
+  return [
+    { x, y: y - (view[0] + lift) * ELEV_STEP },
+    { x: x + HALF_W, y: y + HALF_H - (view[1] + lift) * ELEV_STEP },
+    { x, y: y + TILE_H - (view[2] + lift) * ELEV_STEP },
+    { x: x - HALF_W, y: y + HALF_H - (view[3] + lift) * ELEV_STEP },
+  ];
+}
+
+export function isPointInQuad(px: number, py: number, q: readonly Point2D[]): boolean {
+  for (let i = 0; i < 4; i++) {
+    const a = q[i];
+    const b = q[(i + 1) % 4];
+    if ((b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x) < -0.6) return false;
+  }
+  return true;
 }
 
 export function edgeNeighborDelta(edge: CardinalEdge): TileCoord {
@@ -224,24 +252,6 @@ export function tileFloatToWorldCenter(fx: number, fy: number): Point2D {
 }
 
 /**
- * Checks whether a world point lies inside the top diamond face of view-space tile (vx, vy) at its elevation.
- */
-export function isWorldPointInTileDiamond(
-  wx: number,
-  wy: number,
-  vx: number,
-  vy: number,
-  elevation: number,
-): boolean {
-  const top = tileToWorld(vx, vy, elevation);
-  const cx = top.x;
-  const cy = top.y + HALF_H;
-  const dx = Math.abs(wx - cx) / HALF_W;
-  const dy = Math.abs(wy - cy) / HALF_H;
-  return dx + dy <= 1.001;
-}
-
-/**
  * Elevation- and rotation-accurate picking: tests nearby view-space tiles in front-to-back order
  * (highest vx+vy first) and returns the matching map-space TileCoord.
  */
@@ -264,11 +274,12 @@ export function pickTileAtScreen(
   const approxVX = Math.floor(base.x);
   const approxVY = Math.floor(base.y);
 
-  const searchRadius = 4;
+  // Tall hills and tanks can put the tapped surface several rows nearer than flat ground would
+  const searchRadius = 6;
   const minVX = Math.max(0, approxVX - searchRadius);
-  const maxVX = Math.min(viewW - 1, approxVX + searchRadius + 3);
+  const maxVX = Math.min(viewW - 1, approxVX + searchRadius + 1);
   const minVY = Math.max(0, approxVY - searchRadius);
-  const maxVY = Math.min(viewH - 1, approxVY + searchRadius + 3);
+  const maxVY = Math.min(viewH - 1, approxVY + searchRadius + 1);
 
   const minSum = minVX + minVY;
   const maxSum = maxVX + maxVY;
@@ -281,7 +292,7 @@ export function pickTileAtScreen(
       const mapped = viewToMapTile(vx, vy, mapWidth, mapHeight, rotation);
       const tile = getTile(mapped.x, mapped.y);
       if (!tile) continue;
-      if (isWorldPointInTileDiamond(world.x, world.y, vx, vy, tile.elevation)) {
+      if (isPointInQuad(world.x, world.y, tileQuad(vx, vy, viewCorners(tile.corners, rotation), tile.tankLevel))) {
         return mapped;
       }
     }
@@ -364,10 +375,10 @@ export function pickNearestFenceEdge(
   const approxVX = Math.floor(base.x);
   const approxVY = Math.floor(base.y);
 
-  const minVX = Math.max(0, approxVX - 2);
-  const maxVX = Math.min(viewW - 1, approxVX + 2);
-  const minVY = Math.max(0, approxVY - 2);
-  const maxVY = Math.min(viewH - 1, approxVY + 2);
+  const minVX = Math.max(0, approxVX - 3);
+  const maxVX = Math.min(viewW - 1, approxVX + 4);
+  const minVY = Math.max(0, approxVY - 3);
+  const maxVY = Math.min(viewH - 1, approxVY + 4);
 
   // Generous mobile touch snap radius (scales smoothly with zoom, minimum 42px)
   const maxSnapDistPx = Math.max(42, TILE_W * camera.zoom * 0.95);
@@ -382,11 +393,9 @@ export function pickNearestFenceEdge(
       const tile = getTile(mapped.x, mapped.y);
       if (!tile) continue;
 
-      const pos = tileToWorld(vx, vy, tile.elevation);
-      const top = worldToScreen(pos.x, pos.y, camera, viewportW, viewportH, visualAngle);
-      const right = worldToScreen(pos.x + HALF_W, pos.y + HALF_H, camera, viewportW, viewportH, visualAngle);
-      const bottom = worldToScreen(pos.x, pos.y + TILE_H, camera, viewportW, viewportH, visualAngle);
-      const left = worldToScreen(pos.x - HALF_W, pos.y + HALF_H, camera, viewportW, viewportH, visualAngle);
+      const [top, right, bottom, left] = tileQuad(vx, vy, viewCorners(tile.corners, rotation)).map((p) =>
+        worldToScreen(p.x, p.y, camera, viewportW, viewportH, visualAngle),
+      );
 
       const segs: readonly [Point2D, Point2D][] = [
         [top, right], // view 'n'

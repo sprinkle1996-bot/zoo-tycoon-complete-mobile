@@ -34,6 +34,8 @@ export function evaluateSpeciesSuitability(
 
   const solved = calculateSuitability(exhibit, cfg.rawConfig, {
     animalsInExhibit: exhibitAnimals,
+    // Pits count as level ground, and tanks have no hills to judge
+    avgElevation: exhibit.isTank ? undefined : Math.max(0, exhibit.avgElevation),
   });
 
   // Map 35 / 25 / 20 / 10 / 10 solver breakdown into existing SuitabilityBreakdown fields
@@ -70,6 +72,8 @@ export function evaluateSpeciesRampageRisk(
   );
   const solved = calculateSuitability(exhibit, cfg.rawConfig, {
     animalsInExhibit: exhibitAnimals,
+    // Pits count as level ground, and tanks have no hills to judge
+    avgElevation: exhibit.isTank ? undefined : Math.max(0, exhibit.avgElevation),
   });
   return {
     rampageRisk: solved.rampageRisk,

@@ -1,3 +1,9 @@
+import {
+  DEFAULT_FENCE_HEIGHT,
+  DEFAULT_TANK_HEIGHT,
+  MAX_FENCE_HEIGHT,
+  MAX_TANK_HEIGHT,
+} from '../world/enclosureHeights';
 import { getAnimalUnlockStatus, type AnimalUnlockStatus } from '../core/ResearchSystem';
 import {
   ANIMAL_CATALOG,
@@ -57,7 +63,7 @@ import type {
 } from '../types/game';
 import type { CardinalEdge, TerrainType, TileCoord } from '../types/grid';
 import {
-  adjustTankWaterDepth,
+  setExhibitWallHeight,
   analyzeFenceRemovalImpact,
   autoPlaceExhibitGate,
   computeFenceRectSegments,
@@ -402,7 +408,7 @@ export class GameStore {
   private feedbackSeq = 1;
   private bannerSeq = 1;
   private entitySeq = 1;
-  private flattenReferenceElevation = 0;
+  private sculptTarget = 0;
 
   constructor(initialScenarioId: ScenarioDefinition['id'] = 'small_zoo') {
     const sc = SCENARIO_MAP[initialScenarioId];
@@ -676,6 +682,8 @@ export class GameStore {
       animalSearchQuery: '',
       adoptSex: 'M',
       enclosurePreset: 8,
+      fenceHeight: DEFAULT_FENCE_HEIGHT,
+      tankHeight: DEFAULT_TANK_HEIGHT,
       activeTool: { kind: 'pan' },
       pendingPlacement: null,
       confirmModal: null,
@@ -827,6 +835,7 @@ export class GameStore {
       save.mapHeight,
       save.entranceCenter,
       save.tiles,
+      Boolean(save.slopes),
     );
     this.animals = save.animals.map((a, idx) => ({
       ...a,
@@ -1764,7 +1773,7 @@ export class GameStore {
         const hasRemovableFence = (['n', 'e', 's', 'w'] as const).some(
           (e) => t.edges[e] && !t.edges[e]!.isPerimeterWall,
         );
-        if (hasRemovableFence || t.path || sc || b || t.terrain !== 'grass' || t.elevation !== 0) {
+        if (hasRemovableFence || t.path || sc || b || t.terrain !== 'grass') {
           clearTiles++;
         }
       }
@@ -1847,6 +1856,26 @@ export class GameStore {
       return;
     }
 
+    this.emit();
+  }
+
+  /** Height the next fence or tank wall will be built at. */
+  chosenWallHeight(fenceId: FenceId): number {
+    return FENCE_CATALOG[fenceId]?.isTankWall ? this.state.tankHeight : this.state.fenceHeight;
+  }
+
+  /** Changes the height for new walls, updating a preview that is already on the map. */
+  setBuildHeight(isTank: boolean, level: number): void {
+    if (isTank) this.state.tankHeight = Math.max(1, Math.min(MAX_TANK_HEIGHT, level));
+    else this.state.fenceHeight = Math.max(1, Math.min(MAX_FENCE_HEIGHT, level));
+    const p = this.state.pendingPlacement;
+    if (p?.kind === 'fence_rect' && p.endCoord) {
+      this.stagePlacement(p.coord, p.endCoord);
+      return;
+    }
+    if (p?.kind === 'fence_segments' && p.segments) {
+      this.state.pendingPlacement = this.buildFenceSegmentsPending(p.itemId as FenceId, [...p.segments]);
+    }
     this.emit();
   }
 
@@ -2155,7 +2184,8 @@ export class GameStore {
 
     const projectFloat = (mx: number, my: number, yOffsetWorld = 0): { x: number; y: number } => {
       const tile = this.map.getTile(Math.floor(mx), Math.floor(my));
-      const elev = tile ? tile.elevation : 0;
+      const inWater = Boolean(tile && tile.tankLevel > 0 && TERRAIN_MAP[tile.terrain].isWater);
+      const elev = this.map.standingHeightAt(mx, my) + (inWater ? tile!.tankLevel * 0.55 : 0);
       const v = mapToViewFloat(mx, my, this.map.width, this.map.height, rot);
       const pos = tileToWorld(v.x - 0.5, v.y - 0.5, elev);
       return worldToScreen(pos.x, pos.y + HALF_H + yOffsetWorld, cam, viewportW, viewportH, visualAngle);
@@ -2427,7 +2457,7 @@ export class GameStore {
           end = { x: start.x + size - 1, y: start.y + size - 1 };
         }
 
-        const est = estimateFenceRectCost(this.map, start.x, start.y, end.x, end.y, tool.fenceId);
+        const est = estimateFenceRectCost(this.map, start.x, start.y, end.x, end.y, tool.fenceId, this.chosenWallHeight(tool.fenceId));
         const w = Math.abs(end.x - start.x) + 1;
         const h = Math.abs(end.y - start.y) + 1;
         pending = {
@@ -2604,7 +2634,7 @@ export class GameStore {
   ): PendingPlacement | null {
     if (segments.length === 0) return null;
     const fCfg = FENCE_CATALOG[fenceId];
-    const est = estimateFenceSegmentsCost(this.map, segments, fenceId);
+    const est = estimateFenceSegmentsCost(this.map, segments, fenceId, this.chosenWallHeight(fenceId));
     const total = segments.length;
     const label =
       est.placeCount > 0 && est.removeCount > 0
@@ -2732,7 +2762,7 @@ export class GameStore {
       for (const k of ex.tileKeys) prevEnclosedKeys.add(k);
     }
 
-    const { placed, removed } = placeFenceSegments(this.map, segments, fenceId);
+    const { placed, removed } = placeFenceSegments(this.map, segments, fenceId, this.chosenWallHeight(fenceId));
     if (!econ.unlimitedCash) econ.cash -= cost;
     econ.totalSpentConstruction += cost;
     econ.currentMonthLedger.constructionCosts += cost;
@@ -2756,12 +2786,14 @@ export class GameStore {
             return t ? TERRAIN_MAP[t.terrain].isWater : false;
           });
           if (!hasWater) {
+            const bed = Math.min(...ex.tiles.flatMap((tc) => this.map.getTile(tc.x, tc.y)?.corners ?? [0]));
             for (const tc of ex.tiles) {
               const t = this.map.getTile(tc.x, tc.y);
               if (t && !t.isLocked) {
                 if (t.path) t.path = null;
                 t.terrain = 'salt_water';
-                t.waterDepth = Math.max(t.waterDepth, 4);
+                t.waterDepth = this.state.tankHeight;
+                this.map.levelTile(tc.x, tc.y, bed);
               }
             }
             needsRecompute = true;
@@ -2863,6 +2895,7 @@ export class GameStore {
         p.endCoord.x,
         p.endCoord.y,
         p.itemId as FenceId,
+        this.chosenWallHeight(p.itemId as FenceId),
       );
       if (!econ.unlimitedCash) econ.cash -= p.cost;
       econ.totalSpentConstruction += p.cost;
@@ -3001,6 +3034,8 @@ export class GameStore {
       }
     } else if (p.kind === 'building') {
       const bId = p.itemId as BuildingId;
+      const plot = this.map.getTile(p.coord.x, p.coord.y);
+      if (plot) this.map.levelTile(plot.x, plot.y, Math.round(plot.elevation));
       this.buildings.push({
         id: `bldg_${this.entitySeq++}`,
         buildingId: bId,
@@ -3069,7 +3104,7 @@ export class GameStore {
     }
 
     if (modal.pendingAction === 'segments' && modal.segments && modal.fenceId) {
-      const est = estimateFenceSegmentsCost(this.map, modal.segments, modal.fenceId);
+      const est = estimateFenceSegmentsCost(this.map, modal.segments, modal.fenceId, this.chosenWallHeight(modal.fenceId));
       this.executeFenceSegmentsCommit(modal.segments, modal.fenceId, est.cost);
       this.state.pendingPlacement = null;
       this.state.hasUnsavedChanges = true;
@@ -3314,25 +3349,35 @@ export class GameStore {
     return false;
   }
 
-  adjustExhibitTankDepth(exhibitId: string, delta: number): void {
+  /** What changing an existing exhibit's walls by one step costs. Lowering is free. */
+  wallHeightChangeCost(ex: ExhibitInfo, delta: number): number {
+    if (delta <= 0) return 0;
+    let sections = 0;
+    for (const tc of ex.tiles) {
+      const t = this.map.getTile(tc.x, tc.y);
+      if (!t) continue;
+      for (const e of ['n', 'e', 's', 'w'] as const) if (t.edges[e] && !t.edges[e]!.isPerimeterWall) sections++;
+    }
+    return sections * (ex.isTank ? 12 : 9);
+  }
+
+  changeExhibitWallHeight(exhibitId: string, delta: number): void {
     const ex = this.exhibits.find((e) => e.id === exhibitId);
-    if (!ex || !ex.isTank) return;
-    const cost = 120;
-    if (!this.state.economy.unlimitedCash && this.state.economy.cash < cost) {
-      this.notify(`Need $${cost} to adjust tank depth.`, 'error');
+    if (!ex) return;
+    const econ = this.state.economy;
+    const cost = this.wallHeightChangeCost(ex, delta);
+    if (!econ.unlimitedCash && econ.cash < cost) {
+      this.notify(`Need $${cost.toLocaleString()} to raise these walls.`, 'error');
       return;
     }
-    const changed = adjustTankWaterDepth(this.map, ex, delta);
-    if (changed) {
-      if (!this.state.economy.unlimitedCash) this.state.economy.cash -= cost;
-      this.recomputeExhibits();
-      const updated = this.exhibits.find((e) => e.id === exhibitId);
-      this.notify(
-        `${ex.name} depth set to ${Math.round(updated?.avgWaterDepth ?? 4)}`,
-        'success',
-      );
-      this.emit();
-    }
+    const current = ex.isTank ? Math.round(ex.avgWaterDepth) : ex.fenceHeight;
+    if (setExhibitWallHeight(this.map, ex, current + delta) === 0) return;
+    if (!econ.unlimitedCash) econ.cash -= cost;
+    econ.totalSpentConstruction += cost;
+    econ.currentMonthLedger.constructionCosts += cost;
+    this.state.hasUnsavedChanges = true;
+    this.recomputeExhibitsWithFeedback();
+    this.emit();
   }
 
   manualRestorePower(exhibitId: string): void {
@@ -3710,8 +3755,9 @@ export class GameStore {
 
   beginToolStroke(coord: TileCoord): void {
     const tile = this.map.getTile(coord.x, coord.y);
-    if (tile) {
-      this.flattenReferenceElevation = tile.elevation;
+    const tool = this.state.activeTool;
+    if (tile && tool.kind === 'elevation') {
+      this.sculptTarget = this.map.sculptTarget(coord.x, coord.y, tool.action);
     }
   }
 
@@ -3851,13 +3897,16 @@ export class GameStore {
         this.notify(`Not enough funds (need $${minNeeded})`, 'error');
         return false;
       }
+      const shops = new Set(this.buildings.map((b) => `${b.x},${b.y}`));
       const res = this.map.sculptElevation(
         coord.x,
         coord.y,
         tool.action,
         tool.brushSize,
-        this.flattenReferenceElevation,
+        this.sculptTarget,
+        (x, y) => shops.has(`${x},${y}`),
       );
+      if (res.blockedReason) this.notify(res.blockedReason, 'warning');
       if (res.changed) {
         if (!econ.unlimitedCash) econ.cash = Math.max(0, econ.cash - res.cost);
         econ.totalSpentConstruction += res.cost;

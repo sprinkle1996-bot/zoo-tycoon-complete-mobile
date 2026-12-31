@@ -1,3 +1,6 @@
+import { PERIOD } from '../render/groundTexture';
+import { LEVEL_LIGHTS, TerrainShaper } from '../render/terrainShape';
+import { fenceHeightPx } from '../world/enclosureHeights';
 import { ANIMAL_CATALOG, FENCE_CATALOG, SCENERY_CATALOG } from '../data/catalog';
 import { PATH_MAP } from '../data/paths';
 import { TERRAIN_MAP } from '../data/terrain';
@@ -13,7 +16,11 @@ import {
   mapToViewFloat,
   mapToViewTile,
   TILE_H,
+  ELEV_STEP,
+  tileQuad,
   tileToWorld,
+  viewCorners,
+  type Point2D,
   viewEdgeToMapEdge,
   viewToMapTile,
 } from '../engine/IsoMath';
@@ -38,7 +45,7 @@ import type {
   StaffRole,
 } from '../types/entities';
 import type { GameState, LiveCostTooltip, MapRotation } from '../types/game';
-import type { CardinalEdge, FenceSegment, TileCoord, TileData } from '../types/grid';
+import type { CardinalEdge, Corners, FenceSegment, TileCoord, TileData } from '../types/grid';
 import { computeIsoZIndex } from '../world/EnvironmentSystem';
 import { SpriteCache } from './SpriteCache';
 
@@ -69,6 +76,7 @@ export class IsoRenderer {
   private characterRenderer: CharacterSpriteRenderer;
   private envRenderer: EnvironmentRenderer;
   private readonly atmosphere = new ParkAtmosphere();
+  private readonly shaper = new TerrainShaper();
   private dpr = 1;
   private viewportW = 1;
   private viewportH = 1;
@@ -249,12 +257,18 @@ export class IsoRenderer {
         if (!tile) continue;
 
         const isMarineTank = Boolean(tile.exhibitId && exhibitMap.get(tile.exhibitId)?.isTank);
-        const pos = tileToWorld(vx, vy, tile.elevation);
+        const isTankWater = isMarineTank && TERRAIN_MAP[tile.terrain].isWater;
+        // Dry land inside a tank is a deck at the water's surface
+        const deck = isMarineTank && !isTankWater ? tile.tankLevel : 0;
+        const quad = tileQuad(vx, vy, viewCorners(tile.corners, rot), deck);
+        const pos = tileToWorld(vx, vy, tile.elevation + deck);
         this.drawTileGround(
           ctx,
           map,
           tile,
           pos,
+          quad,
+          deck,
           vx,
           vy,
           rot,
@@ -268,9 +282,9 @@ export class IsoRenderer {
 
         // SubLayer 1: Back fences (N/W)
         const edgeBackN = tile.edges[backNMapEdge];
-        if (edgeBackN) this.drawFenceEdge(ctx, pos, 'n', edgeBackN, timeMs);
+        if (edgeBackN) this.drawWall(ctx, map, tile, vx, vy, 'n', edgeBackN, rot, timeMs);
         const edgeBackW = tile.edges[backWMapEdge];
-        if (edgeBackW) this.drawFenceEdge(ctx, pos, 'w', edgeBackW, timeMs);
+        if (edgeBackW) this.drawWall(ctx, map, tile, vx, vy, 'w', edgeBackW, rot, timeMs);
 
         const tileKey = `${x},${y}`;
 
@@ -292,6 +306,8 @@ export class IsoRenderer {
         const scList = sceneryMap.get(tileKey);
         if (scList) {
           for (const s of scList) {
+            // Buoys, hoops and filters float; they are drawn once the water is in
+            if (isTankWater && s.sceneryId !== 'coral_reef') continue;
             const scCfg = SCENERY_CATALOG[s.sceneryId];
             if (scCfg && scCfg.kind !== 'marine_item') {
               const rx = scCfg.kind === 'shelter' ? 22 : scCfg.kind === 'foliage' ? 17 : 12;
@@ -351,7 +367,8 @@ export class IsoRenderer {
                     map,
                     rot,
                     a,
-                    tile.elevation,
+                    map.standingHeightAt(a.x, a.y),
+                    isTankWater ? tile.tankLevel : 0,
                     timeMs,
                     selected,
                     inLiveShow,
@@ -374,7 +391,7 @@ export class IsoRenderer {
                     map,
                     rot,
                     g,
-                    tile.elevation,
+                    map.standingHeightAt(g.x, g.y),
                     timeMs,
                     selected,
                     this.drawSelectionRing,
@@ -395,7 +412,7 @@ export class IsoRenderer {
                     map,
                     rot,
                     st,
-                    tile.elevation,
+                    map.standingHeightAt(st.x, st.y),
                     timeMs,
                     selected,
                     this.drawSelectionRing,
@@ -410,14 +427,25 @@ export class IsoRenderer {
           for (const item of entries) item.draw();
         }
 
+        // The water itself goes over whatever is swimming in it
+        if (isTankWater) {
+          const surface = quad.map((p) => ({ x: p.x, y: p.y - tile.tankLevel * ELEV_STEP + 4 }));
+          this.envRenderer.drawTankSurface(ctx, map, tile, surface, rot, shimmerPhase, timeMs);
+          for (const s of scList ?? []) {
+            if (s.sceneryId === 'coral_reef') continue;
+            const sp = this.sprites.getScenerySprite(s.sceneryId);
+            this.envRenderer.drawSceneryWithSway(ctx, sp, surface[0], x, y, false, timeMs);
+          }
+        }
+
         // SubLayer 8: Front map-boundary fences (S/E)
         if (vy === viewH - 1) {
           const edgeFrontS = tile.edges[frontSMapEdge];
-          if (edgeFrontS) this.drawFenceEdge(ctx, pos, 's', edgeFrontS, timeMs);
+          if (edgeFrontS) this.drawWall(ctx, map, tile, vx, vy, 's', edgeFrontS, rot, timeMs);
         }
         if (vx === viewW - 1) {
           const edgeFrontE = tile.edges[frontEMapEdge];
-          if (edgeFrontE) this.drawFenceEdge(ctx, pos, 'e', edgeFrontE, timeMs);
+          if (edgeFrontE) this.drawWall(ctx, map, tile, vx, vy, 'e', edgeFrontE, rot, timeMs);
         }
 
         if (!entranceDrawn && x === entrance.x && y === entrance.y) {
@@ -432,7 +460,9 @@ export class IsoRenderer {
     }
 
     if (state.pendingPlacement) {
-      this.drawPendingPlacement(ctx, map, state.pendingPlacement, rot, timeMs);
+      const p = state.pendingPlacement;
+      const isTank = Boolean(FENCE_CATALOG[p.itemId as FenceId]?.isTankWall);
+      this.drawPendingPlacement(ctx, map, p, rot, timeMs, isTank ? state.tankHeight : state.fenceHeight);
     }
 
     if (state.inspector?.kind === 'tile') {
@@ -548,6 +578,8 @@ export class IsoRenderer {
     map: TileMap,
     tile: TileData,
     pos: { x: number; y: number },
+    quad: readonly Point2D[],
+    deck: number,
     viewX: number,
     viewY: number,
     rot: MapRotation,
@@ -563,13 +595,42 @@ export class IsoRenderer {
     const sDir = edgeNeighborDelta(viewEdgeToMapEdge('s', rot));
     const wDir = edgeNeighborDelta(viewEdgeToMapEdge('w', rot));
 
-    // Shaded angled isometric elevation slopes & cliff strata
-    this.envRenderer.drawElevationSlopes(ctx, map, tile, pos, rot, cfg);
+    const [pT, pR, pB, pL] = quad;
+    const view = viewCorners(tile.corners, rot);
+    const baseX = (viewX - viewY) * HALF_W;
+    const baseY = (viewX + viewY) * HALF_H - deck * ELEV_STEP;
+    const isTankWater = isMarineTank && cfg.isWater;
+    const lights = this.shaper.cornerLights(map, tile, rot);
+    const hasRelief = lights !== LEVEL_LIGHTS || deck > 0;
+
+    // Rock faces wherever the ground in front is lower
+    if (hasRelief) {
+      const facing = (t: TileData | null): Corners => {
+        if (!t) return [0, 0, 0, 0];
+        const c = viewCorners(t.corners, rot);
+        const d = t.tankLevel > 0 && !TERRAIN_MAP[t.terrain].isWater ? t.tankLevel : 0;
+        return d ? [c[0] + d, c[1] + d, c[2] + d, c[3] + d] : c;
+      };
+      const front = facing(map.getTile(tile.x + sDir.x, tile.y + sDir.y));
+      const right = facing(map.getTile(tile.x + eDir.x, tile.y + eDir.y));
+      const rockSeed = (tile.x * 31 + tile.y * 17) & 255;
+      this.shaper.drawCliff(ctx, pL, pB, view[3] + deck - front[0], view[2] + deck - front[1], 'left', cfg, rockSeed);
+      this.shaper.drawCliff(ctx, pB, pR, view[2] + deck - right[3], view[1] + deck - right[0], 'right', cfg, rockSeed + 1);
+    }
 
     // Draw seamless bleed-padded terrain sprite (-1px offset compensates for 1px bleed)
     // Paths cover their whole tile; drawing grass beneath them would leave green seams
     if (!tile.path) {
-      ctx.drawImage(this.sprites.getGroundTile(tile.terrain, viewX, viewY), pos.x - HALF_W - 1, pos.y - 1);
+      const ground = isTankWater ? 'sand' : tile.terrain;
+      const sprite = this.sprites.getGroundTile(ground, viewX, viewY);
+      const key = `${ground}${((viewX % PERIOD) + PERIOD) % PERIOD}_${((viewY % PERIOD) + PERIOD) % PERIOD}`;
+      const tint = isTankWater ? `rgba(8, 74, 118, ${(0.3 + tile.tankLevel * 0.05).toFixed(2)})` : undefined;
+      this.shaper.drawSurface(ctx, sprite, key, view, baseX, baseY, lights, tint);
+    }
+    if (hasRelief) this.drawCliffEdges(ctx, map, tile, quad, view, deck, rot);
+    if (isTankWater) {
+      this.envRenderer.drawTankBed(ctx, tile, quad, timeMs);
+      return;
     }
 
     this.atmosphere.drawGroundVariation(ctx, tile, pos);
@@ -616,10 +677,10 @@ export class IsoRenderer {
         ctx.restore();
       };
 
-      featherEdge(nTile, pos.x, pos.y, pos.x + HALF_W, pos.y + HALF_H, -0.6, 0.7);
-      featherEdge(wTile, pos.x - HALF_W, pos.y + HALF_H, pos.x, pos.y, 0.6, 0.7);
-      featherEdge(eTile, pos.x + HALF_W, pos.y + HALF_H, pos.x, pos.y + TILE_H, -0.6, -0.7);
-      featherEdge(sTile, pos.x, pos.y + TILE_H, pos.x - HALF_W, pos.y + HALF_H, 0.6, -0.7);
+      featherEdge(nTile, pT.x, pT.y, pR.x, pR.y, -0.6, 0.7);
+      featherEdge(wTile, pL.x, pL.y, pT.x, pT.y, 0.6, 0.7);
+      featherEdge(eTile, pR.x, pR.y, pB.x, pB.y, -0.6, -0.7);
+      featherEdge(sTile, pB.x, pB.y, pL.x, pL.y, 0.6, -0.7);
     }
 
     if (cfg.isWater) {
@@ -630,15 +691,13 @@ export class IsoRenderer {
         pos,
         rot,
         shimmerPhase,
-        timeMs,
-        isMarineTank,
       );
     }
 
     // Seamless path rendering: only draw stone curb edges where touching non-path tiles!
     if (tile.path) {
       const pathSprite = this.sprites.getPathSprite(tile.path);
-      ctx.drawImage(pathSprite, pos.x - HALF_W - 1, pos.y - 1);
+      this.shaper.drawSurface(ctx, pathSprite, tile.path, view, baseX, baseY, lights);
 
       const pCfg = PATH_MAP[tile.path];
       ctx.strokeStyle = pCfg.edgeColor;
@@ -650,20 +709,20 @@ export class IsoRenderer {
 
       ctx.beginPath();
       if (!nHas) {
-        ctx.moveTo(pos.x, pos.y + 0.8);
-        ctx.lineTo(pos.x + HALF_W - 0.8, pos.y + HALF_H);
+        ctx.moveTo(pT.x, pT.y + 0.8);
+        ctx.lineTo(pR.x - 0.8, pR.y);
       }
       if (!eHas) {
-        ctx.moveTo(pos.x + HALF_W - 0.8, pos.y + HALF_H);
-        ctx.lineTo(pos.x, pos.y + TILE_H - 0.8);
+        ctx.moveTo(pR.x - 0.8, pR.y);
+        ctx.lineTo(pB.x, pB.y - 0.8);
       }
       if (!sHas) {
-        ctx.moveTo(pos.x, pos.y + TILE_H - 0.8);
-        ctx.lineTo(pos.x - HALF_W + 0.8, pos.y + HALF_H);
+        ctx.moveTo(pB.x, pB.y - 0.8);
+        ctx.lineTo(pL.x + 0.8, pL.y);
       }
       if (!wHas) {
-        ctx.moveTo(pos.x - HALF_W + 0.8, pos.y + HALF_H);
-        ctx.lineTo(pos.x, pos.y + 0.8);
+        ctx.moveTo(pL.x + 0.8, pL.y);
+        ctx.lineTo(pT.x, pT.y + 0.8);
       }
       ctx.stroke();
     }
@@ -671,10 +730,7 @@ export class IsoRenderer {
     if (tile.exhibitId && highlightedExhibitIds.has(tile.exhibitId)) {
       ctx.fillStyle = 'rgba(255, 224, 102, 0.16)';
       ctx.beginPath();
-      ctx.moveTo(pos.x, pos.y);
-      ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H);
-      ctx.lineTo(pos.x, pos.y + TILE_H);
-      ctx.lineTo(pos.x - HALF_W, pos.y + HALF_H);
+      for (const p of quad) ctx.lineTo(p.x, p.y);
       ctx.closePath();
       ctx.fill();
     }
@@ -683,13 +739,158 @@ export class IsoRenderer {
       ctx.strokeStyle = 'rgba(18, 30, 14, 0.24)';
       ctx.lineWidth = 0.8;
       ctx.beginPath();
-      ctx.moveTo(pos.x, pos.y);
-      ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H);
-      ctx.lineTo(pos.x, pos.y + TILE_H);
-      ctx.lineTo(pos.x - HALF_W, pos.y + HALF_H);
+      for (const p of quad) ctx.lineTo(p.x, p.y);
       ctx.closePath();
       ctx.stroke();
     }
+  }
+
+  /** Lit rim along the far side of a raised block, and shade at the foot of a cliff behind. */
+  private drawCliffEdges(
+    ctx: CanvasRenderingContext2D,
+    map: TileMap,
+    tile: TileData,
+    quad: readonly Point2D[],
+    view: Readonly<Corners>,
+    deck: number,
+    rot: MapRotation,
+  ): void {
+    const [t, r, , l] = quad;
+    for (const [edge, p, q, mineP, mineQ, k, m] of [
+      ['n', t, r, view[0], view[1], 3, 2],
+      ['w', l, t, view[3], view[0], 2, 1],
+    ] as const) {
+      const d = edgeNeighborDelta(viewEdgeToMapEdge(edge, rot));
+      const next = map.getTile(tile.x + d.x, tile.y + d.y);
+      if (!next) continue;
+      const other = viewCorners(next.corners, rot);
+      const drop = Math.max(mineP - other[k], mineQ - other[m]) + deck;
+      const rise = Math.max(other[k] - mineP, other[m] - mineQ) - deck;
+      if (drop >= 1) {
+        ctx.strokeStyle = 'rgba(255, 250, 200, 0.42)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y + 0.6);
+        ctx.lineTo(q.x, q.y + 0.6);
+        ctx.stroke();
+      } else if (rise >= 1) {
+        const side = edge === 'n' ? -1 : 1;
+        for (const [w, alpha] of [[9, 0.12], [4.5, 0.18]] as const) {
+          ctx.fillStyle = `rgba(12, 18, 24, ${alpha})`;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(q.x, q.y);
+          ctx.lineTo(q.x + side * w, q.y + w / 2);
+          ctx.lineTo(p.x + side * w, p.y + w / 2);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  /** Outline of a tile's surface on screen, at deck or water level inside tanks. */
+  private surfaceQuad(map: TileMap, tile: TileData, rot: MapRotation): Point2D[] {
+    const v = mapToViewTile(tile.x, tile.y, map.width, map.height, rot);
+    return tileQuad(v.x, v.y, viewCorners(tile.corners, rot), tile.tankLevel);
+  }
+
+  /** Where a wall meets the ground. On a cliff it stands on the upper side. Also returns that height. */
+  private wallFoot(
+    map: TileMap,
+    tile: TileData,
+    vx: number,
+    vy: number,
+    edge: CardinalEdge,
+    rot: MapRotation,
+  ): { a: Point2D; b: Point2D; low: number; neighbor: TileData | null } {
+    const d = edgeNeighborDelta(viewEdgeToMapEdge(edge, rot));
+    const neighbor = map.getTile(tile.x + d.x, tile.y + d.y);
+    const mine = viewCorners(tile.corners, rot);
+    const theirs = neighbor ? viewCorners(neighbor.corners, rot) : mine;
+    // This tile's two corners on the edge, and the neighbour's matching ones
+    const [i, j, k, l] =
+      edge === 'n' ? [0, 1, 3, 2] : edge === 'e' ? [1, 2, 0, 3] : edge === 's' ? [2, 3, 1, 0] : [3, 0, 2, 1];
+    const ha = neighbor ? Math.max(mine[i], theirs[k]) : mine[i];
+    const hb = neighbor ? Math.max(mine[j], theirs[l]) : mine[j];
+    const flat = tileQuad(vx, vy, [0, 0, 0, 0]);
+    return {
+      a: { x: flat[i].x, y: flat[i].y - ha * ELEV_STEP },
+      b: { x: flat[j].x, y: flat[j].y - hb * ELEV_STEP },
+      low: Math.min(ha, hb),
+      neighbor,
+    };
+  }
+
+  private drawWall(
+    ctx: CanvasRenderingContext2D,
+    map: TileMap,
+    tile: TileData,
+    vx: number,
+    vy: number,
+    edge: CardinalEdge,
+    seg: FenceSegment,
+    rot: MapRotation,
+    timeMs: number,
+  ): void {
+    const { a, b, low, neighbor } = this.wallFoot(map, tile, vx, vy, edge, rot);
+    const cfg = FENCE_CATALOG[seg.fenceId as FenceId] ?? FENCE_CATALOG.low_chainlink;
+    let h = seg.isPerimeterWall ? 22 : fenceHeightPx(cfg.heightPx, seg);
+    // Tank walls reach just above the water, wherever the bed is
+    let rim = -Infinity;
+    for (const t of [tile, neighbor]) if (t && t.tankLevel > 0) rim = Math.max(rim, t.elevation + t.tankLevel);
+    if (rim > -Infinity) {
+      const tankH = Math.max(5, (rim - low) * ELEV_STEP + 5);
+      h = seg.isPerimeterWall ? Math.max(h, tankH) : tankH;
+    }
+    const front = tile.tankLevel === 0 && Boolean(neighbor && neighbor.tankLevel > 0);
+    // On sloping ground a tank keeps a level rim: build from the lower end and let the ground hide the rest
+    const flat = tileQuad(vx, vy, [0, 0, 0, 0]);
+    const from = { n: 0, e: 1, s: 2, w: 3 }[edge];
+    const ha = a.y - flat[from].y;
+    const hb = b.y - flat[(from + 1) % 4].y;
+    if (rim === -Infinity || ha === hb) {
+      this.drawFenceEdge(ctx, a, b, h, edge, seg, timeMs, front);
+      return;
+    }
+    const sunk = Math.max(ha, hb);
+    const higher = low + Math.abs(ha - hb) / ELEV_STEP;
+    ctx.save();
+    ctx.beginPath();
+    const over = b.x > a.x ? 1.2 : -1.2;
+    ctx.moveTo(a.x - over, a.y);
+    ctx.lineTo(b.x + over, b.y);
+    ctx.lineTo(b.x + over, b.y - 200);
+    ctx.lineTo(a.x - over, a.y - 200);
+    ctx.clip();
+    this.drawFenceEdge(
+      ctx,
+      { x: a.x, y: a.y - ha + sunk },
+      { x: b.x, y: b.y - hb + sunk },
+      Math.max(h, (higher - low) * ELEV_STEP + 5),
+      edge,
+      seg,
+      timeMs,
+      front,
+    );
+    ctx.restore();
+  }
+
+  private drawWallPreview(
+    ctx: CanvasRenderingContext2D,
+    map: TileMap,
+    tile: TileData,
+    edge: CardinalEdge,
+    rot: MapRotation,
+    level: number,
+    seg: FenceSegment,
+    timeMs: number,
+  ): void {
+    const v = mapToViewTile(tile.x, tile.y, map.width, map.height, rot);
+    const { a, b } = this.wallFoot(map, tile, v.x, v.y, edge, rot);
+    const cfg = FENCE_CATALOG[seg.fenceId as FenceId] ?? FENCE_CATALOG.low_chainlink;
+    const h = seg.isTankWall ? level * ELEV_STEP + 5 : fenceHeightPx(cfg.heightPx, { h: level });
+    this.drawFenceEdge(ctx, a, b, h, edge, seg, timeMs, edge === 's' || edge === 'e');
   }
 
   /**
@@ -698,40 +899,17 @@ export class IsoRenderer {
    */
   private drawFenceEdge(
     ctx: CanvasRenderingContext2D,
-    pos: { x: number; y: number },
+    a: Point2D,
+    b: Point2D,
+    h: number,
     edge: CardinalEdge,
     seg: FenceSegment,
     timeMs: number,
+    isTankFront = false,
   ): void {
     const cfg = FENCE_CATALOG[seg.fenceId as FenceId] ?? FENCE_CATALOG.low_chainlink;
-    let x1 = pos.x;
-    let y1 = pos.y;
-    let x2 = pos.x;
-    let y2 = pos.y;
-
-    if (edge === 'n') {
-      x1 = pos.x;
-      y1 = pos.y;
-      x2 = pos.x + HALF_W;
-      y2 = pos.y + HALF_H;
-    } else if (edge === 'e') {
-      x1 = pos.x + HALF_W;
-      y1 = pos.y + HALF_H;
-      x2 = pos.x;
-      y2 = pos.y + TILE_H;
-    } else if (edge === 's') {
-      x1 = pos.x;
-      y1 = pos.y + TILE_H;
-      x2 = pos.x - HALF_W;
-      y2 = pos.y + HALF_H;
-    } else {
-      x1 = pos.x - HALF_W;
-      y1 = pos.y + HALF_H;
-      x2 = pos.x;
-      y2 = pos.y;
-    }
-
-    const h = seg.isPerimeterWall ? 22 : cfg.heightPx;
+    const { x: x1, y: y1 } = a;
+    const { x: x2, y: y2 } = b;
     const damaged = seg.health < 70;
 
     ctx.save();
@@ -753,7 +931,7 @@ export class IsoRenderer {
 
     if (seg.isPerimeterWall) {
       // Classic 2003 Zoo Tycoon stone/concrete Zoo Perimeter Wall with top coping & corner pillars
-      const wallH = 22;
+      const wallH = h;
       const isLit = edge === 'n' || edge === 'w';
       ctx.fillStyle = isLit ? '#c2b59b' : '#9c8f76';
       ctx.beginPath();
@@ -848,6 +1026,7 @@ export class IsoRenderer {
         isGlass,
         cfg.postColor,
         timeMs,
+        isTankFront,
       );
     } else if (cfg.isElectrified) {
       const powered = seg.isPowered !== false;
@@ -1008,6 +1187,7 @@ export class IsoRenderer {
     p: PendingPlacement,
     rot: MapRotation,
     timeMs: number,
+    wallLevel: number,
   ): void {
     const validFill = 'rgba(116, 224, 96, 0.28)';
     const validStroke = '#9df58c';
@@ -1022,30 +1202,11 @@ export class IsoRenderer {
         const t = map.getTile(s.x, s.y);
         if (!t) continue;
         const v = mapToViewTile(t.x, t.y, map.width, map.height, rot);
-        const pos = tileToWorld(v.x, v.y, t.elevation);
         const visualEdge = mapEdgeToViewEdge(s.edge, rot);
 
-        // Compute the 2 isometric vertices of visualEdge for a bright ground glow strip
-        let x1 = pos.x;
-        let y1 = pos.y;
-        let x2 = pos.x + HALF_W;
-        let y2 = pos.y + HALF_H;
-        if (visualEdge === 'e') {
-          x1 = pos.x + HALF_W;
-          y1 = pos.y + HALF_H;
-          x2 = pos.x;
-          y2 = pos.y + TILE_H;
-        } else if (visualEdge === 's') {
-          x1 = pos.x;
-          y1 = pos.y + TILE_H;
-          x2 = pos.x - HALF_W;
-          y2 = pos.y + HALF_H;
-        } else if (visualEdge === 'w') {
-          x1 = pos.x - HALF_W;
-          y1 = pos.y + HALF_H;
-          x2 = pos.x;
-          y2 = pos.y;
-        }
+        const { a: from, b: to } = this.wallFoot(map, t, v.x, v.y, visualEdge, rot);
+        const { x: x1, y: y1 } = from;
+        const { x: x2, y: y2 } = to;
 
         const isRemove = Boolean(s.remove);
         ctx.strokeStyle = !p.valid || isRemove
@@ -1062,10 +1223,13 @@ export class IsoRenderer {
 
         if (!isRemove) {
           ctx.globalAlpha = 0.85;
-          this.drawFenceEdge(
+          this.drawWallPreview(
             ctx,
-            pos,
+            map,
+            t,
             visualEdge,
+            rot,
+            wallLevel,
             {
               fenceId: p.itemId,
               health: p.valid ? 100 : 40,
@@ -1112,18 +1276,13 @@ export class IsoRenderer {
         for (let x = minX; x <= maxX; x++) {
           const t = map.getTile(x, y);
           if (!t) continue;
-          const v = mapToViewTile(x, y, map.width, map.height, rot);
-          const pos = tileToWorld(v.x, v.y, t.elevation);
           ctx.fillStyle = p.valid
             ? isTank
               ? 'rgba(52, 178, 228, 0.34)'
               : 'rgba(116, 224, 96, 0.18)'
             : badFill;
           ctx.beginPath();
-          ctx.moveTo(pos.x, pos.y);
-          ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H);
-          ctx.lineTo(pos.x, pos.y + TILE_H);
-          ctx.lineTo(pos.x - HALF_W, pos.y + HALF_H);
+          for (const q of this.surfaceQuad(map, t, rot)) ctx.lineTo(q.x, q.y);
           ctx.closePath();
           ctx.fill();
         }
@@ -1135,13 +1294,14 @@ export class IsoRenderer {
       for (const s of segs) {
         const t = map.getTile(s.x, s.y);
         if (!t) continue;
-        const v = mapToViewTile(t.x, t.y, map.width, map.height, rot);
-        const pos = tileToWorld(v.x, v.y, t.elevation);
         const visualEdge = mapEdgeToViewEdge(s.edge, rot);
-        this.drawFenceEdge(
+        this.drawWallPreview(
           ctx,
-          pos,
+          map,
+          t,
           visualEdge,
+          rot,
+          wallLevel,
           {
             fenceId: p.itemId,
             health: p.valid ? 100 : 40,
@@ -1178,10 +1338,13 @@ export class IsoRenderer {
         const visualEdge = mapEdgeToViewEdge(p.edge, rot);
         ctx.save();
         ctx.globalAlpha = 0.86 + 0.12 * Math.sin(timeMs * 0.01);
-        this.drawFenceEdge(
+        this.drawWallPreview(
           ctx,
-          pos,
+          map,
+          tile,
           visualEdge,
+          rot,
+          wallLevel,
           {
             fenceId: p.itemId,
             health: p.valid ? 100 : 40,
@@ -1205,16 +1368,13 @@ export class IsoRenderer {
     const tile = map.getTile(p.coord.x, p.coord.y);
     if (!tile) return;
     const vTile = mapToViewTile(tile.x, tile.y, map.width, map.height, rot);
-    const pos = tileToWorld(vTile.x, vTile.y, tile.elevation);
+    const pos = tileToWorld(vTile.x, vTile.y, tile.elevation + tile.tankLevel);
 
     ctx.fillStyle = p.valid ? validFill : badFill;
     ctx.strokeStyle = p.valid ? validStroke : badStroke;
     ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(pos.x, pos.y + 0.5);
-    ctx.lineTo(pos.x + HALF_W - 0.5, pos.y + HALF_H);
-    ctx.lineTo(pos.x, pos.y + TILE_H - 0.5);
-    ctx.lineTo(pos.x - HALF_W + 0.5, pos.y + HALF_H);
+    for (const q of this.surfaceQuad(map, tile, rot)) ctx.lineTo(q.x, q.y);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
@@ -1292,18 +1452,13 @@ export class IsoRenderer {
     for (const c of coords) {
       const tile = map.getTile(c.x, c.y);
       if (!tile) continue;
-      const v = mapToViewTile(tile.x, tile.y, map.width, map.height, rot);
-      const pos = tileToWorld(v.x, v.y, tile.elevation);
       const isTileInvalid = tile.isLocked && tool.kind !== 'pan';
       ctx.fillStyle = isTileInvalid ? 'rgba(220, 60, 60, 0.38)' : fill;
       ctx.strokeStyle = isTileInvalid ? '#ff6a6a' : stroke;
       ctx.lineWidth = 1.8;
 
       ctx.beginPath();
-      ctx.moveTo(pos.x, pos.y + 0.5);
-      ctx.lineTo(pos.x + HALF_W - 0.5, pos.y + HALF_H);
-      ctx.lineTo(pos.x, pos.y + TILE_H - 0.5);
-      ctx.lineTo(pos.x - HALF_W + 0.5, pos.y + HALF_H);
+      for (const q of this.surfaceQuad(map, tile, rot)) ctx.lineTo(q.x, q.y);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -1317,8 +1472,6 @@ export class IsoRenderer {
     rot: MapRotation,
     timeMs: number,
   ): void {
-    const v = mapToViewTile(tile.x, tile.y, map.width, map.height, rot);
-    const pos = tileToWorld(v.x, v.y, tile.elevation);
     const pulse = 0.65 + 0.35 * Math.sin(timeMs * 0.006);
 
     ctx.save();
@@ -1327,10 +1480,7 @@ export class IsoRenderer {
     ctx.lineWidth = 2.4;
 
     ctx.beginPath();
-    ctx.moveTo(pos.x, pos.y + 1);
-    ctx.lineTo(pos.x + HALF_W - 1, pos.y + HALF_H);
-    ctx.lineTo(pos.x, pos.y + TILE_H - 1);
-    ctx.lineTo(pos.x - HALF_W + 1, pos.y + HALF_H);
+    for (const q of this.surfaceQuad(map, tile, rot)) ctx.lineTo(q.x, q.y);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
@@ -1380,8 +1530,7 @@ export class IsoRenderer {
     tooltip: LiveCostTooltip,
     rot: MapRotation,
   ): void {
-    const tile = map.getTile(Math.floor(tooltip.x), Math.floor(tooltip.y));
-    const elev = tile ? tile.elevation : 0;
+    const elev = map.standingHeightAt(tooltip.x, tooltip.y);
     const v = mapToViewFloat(tooltip.x, tooltip.y, map.width, map.height, rot);
     const pos = tileToWorld(v.x - 0.5, v.y - 0.5, elev);
     this.drawWorldPill(ctx, pos.x, pos.y - 16, tooltip.text, tooltip.tone);
@@ -1403,8 +1552,7 @@ export class IsoRenderer {
       const alpha = progress < 0.7 ? 1 : 1 - (progress - 0.7) / 0.3;
       const floatY = -28 - progress * 34;
 
-      const tile = map.getTile(Math.floor(fb.x), Math.floor(fb.y));
-      const elev = tile ? tile.elevation : 0;
+      const elev = map.standingHeightAt(fb.x, fb.y) + (map.getTile(Math.floor(fb.x), Math.floor(fb.y))?.tankLevel ?? 0) * 0.6;
       const v = mapToViewFloat(fb.x, fb.y, map.width, map.height, rot);
       const pos = tileToWorld(v.x - 0.5, v.y - 0.5, elev);
       const cx = pos.x;

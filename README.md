@@ -3,10 +3,10 @@
 A faithful, 100% browser-based clone of *Zoo Tycoon: Complete Collection* (2003) built for **mobile web browsers (iOS Safari and Android Chrome)** with zero backend dependencies and full offline Progressive Web App (PWA) support.
 
 ## Features
-- **Isometric Engine & Mobile Touch Controls:** 2D HTML5 Canvas isometric tile renderer with elevation cliffs, DPR scaling (`<= 2`), strict viewport culling, unified Pointer Events (1-finger pan/paint, 2-finger pinch-zoom), `100dvh` safe-area HUD, and `>= 44×44px` tap targets across portrait and landscape orientations.
+- **Isometric Engine & Mobile Touch Controls:** 2D HTML5 Canvas isometric tile renderer with sloped hills and cliffs, DPR scaling (`<= 2`), strict viewport culling, unified Pointer Events (1-finger pan/paint, 2-finger pinch-zoom), `100dvh` safe-area HUD, and `>= 44×44px` tap targets across portrait and landscape orientations.
 - **Base Game:** All 12 classic terrains, 4 path styles, 5 land fence types + Zookeeper Gates, flood-fill Exhibit boundary detection, real-time Suitability Engine + Advisor tips, 6 Base Game animals (*African Lion, Thomson's Gazelle, African Elephant, Bengal Tiger, Polar Bear, Giant Panda*), Zookeepers, Maintenance Workers, Tour Guides, guest economy, and the **Small Zoo** scenario.
 - **Dinosaur Digs Expansion:** Electrified fences with power-failure/escape risk, prehistoric flora & rocks, Egg Incubator Station, Dino Scientists with live egg hatching, 4 prehistoric species (*Tyrannosaurus rex, Triceratops, Velociraptor, Woolly Mammoth*), and the **Small Dinosaur Zoo** scenario.
-- **Marine Mania Expansion:** Modular Plexiglass & Concrete Salt Water Tanks, Tank Portals, depth adjustment (`1–6`), Water Filters, Buoys, Coral Reefs, Show Hoops, Marine Show Grandstands, Marine Specialists with live shows & Show Rating, 4 marine species (*Bottlenose Dolphin, Orca, Great White Shark, California Sea Lion*), and the **Beach Resort Zoo** scenario.
+- **Marine Mania Expansion:** Modular Plexiglass & Concrete Salt Water Tanks, Tank Portals, selectable tank height (`1–6`, which is also the water depth), Water Filters, Buoys, Coral Reefs, Show Hoops, Marine Show Grandstands, Marine Specialists with live shows & Show Rating, 4 marine species (*Bottlenose Dolphin, Orca, Great White Shark, California Sea Lion*), and the **Beach Resort Zoo** scenario.
 - **Sandbox, Persistence & PWA:** Custom Freeform Sandbox setup (map size, biome theme, unlimited funds toggle), iOS-safe procedural Web Audio retro SFX, `localStorage` save/autosave + portable `.json` export/import, and Add-to-Home-Screen offline PWA support.
 
 ## Retro Overhaul
@@ -18,6 +18,9 @@ A faithful, 100% browser-based clone of *Zoo Tycoon: Complete Collection* (2003)
 - Winning a scenario no longer stops time: choose **Keep Playing**.
 
 - **Pre-rendered 3D sprites:** all 120 species, guests, staff, trees and rocks are small 3D models (`src/render/animalModels.ts`, `personModels.ts`, `sceneryModels.ts`) rendered to shaded sprites in the browser by `src/render/model3d.ts`, with four facings, walk cycles, grazing and sleeping poses.
+- **Hills and cliffs:** every tile stores its four corner heights (−4 to 8). Raise Hill and Dig Valley form slopes by themselves; Raise Cliff and Dig Pit move a block with sheer sides. Animals and guests stop at cliffs, and fences, paths and shadows follow the land (`src/engine/TileMap.ts`, `src/render/terrainShape.ts`).
+- **Enclosure heights:** fences come in Low, Standard, Tall and Extra tall, tanks in 1 to 6. Unhappy climbers and jumpers get over a fence that is too low for them (`src/world/enclosureHeights.ts`).
+- **Older saves** load as before; their stepped ground is smoothed into slopes.
 - **Seamless ground:** terrain texture continues from tile to tile (`src/render/groundTexture.ts`).
 - **Made for thumbs:** a next-step guide, pens that avoid paths and shops, animals and staff lined up for a single confirm, and larger buttons.
 

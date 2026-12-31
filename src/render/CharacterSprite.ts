@@ -2,7 +2,7 @@ import { WALK_FRAMES } from './animalModels';
 import { modelSprites } from './ModelSprites';
 import { PERSON_FRAMES } from './personModels';
 import { ANIMAL_CATALOG } from '../data/catalog';
-import { HALF_H, mapToViewFloat, tileToWorld } from '../engine/IsoMath';
+import { ELEV_STEP, HALF_H, mapToViewFloat, tileToWorld } from '../engine/IsoMath';
 import type { TileMap } from '../engine/TileMap';
 import type { AnimalEntity, GuestEntity, StaffEntity } from '../types/entities';
 import type { MapRotation } from '../types/game';
@@ -228,6 +228,7 @@ export class CharacterSpriteRenderer {
     rot: MapRotation,
     animal: AnimalEntity,
     elevation: number,
+    tankLevel: number,
     timeMs: number,
     isSelected: boolean,
     inLiveShow: boolean,
@@ -237,11 +238,10 @@ export class CharacterSpriteRenderer {
     const v = mapToViewFloat(animal.x, animal.y, map.width, map.height, rot);
     const pos = tileToWorld(v.x - 0.5, v.y - 0.5, elevation);
     const cx = pos.x;
-    const footY = pos.y + HALF_H;
+    const bedY = pos.y + HALF_H;
+    let footY = bedY;
 
-    if (isSelected) {
-      drawSelectionRing(ctx, cx, footY, 18, timeMs);
-    }
+    if (isSelected && (animal.isEgg || tankLevel === 0)) drawSelectionRing(ctx, cx, footY, 18, timeMs);
 
     if (animal.isEgg) {
       this.drawSoftGroundShadow(ctx, cx + 4, footY + 1.5, 9, 4.2, 0.28);
@@ -285,19 +285,29 @@ export class CharacterSpriteRenderer {
     const sprite = modelSprites.animal(animal.speciesId, pose, dir, isSleeping ? -1 : walkFrame);
     const reach = sprite ? Math.max(8, Math.min(30, sprite.w * 0.3)) : 14;
 
+    // In a tank, animals cruise between the bed and the surface, coming up now and then
+    if (tankLevel > 0) {
+      const water = tankLevel * ELEV_STEP - 4;
+      const room = Math.max(0, water - (sprite ? sprite.ay * 0.8 : 16) * baseScale);
+      const cruise = 0.5 + 0.5 * Math.sin(modelSprites.time * 0.00035 + (h % 100));
+      footY = bedY - (inLiveShow ? water : isSleeping ? room * 0.15 : room * (0.2 + cruise * 0.8));
+    }
+
+    if (isSelected && tankLevel > 0) drawSelectionRing(ctx, cx, footY, 18, timeMs);
+
     // Soft elliptical ground shadow (shrinks when leaping during marine shows)
     const leapFactor = Math.max(0.55, 1 - leap / 38);
     this.drawSoftGroundShadow(
       ctx,
       cx + 4 * baseScale,
-      footY + 1,
+      bedY + 1,
       reach * baseScale * leapFactor,
       reach * 0.46 * baseScale * leapFactor,
       0.26 * leapFactor,
     );
 
     // Animated swim / surface ripple rings for Marine Mania swimmers
-    if (isSwimming && !inLiveShow) {
+    if (isSwimming && !inLiveShow && tankLevel === 0) {
       const ripplePhase = ((timeMs * 0.0012 + (h % 17) * 0.11) % 1);
       const rippleR = (10 + ripplePhase * 11) * baseScale;
       ctx.save();

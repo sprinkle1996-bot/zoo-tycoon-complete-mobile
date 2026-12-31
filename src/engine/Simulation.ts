@@ -1,3 +1,4 @@
+import { fenceHeightNeeded, maxCliffStep } from '../world/enclosureHeights';
 import { evaluateGuestLowNeedThought, rollDonationBoxAmount } from '../core/GuestAI';
 import { findDrtCaptureTarget, getTourGuideDonationMultiplier } from '../core/StaffSystem';
 import { ALL_ANIMALS, ANIMAL_CATALOG, BUILDING_CATALOG, FENCE_CATALOG } from '../data/catalog';
@@ -412,6 +413,21 @@ export class SimulationEngine {
           this.damageExhibitFence(map, exhibit, 4, callbacks);
         }
 
+        // Jumpers and climbers go over a fence that is too low once they are restless
+        if (
+          !animal.isBaby &&
+          !exhibit.isTank &&
+          exhibit.lowestFencePx < fenceHeightNeeded(animal.speciesId) &&
+          animal.happiness < 75 &&
+          Math.random() < dt * 0.012
+        ) {
+          animal.isEscaped = true;
+          animal.exhibitId = null;
+          animal.aiState = 'Escaped';
+          callbacks.onNotify(`${animal.name} got over the fence at ${exhibit.name}! Build it taller.`, 'error');
+          callbacks.onExhibitsDirty();
+        }
+
         // Rare power surge if dinosaur is unhappy inside an electrified exhibit
         if (
           cfg.requiresElectricFence &&
@@ -507,14 +523,26 @@ export class SimulationEngine {
             return !isWater;
           });
           const pool = candidates.length > 0 ? candidates : exhibit.tiles;
-          const pick = pool[Math.floor(Math.random() * pool.length)];
-          animal.targetX = pick.x + 0.25 + Math.random() * 0.5;
-          animal.targetY = pick.y + 0.25 + Math.random() * 0.5;
+          const maxStep = maxCliffStep(animal.speciesId);
+          // Look for somewhere it can walk to without going over a cliff; otherwise stay put
+          for (let attempt = 0; attempt < 6; attempt++) {
+            const pick = pool[Math.floor(Math.random() * pool.length)];
+            const tx = pick.x + 0.25 + Math.random() * 0.5;
+            const ty = pick.y + 0.25 + Math.random() * 0.5;
+            if (!cfg.requiresTank && !map.isWalkClear(animal.x, animal.y, tx, ty, maxStep)) continue;
+            animal.targetX = tx;
+            animal.targetY = ty;
+            break;
+          }
         } else if (!cfg.requiresTank) {
           const rx = clamp(Math.floor(animal.x + (Math.random() * 8 - 4)), 2, map.width - 3);
           const ry = clamp(Math.floor(animal.y + (Math.random() * 8 - 4)), 2, map.height - 3);
           const tile = map.getTile(rx, ry);
-          if (tile && !TERRAIN_MAP[tile.terrain].isWater) {
+          if (
+            tile &&
+            !TERRAIN_MAP[tile.terrain].isWater &&
+            map.isWalkClear(animal.x, animal.y, rx + 0.5, ry + 0.5, maxCliffStep(animal.speciesId))
+          ) {
             animal.targetX = rx + 0.5;
             animal.targetY = ry + 0.5;
           }
@@ -1109,7 +1137,7 @@ export class SimulationEngine {
       const ny = cy + d.dy;
       const tile = map.getTile(nx, ny);
       if (!tile || tile.exhibitId || TERRAIN_MAP[tile.terrain].isWater) continue;
-      if (tile.path) walkable.push({ x: nx, y: ny });
+      if (tile.path && map.stepBetween(cx, cy, nx, ny) <= 1) walkable.push({ x: nx, y: ny });
     }
 
     if (walkable.length === 0) {
@@ -1161,7 +1189,7 @@ export class SimulationEngine {
       for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]] as const) {
         const t = map.getTile(nx, ny);
         const ni = ny * map.width + nx;
-        if (!t?.path || t.exhibitId || dist[ni] >= 0) continue;
+        if (!t?.path || t.exhibitId || dist[ni] >= 0 || map.stepBetween(x, y, nx, ny) > 1) continue;
         dist[ni] = dist[i] + 1;
         queue.push(ni);
       }

@@ -1,3 +1,4 @@
+import { fenceHeightNeeded } from './enclosureHeights';
 import { TERRAIN_MAP } from '../data/terrain';
 import type { TileMap } from '../engine/TileMap';
 import type { AnimalEntity, ExhibitInfo } from '../types/entities';
@@ -187,7 +188,7 @@ export function calculateSuitability(
     } else if (exhibit.avgWaterDepth < animalConfig.tank.minDepth) {
       terrainScore = Math.max(4, terrainScore - 12);
       issues.push(
-        `Deepen tank to Depth ${animalConfig.tank.minDepth}+ (currently ${Math.round(exhibit.avgWaterDepth)}).`,
+        `Raise the tank walls to height ${animalConfig.tank.minDepth} or more (now ${Math.round(exhibit.avgWaterDepth)}).`,
       );
     }
     const wantsSand = (animalConfig.terrain.sand ?? 0) > 0 || (animalConfig.terrain.snow ?? 0) > 0;
@@ -336,6 +337,9 @@ export function calculateSuitability(
     );
   }
   const fenceTooWeak = exhibit.minFenceStrength < animalConfig.minFenceStrength;
+  if (!exhibit.isTank && exhibit.lowestFencePx < fenceHeightNeeded(animalConfig.id)) {
+    issues.unshift(`Raise the fence: ${animalConfig.name} can get over it.`);
+  }
   if (fenceTooWeak) {
     cleanFencePts -= 4;
     issues.push(

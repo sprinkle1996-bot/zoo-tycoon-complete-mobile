@@ -1,5 +1,13 @@
 import { ANIMAL_CATALOG, FENCE_CATALOG, SCENERY_CATALOG } from '../data/catalog';
 import { TERRAIN_MAP } from '../data/terrain';
+import {
+  DEFAULT_FENCE_HEIGHT,
+  DEFAULT_TANK_HEIGHT,
+  fenceHeightPx,
+  MAX_FENCE_HEIGHT,
+  MAX_TANK_HEIGHT,
+  wallCostScale,
+} from '../world/enclosureHeights';
 import type {
   AnimalEntity,
   AnimalId,
@@ -139,6 +147,7 @@ export function estimateFenceSegmentsCost(
   map: TileMap,
   segments: readonly StagedFenceEdge[],
   fenceId: FenceId,
+  height: number,
 ): {
   cost: number;
   placeCount: number;
@@ -204,8 +213,9 @@ export function estimateFenceSegmentsCost(
     }
 
     placeCount++;
-    if (!existing || existing.fenceId !== fenceId || existing.health < 100) {
-      cost += cfg.cost;
+    const sameHeight = cfg.isTankWall || (existing?.h ?? DEFAULT_FENCE_HEIGHT) === height;
+    if (!existing || existing.fenceId !== fenceId || existing.health < 100 || !sameHeight) {
+      cost += Math.round(cfg.cost * wallCostScale(Boolean(cfg.isTankWall), height));
     }
   }
 
@@ -216,6 +226,7 @@ export function placeFenceSegments(
   map: TileMap,
   segments: readonly StagedFenceEdge[],
   fenceId: FenceId,
+  height: number,
 ): { placed: number; removed: number } {
   const cfg = FENCE_CATALOG[fenceId];
   let placed = 0;
@@ -235,6 +246,7 @@ export function placeFenceSegments(
         isGate: Boolean(cfg.isGate),
         isPowered: Boolean(cfg.isElectrified),
         isTankWall: Boolean(cfg.isTankWall),
+        ...(cfg.isTankWall ? {} : { h: height }),
       });
       placed++;
     }
@@ -250,6 +262,7 @@ export function estimateFenceRectCost(
   x2: number,
   y2: number,
   fenceId: FenceId,
+  height: number,
 ): { cost: number; segmentCount: number; valid: boolean; reason?: string } {
   const minX = Math.min(x1, x2);
   const maxX = Math.max(x1, x2);
@@ -290,7 +303,7 @@ export function estimateFenceRectCost(
   }
   const gateExtra = cfg.isTankWall ? FENCE_CATALOG.tank_portal.cost : FENCE_CATALOG.exhibit_gate.cost;
   return {
-    cost: newSegs * cfg.cost + gateExtra,
+    cost: newSegs * Math.round(cfg.cost * wallCostScale(Boolean(cfg.isTankWall), height)) + gateExtra,
     segmentCount: segs.length,
     valid: true,
   };
@@ -309,6 +322,7 @@ export function placeFenceRect(
   x2: number,
   y2: number,
   fenceId: FenceId,
+  height = FENCE_CATALOG[fenceId].isTankWall ? DEFAULT_TANK_HEIGHT : DEFAULT_FENCE_HEIGHT,
 ): number {
   const minX = Math.min(x1, x2);
   const maxX = Math.max(x1, x2);
@@ -360,8 +374,20 @@ export function placeFenceRect(
       isGate,
       isPowered: Boolean(cfg.isElectrified),
       isTankWall: Boolean(cfg.isTankWall),
+      ...(cfg.isTankWall ? {} : { h: height }),
     });
     placed++;
+  }
+
+  // A tank needs a level bed: it settles at the lowest ground it covers
+  let bed = Infinity;
+  if (cfg.isTankWall) {
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const t = map.getTile(x, y);
+        if (t) bed = Math.min(bed, ...t.corners);
+      }
+    }
   }
 
   for (let y = minY; y <= maxY; y++) {
@@ -371,7 +397,8 @@ export function placeFenceRect(
       if (tile.path) tile.path = null;
       if (cfg.isTankWall) {
         tile.terrain = 'salt_water';
-        tile.waterDepth = Math.max(tile.waterDepth, 4);
+        tile.waterDepth = height;
+        map.levelTile(x, y, bed);
       }
     }
   }
@@ -415,6 +442,7 @@ export function autoPlaceExhibitGate(map: TileMap, exhibit: ExhibitInfo): boolea
     fenceId: gateId,
     health: 100,
     isGate: true,
+    h: best.seg.h,
     isPowered: best.seg.isPowered,
     isTankWall: gateId === 'tank_portal' || best.seg.isTankWall,
   });
@@ -463,6 +491,7 @@ export function relocateOrPlaceGateOnEdge(
     const restoreFenceId = seg.fenceId;
     const restorePowered = seg.isPowered;
     const restoreTankWall = seg.isTankWall;
+    const restoreHeight = seg.h;
 
     for (const tc of exhibit.tiles) {
       const et = map.getTile(tc.x, tc.y);
@@ -476,6 +505,7 @@ export function relocateOrPlaceGateOnEdge(
             isGate: false,
             isPowered: restorePowered,
             isTankWall: restoreTankWall,
+            h: restoreHeight,
           });
           relocated = true;
         }
@@ -488,6 +518,7 @@ export function relocateOrPlaceGateOnEdge(
     health: 100,
     isGate: true,
     isPowered: seg.isPowered,
+    h: seg.h,
     isTankWall: gateId === 'tank_portal' || seg.isTankWall,
   });
 
@@ -510,6 +541,7 @@ export function placeGateOnTile(
         health: 100,
         isGate: true,
         isPowered: seg.isPowered,
+        h: seg.h,
         isTankWall: gateId === 'tank_portal' || seg.isTankWall,
       });
       return true;
@@ -579,18 +611,34 @@ export function analyzeFenceRemovalImpact(
   return { mergePair, escapeExhibits, escapeAnimalCount };
 }
 
-export function adjustTankWaterDepth(map: TileMap, exhibit: ExhibitInfo, delta: number): boolean {
-  let changed = false;
-  for (const tc of exhibit.tiles) {
-    const t = map.getTile(tc.x, tc.y);
-    if (!t || !TERRAIN_MAP[t.terrain].isWater) continue;
-    const next = Math.max(1, Math.min(6, (t.waterDepth || 3) + delta));
-    if (next !== t.waterDepth) {
-      t.waterDepth = next;
+/** Sets a tank's walls and water, or a fenced exhibit's fences, to a height. Returns how many wall sections changed. */
+export function setExhibitWallHeight(map: TileMap, exhibit: ExhibitInfo, level: number): number {
+  let sections = 0;
+  if (exhibit.isTank) {
+    const depth = Math.max(1, Math.min(MAX_TANK_HEIGHT, level));
+    let changed = false;
+    for (const tc of exhibit.tiles) {
+      const t = map.getTile(tc.x, tc.y);
+      if (!t) continue;
+      for (const dir of EDGE_DIRS) if (t.edges[dir.edge]) sections++;
+      if (!TERRAIN_MAP[t.terrain].isWater || t.waterDepth === depth) continue;
+      t.waterDepth = depth;
       changed = true;
     }
+    return changed ? sections : 0;
   }
-  return changed;
+  const h = Math.max(1, Math.min(MAX_FENCE_HEIGHT, level));
+  for (const tc of exhibit.tiles) {
+    const t = map.getTile(tc.x, tc.y);
+    if (!t) continue;
+    for (const dir of EDGE_DIRS) {
+      const seg = t.edges[dir.edge];
+      if (!seg || seg.isPerimeterWall || (seg.h ?? DEFAULT_FENCE_HEIGHT) === h) continue;
+      setSymmetricFence(map, tc.x, tc.y, dir.edge, { ...seg, h });
+      sections++;
+    }
+  }
+  return sections;
 }
 
 export function restoreExhibitPower(map: TileMap, exhibit: ExhibitInfo): boolean {
@@ -665,6 +713,7 @@ export function detectAndEvaluateExhibits(
 
   for (const tile of map.getAllTiles()) {
     tile.exhibitId = null;
+    tile.tankLevel = 0;
     if (tile.isExterior) {
       outside[tile.y * w + tile.x] = 1;
     }
@@ -750,6 +799,9 @@ export function detectAndEvaluateExhibits(
       let tankWallSegments = 0;
       let waterTileCount = 0;
       let waterDepthSum = 0;
+      let elevationSum = 0;
+      let lowestFencePx = Infinity;
+      let lowestFenceLevel: number = MAX_FENCE_HEIGHT;
       let landTileCount = 0;
 
       let cHead = 0;
@@ -768,6 +820,7 @@ export function detectAndEvaluateExhibits(
         const key = `${cx},${cy}`;
         tileKeys.add(key);
         terrainCounts[tile.terrain] = (terrainCounts[tile.terrain] ?? 0) + 1;
+        elevationSum += tile.elevation;
 
         if (TERRAIN_MAP[tile.terrain].isWater) {
           waterTileCount++;
@@ -822,6 +875,10 @@ export function detectAndEvaluateExhibits(
             } else {
               const str = seg.isPerimeterWall ? 5 : getFenceStrength(seg.fenceId);
               if (str < minFenceStrength) minFenceStrength = str;
+              if (!seg.isPerimeterWall && !seg.isTankWall && fCfg) {
+                lowestFencePx = Math.min(lowestFencePx, fenceHeightPx(fCfg.heightPx, seg));
+                lowestFenceLevel = Math.min(lowestFenceLevel, seg.h ?? DEFAULT_FENCE_HEIGHT);
+              }
             }
             if (fCfg?.isElectrified) {
               electricSegments++;
@@ -858,6 +915,13 @@ export function detectAndEvaluateExhibits(
       const isTank = tankWallSegments > 0 && waterTileCount > 0;
       const isHybridTank = isTank && landTileCount >= 2;
       const avgWaterDepth = waterTileCount > 0 ? waterDepthSum / waterTileCount : 0;
+      if (isTank) {
+        const level = Math.max(1, Math.min(MAX_TANK_HEIGHT, Math.round(avgWaterDepth)));
+        for (const tc of tiles) {
+          const t = map.getTile(tc.x, tc.y);
+          if (t) t.tankLevel = level;
+        }
+      }
       const avgFenceHealth =
         fenceSegmentCount > 0 ? Math.round(fenceHealthSum / fenceSegmentCount) : 100;
 
@@ -881,6 +945,9 @@ export function detectAndEvaluateExhibits(
         gateCoord,
         minFenceStrength,
         avgFenceHealth,
+        lowestFencePx: Number.isFinite(lowestFencePx) ? lowestFencePx : 99,
+        fenceHeight: Number.isFinite(lowestFencePx) ? lowestFenceLevel : DEFAULT_FENCE_HEIGHT,
+        avgElevation: elevationSum / Math.max(1, tiles.length),
         damagedFenceCount,
         isElectrified: electricSegments > 0,
         isPowered: electricSegments > 0 && unpoweredSegments === 0,

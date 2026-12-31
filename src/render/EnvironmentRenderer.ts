@@ -1,15 +1,13 @@
 import type { Sprite } from './model3d';
 import { modelSprites } from './ModelSprites';
 import { TERRAIN_MAP } from '../data/terrain';
-import { edgeNeighborDelta, ELEV_STEP, HALF_H, HALF_W, TILE_H, viewEdgeToMapEdge } from '../engine/IsoMath';
+import { edgeNeighborDelta, HALF_H, HALF_W, TILE_H, viewEdgeToMapEdge, type Point2D } from '../engine/IsoMath';
 import type { TileMap } from '../engine/TileMap';
 import type { LitterItem } from '../types/entities';
 import type { MapRotation } from '../types/game';
 import type { FenceSegment, TileData } from '../types/grid';
-import type { TerrainConfig } from '../types/registry';
 import {
   computeFoliageSway,
-  computeTileSlopeInfo,
   getFenceIntegrityState,
   sampleTankBubbles,
 } from '../world/EnvironmentSystem';
@@ -25,103 +23,6 @@ import type { SpriteFactory } from './SpriteFactory';
  * - 3-state fence integrity (intact / worn / broken) + electric fence spark arcs
  */
 export class EnvironmentRenderer {
-  drawElevationSlopes(
-    ctx: CanvasRenderingContext2D,
-    map: TileMap,
-    tile: TileData,
-    pos: { x: number; y: number },
-    rot: MapRotation,
-    cfg: TerrainConfig,
-  ): void {
-    const slope = computeTileSlopeInfo(tile, map, rot);
-    if (!slope.hasSlopes) return;
-
-    // Front-left angled cliff/slope face (sunlit-mid tone)
-    if (slope.dropSouth > 0) {
-      const h = slope.dropSouth * ELEV_STEP + 2;
-      const grad = ctx.createLinearGradient(pos.x - HALF_W, pos.y + HALF_H, pos.x - HALF_W, pos.y + HALF_H + h);
-      grad.addColorStop(0, cfg.baseColor);
-      grad.addColorStop(0.24, cfg.cliffLeft);
-      grad.addColorStop(1, cfg.cliffRight);
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(pos.x - HALF_W, pos.y + HALF_H);
-      ctx.lineTo(pos.x, pos.y + TILE_H);
-      ctx.lineTo(pos.x, pos.y + TILE_H + h);
-      ctx.lineTo(pos.x - HALF_W, pos.y + HALF_H + h);
-      ctx.closePath();
-      ctx.fill();
-
-      // Sunlit top bevel highlight + earthen strata ridge
-      ctx.strokeStyle = 'rgba(255, 245, 210, 0.24)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(pos.x - HALF_W, pos.y + HALF_H + 1);
-      ctx.lineTo(pos.x, pos.y + TILE_H + 1);
-      ctx.stroke();
-
-      ctx.strokeStyle = 'rgba(28, 22, 14, 0.26)';
-      ctx.lineWidth = 0.9;
-      ctx.beginPath();
-      ctx.moveTo(pos.x - HALF_W, pos.y + HALF_H + h * 0.55);
-      ctx.lineTo(pos.x, pos.y + TILE_H + h * 0.55);
-      ctx.stroke();
-    }
-
-    // Front-right angled cliff/slope face (shadowed side)
-    if (slope.dropEast > 0) {
-      const h = slope.dropEast * ELEV_STEP + 2;
-      const grad = ctx.createLinearGradient(pos.x, pos.y + TILE_H, pos.x, pos.y + TILE_H + h);
-      grad.addColorStop(0, cfg.cliffLeft);
-      grad.addColorStop(0.32, cfg.cliffRight);
-      grad.addColorStop(1, '#261e15');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(pos.x, pos.y + TILE_H);
-      ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H);
-      ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H + h);
-      ctx.lineTo(pos.x, pos.y + TILE_H + h);
-      ctx.closePath();
-      ctx.fill();
-
-      // Shadowed corner crease + strata
-      ctx.strokeStyle = 'rgba(12, 10, 8, 0.34)';
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.moveTo(pos.x, pos.y + TILE_H);
-      ctx.lineTo(pos.x, pos.y + TILE_H + h);
-      ctx.moveTo(pos.x, pos.y + TILE_H + h * 0.55);
-      ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H + h * 0.55);
-      ctx.stroke();
-    }
-
-    // Subtle ambient occlusion shadow cast at the foot of adjacent higher slopes (N/W)
-    if (slope.riseNorth > 0) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(10, 18, 8, 0.18)';
-      ctx.beginPath();
-      ctx.moveTo(pos.x, pos.y);
-      ctx.lineTo(pos.x + HALF_W, pos.y + HALF_H);
-      ctx.lineTo(pos.x + HALF_W - 7, pos.y + HALF_H + 4);
-      ctx.lineTo(pos.x - 5, pos.y + 5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-    if (slope.riseWest > 0) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(255, 248, 215, 0.1)';
-      ctx.beginPath();
-      ctx.moveTo(pos.x - HALF_W, pos.y + HALF_H);
-      ctx.lineTo(pos.x, pos.y);
-      ctx.lineTo(pos.x + 5, pos.y + 4);
-      ctx.lineTo(pos.x - HALF_W + 7, pos.y + HALF_H + 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-
   drawAnimatedWaterTile(
     ctx: CanvasRenderingContext2D,
     map: TileMap,
@@ -129,8 +30,6 @@ export class EnvironmentRenderer {
     pos: { x: number; y: number },
     rot: MapRotation,
     shimmerPhase: number,
-    timeMs: number,
-    isMarineTank: boolean,
   ): void {
     const nDir = edgeNeighborDelta(viewEdgeToMapEdge('n', rot));
     const eDir = edgeNeighborDelta(viewEdgeToMapEdge('e', rot));
@@ -138,8 +37,8 @@ export class EnvironmentRenderer {
     const wDir = edgeNeighborDelta(viewEdgeToMapEdge('w', rot));
 
     // Depth tinting layer
-    if (tile.waterDepth >= 3 || isMarineTank) {
-      const depth = Math.max(tile.waterDepth, isMarineTank ? 3 : 2);
+    if (tile.waterDepth >= 3) {
+      const depth = tile.waterDepth;
       const deepAlpha = Math.min(0.36, (depth - 2) * 0.1);
       ctx.fillStyle = `rgba(6, 38, 66, ${deepAlpha.toFixed(2)})`;
       ctx.beginPath();
@@ -149,43 +48,6 @@ export class EnvironmentRenderer {
       ctx.lineTo(pos.x - HALF_W, pos.y + HALF_H);
       ctx.closePath();
       ctx.fill();
-    }
-
-    // Underwater kelp blades, submerged stones, and rising bubbles inside Marine Mania tanks!
-    if (isMarineTank) {
-      const seed = (tile.x * 41 + tile.y * 97) & 63;
-      if (seed % 5 === 0) {
-        // Underwater swaying kelp fronds
-        const sway = Math.sin(timeMs * 0.0028 + tile.x + tile.y) * 2.6;
-        ctx.save();
-        ctx.strokeStyle = 'rgba(34, 128, 92, 0.56)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(pos.x - 5, pos.y + HALF_H + 5);
-        ctx.quadraticCurveTo(pos.x - 5 + sway, pos.y + HALF_H - 1, pos.x - 4 + sway * 1.4, pos.y + HALF_H - 7);
-        ctx.moveTo(pos.x + 2, pos.y + HALF_H + 6);
-        ctx.quadraticCurveTo(pos.x + 2 - sway * 0.8, pos.y + HALF_H + 1, pos.x + 3 + sway, pos.y + HALF_H - 5);
-        ctx.stroke();
-        ctx.restore();
-      } else if (seed % 7 === 1) {
-        // Submerged seabed pebbles
-        ctx.fillStyle = 'rgba(42, 86, 102, 0.45)';
-        ctx.beginPath();
-        ctx.ellipse(pos.x + 4, pos.y + HALF_H + 2, 5.5, 2.4, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      const bubbles = sampleTankBubbles(tile.x, tile.y, Math.max(3, tile.waterDepth), timeMs);
-      if (bubbles.length > 0) {
-        ctx.save();
-        for (const b of bubbles) {
-          ctx.fillStyle = `rgba(220, 250, 255, ${b.alpha.toFixed(2)})`;
-          ctx.beginPath();
-          ctx.arc(pos.x + b.offsetX, pos.y + b.offsetY, b.radius, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-      }
     }
 
     // Crisp 2003 sandy shoreline banks + gentle animated turquoise foam where water meets land
@@ -247,6 +109,77 @@ export class EnvironmentRenderer {
     }
   }
 
+  /** Sandy floor of a tank with weed, seen through the full depth of water. */
+  drawTankBed(ctx: CanvasRenderingContext2D, tile: TileData, quad: readonly Point2D[], timeMs: number): void {
+    const x = quad[0].x;
+    const y = quad[1].y;
+    const seed = (tile.x * 41 + tile.y * 97) & 63;
+    if (seed % 5 === 0) {
+      const sway = Math.sin(timeMs * 0.0018 + tile.x + tile.y) * 3;
+      const tall = 8 + tile.tankLevel * 5;
+      ctx.strokeStyle = 'rgba(46, 132, 82, 0.8)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (const [ox, len] of [[-6, 1], [0, 0.75], [5, 0.9]] as const) {
+        ctx.moveTo(x + ox, y + 5);
+        ctx.quadraticCurveTo(x + ox - sway, y + 5 - tall * len * 0.5, x + ox + sway, y + 5 - tall * len);
+      }
+      ctx.stroke();
+    } else if (seed % 7 === 1) {
+      ctx.fillStyle = 'rgba(46, 74, 88, 0.75)';
+      ctx.beginPath();
+      ctx.ellipse(x + 4, y + 2, 7, 3.4, 0, 0, Math.PI * 2);
+      ctx.ellipse(x - 5, y + 4, 4, 2.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  /** The water surface of a tank, laid over the animals below it. */
+  drawTankSurface(
+    ctx: CanvasRenderingContext2D,
+    map: TileMap,
+    tile: TileData,
+    quad: readonly Point2D[],
+    rot: MapRotation,
+    shimmerPhase: number,
+    timeMs: number,
+  ): void {
+    const [t, r, b, l] = quad;
+    for (const bubble of sampleTankBubbles(tile.x, tile.y, tile.tankLevel, timeMs)) {
+      ctx.fillStyle = `rgba(225, 250, 255, ${bubble.alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(t.x + bubble.offsetX, r.y + bubble.offsetY, bubble.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(46, 158, 200, 0.36)';
+    ctx.beginPath();
+    for (const p of quad) ctx.lineTo(p.x, p.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // A bright line where the water meets glass or a deck
+    const foam = 0.4 + 0.2 * Math.sin(shimmerPhase * 1.45 + tile.x * 0.9 + tile.y * 0.7);
+    ctx.strokeStyle = `rgba(226, 251, 255, ${foam.toFixed(2)})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (const [edge, p, q] of [['n', t, r], ['e', r, b], ['s', b, l], ['w', l, t]] as const) {
+      const mapEdge = viewEdgeToMapEdge(edge, rot);
+      const d = edgeNeighborDelta(mapEdge);
+      const next = map.getTile(tile.x + d.x, tile.y + d.y);
+      if (!tile.edges[mapEdge] && next && TERRAIN_MAP[next.terrain].isWater) continue;
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(q.x, q.y);
+    }
+    ctx.stroke();
+
+    const wave = Math.sin(shimmerPhase + tile.x * 0.7 + tile.y * 0.9);
+    if (wave > 0.2) {
+      ctx.fillStyle = `rgba(236, 253, 255, ${(0.2 + (wave - 0.2) * 0.4).toFixed(2)})`;
+      ctx.fillRect(t.x - 9 + wave * 5, r.y - 2, 13, 1.5);
+      ctx.fillRect(t.x + 2 - wave * 4, r.y + 4, 8, 1.2);
+    }
+  }
+
   /**
    * Renders translucent tinted acrylic glass wall styling for Marine Mania tanks so depth
    * layers, waterline meniscus, and swimming animals beneath the surface stay clearly visible.
@@ -261,15 +194,18 @@ export class EnvironmentRenderer {
     isGlass: boolean,
     postColor: string,
     timeMs: number,
+    isFront: boolean,
   ): void {
     if (isGlass) {
       const grad = ctx.createLinearGradient(x1, y1 - h, x1, y1);
-      grad.addColorStop(0, 'rgba(130, 224, 248, 0.34)');
-      grad.addColorStop(0.55, 'rgba(42, 162, 206, 0.44)');
-      grad.addColorStop(1, 'rgba(18, 92, 134, 0.58)');
+      // The near glass stays clear enough to watch the animals through
+      grad.addColorStop(0, isFront ? 'rgba(150, 228, 248, 0.2)' : 'rgba(130, 216, 242, 0.3)');
+      grad.addColorStop(0.5, isFront ? 'rgba(48, 158, 204, 0.24)' : 'rgba(46, 150, 196, 0.38)');
+      grad.addColorStop(1, isFront ? 'rgba(16, 84, 130, 0.38)' : 'rgba(18, 88, 132, 0.5)');
       ctx.fillStyle = grad;
     } else {
-      ctx.fillStyle = 'rgba(136, 156, 168, 0.92)';
+      // Poured concrete, lit from the left like everything else
+      ctx.fillStyle = (x2 - x1) * (y2 - y1) > 0 ? '#aaa698' : '#87837a';
     }
 
     ctx.beginPath();
@@ -286,8 +222,9 @@ export class EnvironmentRenderer {
       ctx.strokeStyle = 'rgba(225, 252, 255, 0.8)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(x1, y1 - h * 0.8 + wave);
-      ctx.lineTo(x2, y2 - h * 0.8 - wave);
+      const line = Math.max(1, h - 5);
+      ctx.moveTo(x1, y1 - line + wave * 0.5);
+      ctx.lineTo(x2, y2 - line - wave * 0.5);
       ctx.stroke();
 
       // Diagonal acrylic glare streak
@@ -298,6 +235,42 @@ export class EnvironmentRenderer {
       ctx.beginPath();
       ctx.moveTo(mx - 4, my - h * 0.72);
       ctx.lineTo(mx + 2, my - h * 0.22);
+      ctx.stroke();
+    } else {
+      const slope = (y2 - y1) / (x2 - x1 || 1);
+      if (!isFront) {
+        // The inside face is under water almost to the rim
+        ctx.fillStyle = 'rgba(24, 104, 146, 0.42)';
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.lineTo(x2, y2 - Math.max(0, h - 5));
+        ctx.lineTo(x1, y1 - Math.max(0, h - 5));
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        // Shutter lines and tie holes
+        ctx.strokeStyle = 'rgba(52, 48, 42, 0.26)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let up = 12; up < h - 3; up += 12) {
+          ctx.moveTo(x1, y1 - up);
+          ctx.lineTo(x2, y2 - up);
+        }
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(52, 48, 42, 0.42)';
+        for (let up = 6; up < h - 5; up += 12) {
+          for (const f of [0.25, 0.75]) {
+            const x = x1 + (x2 - x1) * f;
+            ctx.fillRect(x - 0.8, y1 + (x - x1) * slope - up, 1.6, 1.6);
+          }
+        }
+      }
+      ctx.strokeStyle = '#d8d4c6';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1 - h + 2);
+      ctx.lineTo(x2, y2 - h + 2);
       ctx.stroke();
     }
 

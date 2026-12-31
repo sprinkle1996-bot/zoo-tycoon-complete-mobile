@@ -12,7 +12,7 @@ import type {
   GameDate,
   ScenarioProgress,
 } from '../types/game';
-import type { FenceSegment, PathType, TerrainType, TileCoord } from '../types/grid';
+import type { Corners, FenceSegment, PathType, TerrainType, TileCoord } from '../types/grid';
 import type { GameStore } from './GameStore';
 
 export const SAVE_STORAGE_KEY = 'ztcc_saved_zoo_v1';
@@ -25,6 +25,7 @@ const COMPLETED_SCENARIOS_KEY = 'ztcc_completed_scenarios_v1';
 export interface CompactTileRecord {
   t: TerrainType;
   el?: number;
+  c?: Corners;
   p?: PathType;
   wd?: number;
   en?: boolean;
@@ -38,6 +39,8 @@ export interface CompactTileRecord {
 
 export interface ZooSaveFile {
   version: 1;
+  /** Set once a save stores corner heights. Older saves have stepped terrain, which is smoothed on loading. */
+  slopes?: true;
   savedAt: string;
   zooName: string;
   mapWidth: number;
@@ -99,7 +102,8 @@ export function serializeZoo(store: GameStore): ZooSaveFile {
   const state = store.getState();
   const tiles: CompactTileRecord[] = store.map.getAllTiles().map((tile) => {
     const rec: CompactTileRecord = { t: tile.terrain };
-    if (tile.elevation !== 0) rec.el = tile.elevation;
+    if (!store.map.isLevel(tile)) rec.c = [...tile.corners];
+    else if (tile.elevation !== 0) rec.el = tile.elevation;
     if (tile.path) rec.p = tile.path;
     if (tile.waterDepth !== 0) rec.wd = tile.waterDepth;
     if (tile.isEntrance) rec.en = true;
@@ -124,6 +128,7 @@ export function serializeZoo(store: GameStore): ZooSaveFile {
 
   return {
     version: 1,
+    slopes: true,
     savedAt: new Date().toISOString(),
     zooName: state.zooName,
     mapWidth: store.map.width,
