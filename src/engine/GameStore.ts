@@ -1,14 +1,14 @@
 import type { BiomeId } from '../data/biomes';
 import { findCrater, MAP_LAYOUT_BY_ID, naturalScenery } from '../world/mapLayouts';
-import { covers, doorstep, plotOf, plotSize, plotTiles, type PlotRect, sceneryCovers, sceneryPlot, scenerySize } from '../world/footprints';
+import { around, covers, doorstep, plotOf, plotSize, plotTiles, type PlotRect, sceneryCovers, sceneryPlot, scenerySize } from '../world/footprints';
 import { careCost, exhibitGoals, HABITATS, mainSpecies, speciesName } from '../world/exhibitCare';
 import { planLandscape, type LandscapePlan } from '../world/landscaper';
 import type { ShowKind } from '../world/marineShows';
 import { isAviaryFence } from '../world/aviary';
 import { ground } from '../world/flight';
 import { type Monorail, STATION } from '../world/monorail';
-import { MAX_STATION, MIN_STATION } from '../world/railWays';
-import { adopt, bendTrack, layTo, levelOf, newRailPlan, openEnds, packPlan, type RailPlan, removeTrack, type SavedRailPlan, settleTrack, shiftTrack, tidyTrack, unpackPlan } from '../world/track';
+import { MAX_STATION, MIN_STATION, pathToStation } from '../world/railWays';
+import { adopt, bendTrack, joinStation, layTo, levelOf, newRailPlan, openEnds, packPlan, type RailPlan, removeTrack, type SavedRailPlan, settleTrack, shiftTrack, tidyTrack, unpackPlan } from '../world/track';
 import { DAYS_PER_SECOND, FIRST_BIRTH_GRANTS, laysEggs } from '../world/breeding';
 import { herdsIn, offerFor, priceFor, saleOf, staysBecause } from '../world/trade';
 import { expandExhibit, planAllRound, planSide, sideOf, type ExpandPlan } from '../world/expandExhibit';
@@ -1391,6 +1391,97 @@ export class GameStore {
     return this.railPlan;
   }
 
+  /** Stations go by the order they were built in. */
+  stationName(id: string): string {
+    return `Station ${this.buildings.filter((b) => b.buildingId === STATION).findIndex((b) => b.id === id) + 1}`;
+  }
+
+  /** What a new station needs: a path to its door, and a place on the line. */
+  private openStation(b: PlacedBuilding): void {
+    const name = this.stationName(b.id);
+    const paved = this.pavePathTo(b);
+    const path = paved > 0 ? ' A path now leads to its door.' : '';
+    const others = this.buildings.filter((x) => x.buildingId === STATION).length - 1;
+    if (this.railPlan.mode === 'manual') {
+      this.notify(`Built ${name}.${path}`, 'success');
+      if (others > 0) {
+        // Its panel offers both ways to join it on
+        this.state.activeTool = { kind: 'pan' };
+        this.state.activeDock = null;
+        this.state.inspector = { kind: 'building', buildingId: b.id };
+      }
+    } else if (this.rail().stationAt(b.id)?.joined) {
+      this.notify(`${name} joined the line.${path}`, 'success');
+    } else this.notify(`Built ${name}.${path}${others === 0 ? ' Place another one far away, and trains start running.' : ''}`, 'success');
+  }
+
+  /** Lays what path is missing between a station and the paths that guests use. Returns how many tiles that took. */
+  private pavePathTo(b: PlacedBuilding): number {
+    if (this.rail().stationAt(b.id)?.stop.door) return 0;
+    const plot = plotOf(b);
+    const front = doorstep(plot, b.facing ?? 0);
+    const way = pathToStation(this.map, b, [front[1], front[0], front[2], ...around(plot)].filter(Boolean), (x, y) => this.buildings.some((o) => covers(o, x, y)) || this.scenery.some((s) => sceneryCovers(s, x, y)));
+    if (!way) return 0;
+    const near = this.map.getTile(way[0].x, way[0].y)?.path ?? 'asphalt_path';
+    const kind = PATH_MAP[near].bridge ? 'asphalt_path' : near;
+    const missing = way.filter((c) => !this.map.getTile(c.x, c.y)?.path);
+    const econ = this.state.economy;
+    const price = missing.length * PATH_MAP[kind].cost;
+    if (missing.length === 0 || (!econ.unlimitedCash && econ.cash < price)) return 0;
+    for (const c of missing) this.map.placePath(c.x, c.y, kind);
+    if (!econ.unlimitedCash) econ.cash -= price;
+    econ.totalSpentConstruction += price;
+    econ.currentMonthLedger.constructionCosts += price;
+    this.recomputeExhibits();
+    return missing.length;
+  }
+
+  connectStationPath(id: string): void {
+    const b = this.buildings.find((x) => x.id === id && x.buildingId === STATION);
+    if (!b) return;
+    this.undoable(this.takeSnapshot(), () => {
+      const n = this.pavePathTo(b);
+      if (n === 0) {
+        this.notify(`No paths near enough to ${this.stationName(id)}, or something is in the way. Lay one to its door from Build.`, 'warning');
+        return false;
+      }
+      this.state.hasUnsavedChanges = true;
+      this.notify(`A path now leads to ${this.stationName(id)}.`, 'success');
+      this.emit();
+      return true;
+    });
+  }
+
+  /** Starts laying track at a station. */
+  layFromStation(id: string): void {
+    const b = this.buildings.find((x) => x.id === id && x.buildingId === STATION);
+    if (!b) return;
+    const from = layTo(this.map, this.buildings, this.railPlan, null, { x: b.x, y: b.y }).from;
+    this.state.inspector = null;
+    this.state.activeDock = null;
+    this.state.activeTool = { kind: 'track', job: 'lay', from };
+    this.emit();
+  }
+
+  /** Works a station into hand-built track by itself. */
+  joinStationToLine(id: string): void {
+    const b = this.buildings.find((x) => x.id === id && x.buildingId === STATION);
+    if (!b || this.railPlan.mode !== 'manual') return;
+    this.undoable(this.takeSnapshot(), () => {
+      const res = joinStation(this.map, this.buildings, this.railPlan, b);
+      if (!res.changed) {
+        this.notify(res.problem ?? 'That did not work.', 'warning');
+        return false;
+      }
+      this.state.hasUnsavedChanges = true;
+      const { line } = this.rail();
+      this.notify(`${this.stationName(id)} joined the line${line ? `: ${line.stops.length} stations` : ''}.`, 'success');
+      this.emitSfx('victory');
+      this.emit();
+      return true;
+    });
+  }
+
   stationLevel(b: PlacedBuilding): number {
     return levelOf(this.railPlan, b);
   }
@@ -1470,7 +1561,7 @@ export class GameStore {
         this.state.hasUnsavedChanges = true;
         const after = this.rail().line?.stops.length ?? 0;
         if (after > before || (this.rail().line?.loop && !looped)) {
-          this.notify(this.rail().line!.loop ? 'The loop is closed. Trains go all the way round.' : `${after} stations connected. The train is running.`, 'success');
+this.notify(this.rail().line!.loop && !looped ? 'The loop is closed. Trains go all the way round.' : `${after} stations on the line now.`, 'success');
           this.emitSfx('victory');
         }
       }
@@ -4176,7 +4267,8 @@ export class GameStore {
       econ.totalSpentConstruction += p.cost;
       econ.currentMonthLedger.constructionCosts += p.cost;
       this.recomputeExhibits();
-      this.notify(`Built ${p.label}!`, 'success');
+      if (bId === STATION) this.openStation(this.buildings[this.buildings.length - 1]);
+      else this.notify(`Built ${p.label}!`, 'success');
     } else if (p.kind === 'staff') {
       const role = p.itemId as StaffRole;
       const pool = STAFF_NAMES[role];

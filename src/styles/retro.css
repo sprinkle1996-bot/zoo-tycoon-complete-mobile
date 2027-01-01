@@ -484,3 +484,7 @@
 .zt-track-foot button { flex: none; min-height: 44px; padding: 0 12px !important; }
 @media (min-width: 800px) { .zt-rail-setup { grid-template-columns: 1fr 1fr; align-items: center; } .zt-rail-setup .zt-care-note { grid-column: 1 / -1; } }
 @media (max-width: 360px) { .zt-track-pill .zt-seg-btn svg { display: none; } }
+
+.zt-station-card { min-width: 104px; justify-content: center; }
+.zt-station-card .zt-swatch-sub { color: #a8e39a; }
+.zt-station-card.bad .zt-swatch-sub { color: #ffb09e; }

@@ -4,7 +4,7 @@ import type { TileMap } from '../engine/TileMap';
 import type { ExhibitInfo, GuestEntity, PlacedBuilding } from '../types/entities';
 import type { TileCoord } from '../types/grid';
 import { around, doorstep, plotOf } from './footprints';
-import { beamPx, berth, BLOCKED, builtOn, DIRS, findWay, headingOf, key, lowestAt, STATION, tileCosts } from './railWays';
+import { beamPx, berth, BLOCKED, builtOn, DIRS, findWay, footpaths, headingOf, key, lowestAt, STATION, tileCosts } from './railWays';
 import { chainsOf, levelOf, newRailPlan, type RailPlan } from './track';
 
 export { STATION } from './railWays';
@@ -17,6 +17,8 @@ export const SEATS = 24;
 const TOP_SPEED = 3.6;
 const PULL = 1.5;
 const DWELL = 3.4;
+/** Seconds from the door to the platform. */
+export const CLIMB = 1.6;
 export const CARS = 3;
 export const CAR_GAP = 1.02;
 /** Slope the track likes to keep to, in pixels for each tile. */
@@ -53,23 +55,27 @@ export interface Train {
   at: number | null;
   wait: number;
   riders: number;
+  /** People who may still pass its doors at this moment, and how long it has been held for the last ones. */
+  flow?: number;
+  held?: number;
 }
 
 /** Where people can stand on the platform. */
 export function platformSpot(b: PlacedBuilding, seed: number): { x: number; y: number } {
   const r = plotOf(b);
   const f = b.facing ?? 0;
-  // Clear of the stairs, which come up at one end
-  const along = (f === 0 || f === 3 ? 0.9 : 0.35) + ((seed * 0.618) % 1) * 1.75;
+  // Clear of the escalator, which comes up at one end
+  const along = (f === 0 || f === 3 ? 0.9 : 0.25) + ((seed * 0.618) % 1) * 1.85;
   const deep = 0.3 + ((seed * 0.377) % 1) * 0.42;
   if (f === 0) return { x: r.x + along, y: r.y + 1 + deep };
   if (f === 2) return { x: r.x + along, y: r.y + 1 - deep };
   return { x: f === 1 ? r.x + 1 + deep : r.x + 1 - deep, y: r.y + along };
 }
 
-function doorOf(map: TileMap, b: PlacedBuilding): TileCoord | null {
+/** Path where people get on and off. Only paths that lead to the entrance will do. */
+function doorOf(map: TileMap, b: PlacedBuilding, walked: ReadonlySet<string>): TileCoord | null {
   const plot = plotOf(b);
-  const paved = (c: TileCoord) => { const t = map.getTile(c.x, c.y); return Boolean(t?.path && !t.exhibitId); };
+  const paved = (c: TileCoord) => map.inBounds(c.x, c.y) && walked.has(key(c.x, c.y));
   const front = doorstep(plot, b.facing ?? 0);
   const beside = [front[1], front[0], front[2], ...around(plot)].find((c) => c && paved(c));
   if (beside) return beside;
@@ -319,7 +325,7 @@ function makeLine(map: TileMap, buildings: readonly PlacedBuilding[], _plan: Rai
     const straight = Math.abs(before.x + after.x - 2 * mid.x) + Math.abs(before.y + after.y - 2 * mid.y) < 1e-6;
     if (c.middle && c.stop !== undefined) {
       add(mid.x, mid.y, mid.z);
-      line.stops.push({ station: stations[c.stop], s: pts[pts.length - 1].s, door: doorOf(map, stations[c.stop]) });
+      line.stops.push({ station: stations[c.stop], s: pts[pts.length - 1].s, door: null });
     } else if (straight) add(mid.x, mid.y, mid.z);
     else for (let q = 1; q < 7; q++) {
       const u = q / 7;
@@ -404,8 +410,8 @@ export class Monorail {
     if (!moved) {
       // The track stays where it is unless something has come in its way, or a way may have opened
       const whole = !opened || plan.mode === 'manual' || (this.line?.stops.length ?? 0) === stations || stations < 2;
-      if (whole && this.lines.every((l) => l.lie === lieOf(map, l.over, buildings))) {
-        for (const l of this.lines) for (const s of l.stops) s.door = doorOf(map, s.station);
+      if (whole && (this.line ? [this.line] : []).concat(plan.mode === 'manual' ? this.rest : []).every((l) => l.lie === lieOf(map, l.over, buildings))) {
+        this.openDoors(map);
         return;
       }
     }
@@ -416,8 +422,13 @@ export class Monorail {
       this.rest = rest;
     } else {
       this.line = autoLine(map, buildings, plan);
-      this.rest = [];
+      // Stations it can't reach still have their own bit of track
+      const on = new Set(this.line?.stops.map((s) => s.station.id));
+      this.rest = buildings
+        .filter((b) => b.buildingId === STATION && !on.has(b.id))
+        .map((b) => makeLine(map, buildings, plan, berth(b).map((c, i) => ({ ...c, stop: 0, middle: i === 1, level: levelOf(plan, b) })), [b], false));
     }
+    this.openDoors(map);
     const { line } = this;
     if (!line) {
       this.trains = [];
@@ -432,6 +443,20 @@ export class Monorail {
     });
   }
 
+  private openDoors(map: TileMap): void {
+    const walked = footpaths(map);
+    for (const l of this.lines) for (const s of l.stops) s.door = doorOf(map, s.station, walked);
+  }
+
+  /** How a station stands, whether it is on the line or not. */
+  stationAt(id: string): { stop: RailStop; joined: boolean } | null {
+    for (const l of this.lines) {
+      const stop = l.stops.find((s) => s.station.id === id);
+      if (stop) return { stop, joined: l === this.line };
+    }
+    return null;
+  }
+
   stopOf(stationId: string): number {
     return this.line ? this.line.stops.findIndex((s) => s.station.id === stationId) : -1;
   }
@@ -444,12 +469,23 @@ export class Monorail {
     return line.loop ? (d + line.length) % line.length : Math.abs(d);
   }
 
-  /** Quickest way by train, counted in steps on foot, against walking there. */
-  plan(near: (door: TileCoord) => number, far: (door: TileCoord) => number, walk: number): { from: string; to: string } | null {
+  /** Roughly how far somewhere is with a ride on the way, in steps on foot. */
+  shortcut(from: { x: number; y: number }, to: { x: number; y: number }): number {
+    const { line } = this;
+    if (!line) return Infinity;
+    const doors = line.stops.map((s) => s.door);
+    const nearest = (p: { x: number; y: number }) => doors.reduce((best, d, i) => (d && (best < 0 || Math.hypot(d.x - p.x, d.y - p.y) < Math.hypot(doors[best]!.x - p.x, doors[best]!.y - p.y)) ? i : best), -1);
+    const [a, b] = [nearest(from), nearest(to)];
+    if (a < 0 || a === b) return Infinity;
+    return Math.hypot(doors[a]!.x - from.x, doors[a]!.y - from.y) + Math.hypot(doors[b]!.x - to.x, doors[b]!.y - to.y) + this.rideLength(a, b) * 0.3 + 4;
+  }
+
+  /** Quickest way by train, counted in steps on foot, if it is within what somebody has patience for. */
+  plan(near: (door: TileCoord) => number, far: (door: TileCoord) => number, patience: number): { from: string; to: string } | null {
     const { line } = this;
     if (!line) return null;
     let best: { from: string; to: string } | null = null;
-    let least = walk * 0.8;
+    let least = patience;
     line.stops.forEach((a, i) => {
       if (!a.door) return;
       const there = near(a.door);
@@ -458,7 +494,7 @@ export class Monorail {
         if (i === j || !b.door) return;
         const onward = far(b.door);
         if (onward < 0) return;
-        const total = there + onward + this.rideLength(i, j) * 0.42 + 7;
+        const total = there + onward + this.rideLength(i, j) * 0.36 + 5;
         if (total < least) {
           least = total;
           best = { from: a.station.id, to: b.station.id };
@@ -484,18 +520,37 @@ export class Monorail {
       if (t.at !== null) {
         t.v = 0;
         const stop = line.stops[t.at];
+        // One after the other, those getting off first
+        t.flow = Math.min(40, (t.flow ?? 0) + dt * 9);
+        let more = false;
         for (const g of aboard.splice(0)) {
-          if (g.rail!.to === stop.station.id && stop.door) off(g, stop.station, stop.door);
-          else aboard.push(g);
+          if (g.rail!.to !== stop.station.id || !stop.door) aboard.push(g);
+          else if (t.flow < 1) {
+            more = true;
+            aboard.push(g);
+          } else {
+            t.flow--;
+            off(g, stop.station, stop.door);
+          }
         }
         for (const g of waiting) {
-          if (aboard.length >= SEATS) break;
-          if (g.rail?.at !== stop.station.id || g.rail.train !== undefined) continue;
+          if (aboard.length >= SEATS || more) break;
+          if (g.rail?.at !== stop.station.id || g.rail.train !== undefined || g.rail.since < CLIMB) continue;
+          if (t.flow < 1) {
+            more = true;
+            break;
+          }
+          t.flow--;
           if (!fare(g, stop.station)) continue;
           g.rail.train = i;
           aboard.push(g);
         }
         t.wait -= dt;
+        // The doors stay open a little for the last ones
+        if (more && (t.held ?? 0) < 5) {
+          t.held = (t.held ?? 0) + dt;
+          t.wait = Math.max(t.wait, 0.3);
+        }
         if (t.wait <= 0 && !this.blocked(i)) {
           if (!line.loop && (t.at === 0 || t.at === n - 1)) t.dir = t.at === 0 ? 1 : -1;
           t.at = null;
@@ -523,6 +578,8 @@ export class Monorail {
           t.s = line.stops[next].s;
           t.at = next;
           t.wait = DWELL;
+          t.flow = 0;
+          t.held = 0;
           t.v = 0;
         }
       }

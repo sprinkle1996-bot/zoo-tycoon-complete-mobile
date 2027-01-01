@@ -36,7 +36,8 @@ import { type AviaryKind, drawAviaryRoof, drawAviaryWall } from '../render/Aviar
 import { drawCinder, drawCrater, drawMotion, isMoving } from '../render/Motion';
 import { type Bystander, RailArt } from '../render/RailArt';
 import { sceneryScale } from '../render/sceneryModels';
-import { STATION } from '../world/monorail';
+import { stationLayer } from '../render/buildingModels';
+import { CLIMB, STATION } from '../world/monorail';
 import { beamPx, platformPx } from '../world/railWays';
 import { TankActs } from '../render/TankActs';
 import { ParkAtmosphere } from '../render/ParkAtmosphere';
@@ -98,8 +99,8 @@ export class IsoRenderer {
   /** Aviary panelling for the wall being drawn: how high it goes, and from where up. */
   private panel: { kind: AviaryKind; from: number; h: number } | null = null;
   private rails = new RailArt();
-  /** Stations whose platform is higher or lower than in the usual picture. */
-  private looks = new Map<string, string>();
+  /** How many pixels above the usual height each station's platform is. */
+  private looks = new Map<string, number>();
   private roofs: ReadonlyMap<string, ExhibitInfo> = new Map();
   /** Close enough to see threads of mesh. */
   private fineLines = true;
@@ -349,14 +350,14 @@ export class IsoRenderer {
     const project = turn ? turn.project : this.straight(map, rot);
     this.looks.clear();
     for (const b of store.buildings) {
-      const px = b.buildingId === STATION ? beamPx(store.stationLevel(b)) - beamPx(5) : 0;
-      if (px !== 0) this.looks.set(b.id, `${STATION}@${px}`);
+      if (b.buildingId === STATION) this.looks.set(b.id, beamPx(store.stationLevel(b)) - beamPx(5));
     }
     this.goers = store.staff.filter((m) => m.role !== 'tour_guide' && m.way && m.way.length > 0);
     this.acts.prepare(map, store.exhibits, store.animals, store.staff, rot, project, store.sinceLastStep(), this.characterRenderer, timeMs);
     const platforms: Bystander[] = [];
     for (const g of store.guests) {
-      if (!g.rail || g.rail.train !== undefined) continue;
+      // Those on the escalator are out of sight
+      if (!g.rail || g.rail.train !== undefined || g.rail.since < CLIMB * 0.8) continue;
       const picked = state.inspector?.kind === 'guest' && state.inspector.guestId === g.id;
       const home = store.buildings.find((b) => b.id === g.rail!.at);
       const stand = home ? store.stationLevel(home) : 5;
@@ -371,7 +372,7 @@ export class IsoRenderer {
         },
       });
     }
-    this.rails.prepare(map, store.rail(), project, store.sinceLastStep(), platforms);
+    this.rails.prepare(map, store.rail(), project, store.sinceLastStep(), platforms, store.buildings.filter((b) => this.looks.has(b.id)).map((station) => ({ station, draw: () => this.drawCanopy(ctx, map, station, rot) })));
     const isLaid = this.ground.draw(ctx, map, inView, rot, density, turn ? this.strained : density === scale, turn ? 1 : 2, project, (g, t, gx, gy, grot) => {
       const q = tileQuad(gx, gy, viewCorners(t.corners, grot));
       this.drawTileGround(g, map, t, tileToWorld(gx, gy, t.elevation), q, 0, gx, gy, grot, false, 0, 0, false, NOTHING, 'still');
@@ -1108,6 +1109,30 @@ export class IsoRenderer {
    * Draws the strip of a building that belongs to one of its front tiles. Cutting it up this way lets
    * people walk behind one end of a long building and in front of the other.
    */
+  /** Picture of a building, or of one layer of a station, with its front towards a side of the screen. */
+  private buildingSprite(b: PlacedBuilding, front: CardinalEdge, part: 'base' | 'frame' | 'glass' = 'base'): Sprite | null {
+    const px = this.looks.get(b.id);
+    return modelSprites.building(px === undefined ? b.buildingId : stationLayer(px, front === 's' || front === 'e', part), front);
+  }
+
+  /** The canopy of a station, which goes over trains and passengers. Its glass lets them show through. */
+  private drawCanopy(ctx: CanvasRenderingContext2D, map: TileMap, b: PlacedBuilding, rot: MapRotation): void {
+    const plot = plotOf(b);
+    const elevation = map.getTile(plot.x, plot.y)?.elevation ?? 0;
+    const centre = this.plotCentre(map, plot, elevation, rot);
+    for (const part of ['glass', 'frame'] as const) {
+      ctx.save();
+      if (part === 'glass') ctx.globalAlpha = 0.36;
+      const look = (view: MapRotation) => this.buildingSprite(b, mapEdgeToViewEdge(FACING_EDGE[b.facing ?? 0], view), part);
+      if (this.turn) this.drawTurnedBlock(ctx, centre, elevation, rot, look);
+      else {
+        const sprite = look(rot);
+        if (sprite) modelSprites.draw(ctx, sprite, centre.x, centre.y);
+      }
+      ctx.restore();
+    }
+  }
+
   private drawBuildingPart(
     ctx: CanvasRenderingContext2D,
     map: TileMap,
@@ -1131,14 +1156,14 @@ export class IsoRenderer {
     const centre = this.plotCentre(map, plot, elevation, rot);
     if (this.turn) {
       if (!openS || !openE) return;
-      this.drawTurnedBlock(ctx, centre, elevation, rot, (view) => modelSprites.building(this.looks.get(b.id) ?? b.buildingId, mapEdgeToViewEdge(FACING_EDGE[b.facing ?? 0], view)));
+      this.drawTurnedBlock(ctx, centre, elevation, rot, (view) => this.buildingSprite(b, mapEdgeToViewEdge(FACING_EDGE[b.facing ?? 0], view)));
       return;
     }
     if (selectedMs !== null && !next('n') && !next('w')) {
       this.drawSelectionRing(ctx, centre.x, centre.y, 20 + 14 * Math.max(plot.w, plot.h), selectedMs);
     }
     if (!openS && !openE) return;
-    const sprite = modelSprites.building(this.looks.get(b.id) ?? b.buildingId, mapEdgeToViewEdge(FACING_EDGE[b.facing ?? 0], rot));
+    const sprite = this.buildingSprite(b, mapEdgeToViewEdge(FACING_EDGE[b.facing ?? 0], rot));
     if (!sprite) return;
     if (plot.w * plot.h === 1) {
       this.drawIsoDropShadow(ctx, centre.x + 8, centre.y + 3, 22, 10.5, 0.24);

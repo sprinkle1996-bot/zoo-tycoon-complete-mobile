@@ -42,7 +42,7 @@ This is an unofficial fan project. It is not made or endorsed by Microsoft, whic
 ### Running the zoo
 - **Guests** come in families, pick exhibits to visit, and go home when their money runs out.
 - **Five kinds of staff:** zookeepers, maintenance workers, tour guides, dinosaur scientists and marine specialists. Only those who look after animals go into exhibits, and they use the gate. Guides lead groups deeper into the zoo.
-- **Monorail:** place two or more stations. The track finds its own way, or you build it yourself: tap from station to station or along the way you want, then raise, lower or remove any part. It never goes through an enclosure. Guests ride when it beats walking.
+- **Monorail:** glass-roofed stations with an escalator, and guests who plan their day around the train. Place two or more; each new station gets a path to its door and joins the line. The track finds its own way, or you build it yourself: tap from station to station, tap the line to join it, and raise, lower or remove any part. It never goes through an enclosure.
 - **Research and conservation:** 12 projects that unlock items, buildings and animals.
 - **Finances:** twelve months of income, costs and bank balance. In free play you can add money or make it unlimited at any time.
 - **Undo** takes back the last 12 building steps, unless animals would lose their home.

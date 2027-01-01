@@ -1,5 +1,6 @@
 import { ELEV_STEP, type Point2D } from '../engine/IsoMath';
 import type { TileMap } from '../engine/TileMap';
+import type { PlacedBuilding } from '../types/entities';
 import { plotOf, plotTiles } from '../world/footprints';
 import { CAR_GAP, CARS, type Monorail, pointAt, type RailLine, SEATS } from '../world/monorail';
 import { beamPx } from '../world/railWays';
@@ -39,7 +40,7 @@ export class RailArt {
   private deferred = new Set<string>();
   private project: Project = () => ({ x: 0, y: 0 });
 
-  prepare(map: TileMap, rail: Monorail, project: Project, ahead: number, people: readonly Bystander[]): void {
+  prepare(map: TileMap, rail: Monorail, project: Project, ahead: number, people: readonly Bystander[], canopies: readonly { station: PlacedBuilding; draw: () => void }[]): void {
     this.lines = rail.lines;
     this.project = project;
     this.items.clear();
@@ -52,6 +53,10 @@ export class RailArt {
     };
     // At a station everything waits for its last tile, so that the building is in behind them
     const lastTile = new Map<string, string>();
+    for (const { station, draw } of canopies) {
+      const last = plotTiles(plotOf(station)).reduce((m, t) => (project(t.x + 0.5, t.y + 0.5, 0).y >= project(m.x + 0.5, m.y + 0.5, 0).y ? t : m));
+      this.items.set(`${last.x},${last.y}`, [{ depth: Infinity, draw }]);
+    }
     for (const own of this.lines) for (const stop of own.stops) {
       const tiles = plotTiles(plotOf(stop.station));
       const last = tiles.reduce((m, t) => (project(t.x + 0.5, t.y + 0.5, 0).y >= project(m.x + 0.5, m.y + 0.5, 0).y ? t : m));

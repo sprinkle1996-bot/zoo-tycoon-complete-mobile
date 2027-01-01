@@ -1,4 +1,5 @@
 import { BUILDING_CATALOG } from '../data/catalog';
+import { TERRAIN_MAP } from '../data/terrain';
 import type { TileMap } from '../engine/TileMap';
 import type { PlacedBuilding } from '../types/entities';
 import type { TileCoord } from '../types/grid';
@@ -64,6 +65,12 @@ export function tileCosts(map: TileMap, buildings: readonly PlacedBuilding[]): F
       if (cost[i] < 1.8) cost[i] += 0.8;
     }
   }
+  // Nor does it hug the stations it isn't calling at
+  for (const b of buildings) {
+    if (b.buildingId !== STATION) continue;
+    const r = plotOf(b);
+    for (let y = r.y - 2; y < r.y + r.h + 2; y++) for (let x = r.x - 2; x < r.x + r.w + 2; x++) if (map.inBounds(x, y)) cost[y * w + x] += 0.9;
+  }
   for (const b of buildings) {
     for (const c of plotTiles(plotOf(b))) if (map.inBounds(c.x, c.y)) cost[c.y * w + c.x] += b.buildingId === STATION ? BLOCKED : isLow(b) ? 0.5 : 12;
   }
@@ -82,9 +89,9 @@ export function berth(b: PlacedBuilding): TileCoord[] {
  * Cheapest way for the track from one tile to another, with few bends. `heading` is how it comes to the first tile and
  * `arriving` how it has to come to the last; null where that doesn't matter. Empty if there is no way.
  */
-export function findWay(map: TileMap, cost: Float32Array, from: TileCoord, heading: number | null, to: TileCoord, arriving: number | null): TileCoord[] {
+export function findWay(map: TileMap, cost: Float32Array, from: TileCoord, heading: number | null, to: TileCoord, arriving: number | null, wide = true): TileCoord[] {
   const near = search(map, cost, from, heading, to, arriving, 14);
-  return near.length > 0 ? near : search(map, cost, from, heading, to, arriving, Math.max(map.width, map.height));
+  return near.length > 0 || !wide ? near : search(map, cost, from, heading, to, arriving, Math.max(map.width, map.height));
 }
 
 function search(map: TileMap, cost: Float32Array, from: TileCoord, heading: number | null, to: TileCoord, arriving: number | null, margin: number): TileCoord[] {
@@ -159,4 +166,70 @@ function search(map: TileMap, cost: Float32Array, from: TileCoord, heading: numb
     way.push({ x: (cell % w) + x0, y: Math.floor(cell / w) + y0 });
   }
   return way.reverse();
+}
+
+/** Path tiles that can be walked to from the entrance, fences between them aside. */
+export function footpaths(map: TileMap): Set<string> {
+  const found = new Set<string>();
+  const queue: TileCoord[] = [];
+  const e = map.entranceCenter;
+  const paved = (x: number, y: number) => {
+    const t = map.getTile(x, y);
+    return t?.path && !t.exhibitId ? t : null;
+  };
+  for (let r = 0; r <= 8 && queue.length === 0; r++) {
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.abs(dx) + Math.abs(dy) === r && paved(e.x + dx, e.y + dy)) queue.push({ x: e.x + dx, y: e.y + dy });
+    }
+  }
+  for (const c of queue) found.add(key(c.x, c.y));
+  while (queue.length > 0) {
+    const c = queue.pop()!;
+    const t = map.getTile(c.x, c.y)!;
+    DIRS.forEach(([dx, dy], d) => {
+      const k = key(c.x + dx, c.y + dy);
+      if (found.has(k) || !paved(c.x + dx, c.y + dy)) return;
+      if (t.edges[SIDES[d]] || map.stepBetween(c.x, c.y, c.x + dx, c.y + dy) > 1) return;
+      found.add(k);
+      queue.push({ x: c.x + dx, y: c.y + dy });
+    });
+  }
+  return found;
+}
+const SIDES = ['e', 's', 'w', 'n'] as const;
+
+/** Shortest stretch of new path from a station's doors to the paths guests use. Null if there is none that short. */
+export function pathToStation(map: TileMap, station: PlacedBuilding, doors: readonly TileCoord[], taken: (x: number, y: number) => boolean, longest = 18): TileCoord[] | null {
+  const walked = footpaths(map);
+  const back = new Map<string, TileCoord | null>();
+  let edge: TileCoord[] = [];
+  const free = (x: number, y: number) => {
+    const t = map.getTile(x, y);
+    return t && !t.exhibitId && !t.isExterior && !t.isLocked && (t.path || (!TERRAIN_MAP[t.terrain].isWater && !taken(x, y)));
+  };
+  const plot = new Set(plotTiles(plotOf(station)).map((c) => key(c.x, c.y)));
+  for (const c of doors) {
+    if (back.has(key(c.x, c.y)) || !free(c.x, c.y)) continue;
+    back.set(key(c.x, c.y), null);
+    edge.push(c);
+  }
+  for (let n = 0; n <= longest && edge.length > 0; n++) {
+    const hit = edge.find((c) => walked.has(key(c.x, c.y)));
+    if (hit) {
+      const way: TileCoord[] = [];
+      for (let c: TileCoord | null = hit; c; c = back.get(key(c.x, c.y)) ?? null) way.push(c);
+      return way;
+    }
+    const next: TileCoord[] = [];
+    for (const c of edge) DIRS.forEach(([dx, dy], d) => {
+      const q = { x: c.x + dx, y: c.y + dy };
+      const k = key(q.x, q.y);
+      if (back.has(k) || plot.has(k) || !free(q.x, q.y)) return;
+      if (map.getTile(c.x, c.y)?.edges[SIDES[d]] || map.stepBetween(c.x, c.y, q.x, q.y) > 1) return;
+      back.set(k, c);
+      next.push(q);
+    });
+    edge = next;
+  }
+  return null;
 }

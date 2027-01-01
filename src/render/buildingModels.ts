@@ -400,7 +400,6 @@ const BUILDERS: Record<string, (m: Model) => void> = {
     m.pair((s) => m.limb([18, 18 + s * 5, 9], [4, 18 + s * 5, 12], 0.9, 0.9, flat(WOOD)));
   },
 
-  monorail_station: (m) => station(m, 0),
   reptile_house: (m) => {
     slab(m, 43, 65, '#c9b98f');
     m.box([-40, -60, 1.5], [14, 60, 32], plaster('#d2b178'));
@@ -873,56 +872,174 @@ export function footprintOf(id: BuildingId): readonly [number, number] {
   return BUILDING_CATALOG[id]?.footprint ?? [1, 1];
 }
 
-/** A monorail station. `up` is how much higher or lower than usual its platform is. */
-function station(m: Model, up: number): void {
-  const wall = plaster('#efe7d3');
-  const red = flat('#d8432f');
-  const top = 62 + up;
-  /** Doors and windows get smaller where there is little room under the platform. */
-  const k = Math.min(1, top / 62 + 0.12);
-  slab(m, 43, 65, '#c9c2b2');
-  // Hall under the platform
-  m.box([-4, -28, 1.5], [33, 62, top], wall);
-  m.box([-4.5, -28.5, 1.5], [33.6, 62.5, 8 * k], flat('#8d8577'));
-  for (let z = 62; z < top - 12; z += 24) m.box([-4.4, -28.4, z], [33.4, 62.4, z + 3], flat('#d8ceb6'));
-  m.box([33, -28, top - 14 * k], [34.4, 62, top - 4], red);
-  for (const y of [-14, 8, 50]) { m.box([33, y - 6, 14 * k], [34, y + 6, 40 * k], flat('#8a8172')); m.box([33.2, y - 5, 15 * k], [34.5, y + 5, 39 * k], glass('#7fb4cc')); }
-  m.box([33, 20, 1.5], [34.6, 38, 40 * k], flat('#5a6a74'));
-  m.box([33.4, 21.5, 1.5], [35.2, 28.6, 38 * k], glass('#8fc4dc'));
-  m.box([33.4, 29.4, 1.5], [35.2, 36.5, 38 * k], glass('#8fc4dc'));
-  if (up >= 0) m.slope(33, 44, 16, 42, 46, 42, 2, red);
-  // A round sign with a little train on it
-  m.ball([35, -3, top - 9 * k], [1.4, 8.4 * k, 8.4 * k], flat('#ffffff'));
-  m.ball([35.8, -3, top - 9 * k], [1.4, 7 * k, 7 * k], flat('#2f74c0'));
-  m.box([36.6, -3 - 4.5 * k, top - 12 * k], [38, -3 + 4.5 * k, top - 6.5 * k], flat('#ffffff'));
-  m.box([36.9, -3 - 3.6 * k, top - 9.4 * k], [38.3, -3 + 3.6 * k, top - 7.6 * k], flat('#243a4a'));
-  // Stairs up the side
-  const rise = (58.3 + up) / 11;
-  for (let i = 0; i < 12; i++) m.box([40 - i * 3.9, -62, 1.5], [44 - i * 3.9, -34, 6 + i * rise], flat(i % 2 ? '#b9b2a2' : '#cbc4b4'));
-  m.pair((s) => m.limb([43, -48 + s * 13.4, 15], [-2, -48 + s * 13.4, 76 + up], 0.9, 0.9, flat('#5a6a74')));
-  // Platform, with the track along its back edge
-  for (const y of [-56, 0, 56]) m.box([-30, y - 3, 0], [-15, y + 3, 56 + up], flat('#b5afa2'));
-  m.box([-9, -33, top], [40, 66, 70.5 + up], flat('#a8a294'));
-  m.box([-9, -66, top], [-3, 66, 70.5 + up], flat('#a8a294'));
-  m.box([-8, -33, 70.5 + up], [39, 65, 71 + up], (x, y) => (((Math.floor(x / 7.5 + 50) + Math.floor(y / 7.5 + 50)) % 2) ? rgb('#ddd5c2') : rgb('#cfc6b1')));
-  m.box([-9.2, -66, 70.5 + up], [-6, 66, 71.2 + up], flat('#f2c83c'));
-  for (let y = -32; y <= 65; y += 9.7) m.limb([39, y, 70 + up], [39, y, 82 + up], 0.6, 0.6, flat('#5a6a74'));
-  m.limb([39, -33, 82 + up], [39, 65, 82 + up], 0.9, 0.9, red);
-  m.limb([39, 65, 82 + up], [-2, 65, 82 + up], 0.9, 0.9, red);
-  for (const y of [-12, 40]) { m.box([28, y - 9, 74.5 + up], [34, y + 9, 76 + up], boards('#a9764a', 2)); m.box([33, y - 9, 76 + up], [34.4, y + 9, 82 + up], boards('#a9764a', 2)); }
-  m.column([31, 15, 71 + up], 4.6, 5, flat('#8a5a34'), 8);
-  m.ball([31, 15, 80 + up], [5.4, 5.4, 4.6], leafy('#3a6a24', '#8fc04a'));
+/** Small capitals for signs, five rows of three to five dots each. */
+const LETTERS: Readonly<Record<string, readonly string[]>> = {
+  M: ['#...#', '##.##', '#.#.#', '#...#', '#...#'],
+  O: ['###', '#.#', '#.#', '#.#', '###'],
+  N: ['#..#', '##.#', '#.##', '#..#', '#..#'],
+  R: ['###', '#.#', '##.', '#.#', '#.#'],
+  A: ['###', '#.#', '###', '#.#', '#.#'],
+  I: ['#', '#', '#', '#', '#'],
+  L: ['#..', '#..', '#..', '#..', '###'],
+};
+const SIGN = [0, 1, 2, 3, 4].map((row) => [...'MONORAIL'].map((c) => LETTERS[c][row]).join('.'));
+
+/** Which pieces of a station to make: what is behind trains and people, and what is in front of them. */
+type StationPart = 'all' | 'base' | 'frame' | 'glass';
+
+/**
+ * A monorail station: a glazed hall and an escalator up to a long platform, with an arched canopy over the platform and
+ * the track. `up` is how much higher or lower than usual the platform is, `front` whether the viewer sees its front.
+ */
+function station(m: Model, up: number, part: StationPart, front: boolean): void {
+  const white = plaster('#f1efe8');
+  const trim = flat('#1d7a86');
+  const steel = flat('#f8f7f2');
+  const pane = glass('#a9d9e6');
+  const deck = 71 + up;
+  const has = (p: StationPart) => part === 'all' || part === p;
+
+  /** The sign, white on the colour of the trim. It reads the right way round on both sides. */
+  const sign = (dir: 1 | -1, mid: number): Paint => (_x, y, z) => {
+    const col = Math.floor(((y - mid) * dir) / 2 + SIGN[0].length / 2);
+    const row = Math.floor((deck + 0.5 - z) / 2);
+    return SIGN[row]?.[col] === '#' ? rgb('#ffffff') : rgb('#17646f');
+  };
+
+  // The canopy's round arch: its centre and radius, in a slice across the track
+  const R = 48.6;
+  const zc = deck + 3;
+  const edge = Math.asin(43 / R);
+  const arc = (a: number): [number, number] => [Math.sin(a) * R, zc + Math.cos(a) * R];
+
+  /** Posts and railings stand in front of the people on the side towards the viewer, and behind them on the other. */
+  const side = (x: 1 | -1) => {
+    for (const y of [-64, -21.4, 21.4, 64]) m.limb([x * 41.6, y, x > 0 && y < -33 ? 1 : deck - 8], [x * 42.6, y, arc(edge)[1]], 1.5, 1.2, steel);
+  };
+  const railing = (x: 1 | -1, glassy: boolean) => {
+    const [y0, y1] = x > 0 ? [-33, 65] : [-65, 65];
+    if (glassy) m.box([x * 40.6 - 0.3, y0, deck + 1], [x * 40.6 + 0.3, y1, deck + 11], pane);
+    else {
+      m.limb([x * 40.6, y0, deck + 11.6], [x * 40.6, y1, deck + 11.6], 0.9, 0.9, trim);
+      for (let y = y0; y <= y1; y += (y1 - y0) / 6) m.limb([x * 40.6, y, deck], [x * 40.6, y, deck + 11.6], 0.7, 0.7, steel);
+    }
+  };
+
+  if (has('base')) {
+    slab(m, 43, 65, '#cfcac0');
+    // Pillars under the track and the platform
+    for (const y of [-48, 0, 48]) {
+      m.column([-21.6, y, 0], 5.6, deck - 12, white, 10, 4.2);
+      m.box([-41, y - 3.4, deck - 14], [-3, y + 3.4, deck - 8], white);
+    }
+    for (const y of [-27, 58]) m.column([33, y, 0], 3.4, deck - 9, white, 10);
+    // The glazed hall, with its doors in the middle
+    const top = deck - 9;
+    m.box([-2, -24, 1.5], [28, 54, top], glass('#8ec7d8'));
+    for (let y = -24; y <= 54.1; y += 9.75) m.box([27.6, y - 0.7, 1.5], [29, y + 0.7, top], steel);
+    for (let x = -2; x <= 28.1; x += 10) for (const y of [-24.6, 53.8]) m.box([x - 0.7, y, 1.5], [x + 0.7, y + 0.8, top], steel);
+    for (let z = 20; z < top - 6; z += 19) m.box([27.6, -24, z - 0.6], [28.8, 54, z + 0.6], steel);
+    m.box([-2.4, -24.4, 1.5], [28.8, 54.4, 4], flat('#8f9698'));
+    const door = Math.min(30, top - 3);
+    m.box([28.4, 4, 1.5], [30, 26, door], trim);
+    m.box([29.4, 5.6, 1.5], [30.6, 14.4, door - 2], glass('#cdeef5'));
+    m.box([29.4, 15.6, 1.5], [30.6, 24.4, door - 2], glass('#cdeef5'));
+    // Escalator at one end
+    const n = 14;
+    const z0 = 4;
+    for (let i = 0; i < n; i++) {
+      const x = 42 - i * 3.35;
+      const z = z0 + ((deck - z0) * i) / (n - 1);
+      m.box([x - 3.4, -60, Math.max(0.5, z - 9)], [x, -37, z], flat(i % 2 ? '#4b5156' : '#5d646a'));
+      m.box([x - 3.4, -52, z], [x, -50.6, z + 0.5], flat('#f2c83c'));
+    }
+    for (const y of [-61, -36]) {
+      m.limb([42, y, z0 + 8], [-1, y, deck + 9], 1.5, 1.5, flat('#20262a'));
+      m.limb([42, y, z0 + 3], [-1, y, deck + 4], 2.6, 2.6, steel);
+    }
+    // Platform, and a walkway along the far side of the track
+    m.box([-9, -33, deck - 9], [41, 66, deck - 0.5], white);
+    m.box([-9, -66, deck - 9], [-3, -33, deck - 0.5], white);
+    m.box([-43, -66, deck - 9], [-35, 66, deck - 0.5], white);
+    m.box([-9, -33, deck - 0.5], [41, 66, deck], (x, y) => (((Math.floor(x / 8 + 50) + Math.floor(y / 8 + 50)) % 2) ? rgb('#e9e4d8') : rgb('#dcd5c6')));
+    m.box([-43, -66, deck - 0.5], [-35, 66, deck], flat('#d5d0c4'));
+    m.box([-9.2, -66, deck - 0.4], [-5.6, 66, deck + 0.3], flat('#f2c83c'));
+    m.box([41, -33, deck - 11], [42.4, 66, deck + 1], sign(1, 16.5));
+    m.box([-44.2, -66, deck - 11], [-43, 66, deck + 1], sign(-1, 0));
+    // Seats, a map of the zoo and something green
+    for (const y of [-14, 46]) {
+      m.box([29, y - 9, deck + 3.5], [35, y + 9, deck + 5], flat('#2c8d99'));
+      m.box([34, y - 9, deck + 5], [35.4, y + 9, deck + 10.5], flat('#2c8d99'));
+      for (const d of [-7, 7]) m.box([31, y + d - 0.6, deck], [33, y + d + 0.6, deck + 3.5], steel);
+    }
+    m.box([33, 9, deck + 6], [34, 23, deck + 19], (_x, y, z) => mix(rgb('#5f9a3f'), rgb('#e9dfb8'), noise3(y * 0.3, z * 0.3, 4) > 0.5 ? 1 : 0.1));
+    m.column([32, 60, deck], 3.6, 5, flat('#1d7a86'), 8);
+    m.ball([32, 60, deck + 9], [5, 5, 5], leafy('#3a6a24', '#8fc04a'));
+    if (part === 'base') {
+      side(front ? -1 : 1);
+      railing(front ? -1 : 1, false);
+      railing(front ? -1 : 1, true);
+    }
+  }
+
+  if (has('frame')) {
+    const ribs = [-64.5, -43, -21.5, 0, 21.5, 43, 64.5];
+    const n = 12;
+    for (const y of ribs) {
+      const end = Math.abs(y) > 60;
+      for (let i = 0; i < n; i++) {
+        const [x0, za] = arc(-edge + (edge * 2 * i) / n);
+        const [x1, zb] = arc(-edge + (edge * 2 * (i + 1)) / n);
+        m.limb([x0, y, za], [x1, y, zb], end ? 2.5 : 1.3, end ? 2.5 : 1.3, end ? steel : flat('#ffffff'));
+      }
+    }
+    for (const s of [-1, 1]) {
+      m.limb([s * 43, -65, arc(edge)[1]], [s * 43, 65, arc(edge)[1]], 2.1, 2.1, trim);
+      const [x, z] = arc(s * edge * 0.55);
+      m.limb([x, -64, z], [x, 64, z], 0.8, 0.8, steel);
+    }
+    // A solid ridge down the middle
+    plate(m, arc, -0.2, 0.2, R, zc, 1.6, -66, 66, (x) => (Math.abs(x) < 2.2 ? rgb('#1d7a86') : rgb('#f4f2ea')));
+    if (part === 'all') { side(1); side(-1); railing(1, false); railing(-1, false); }
+    else { side(front ? 1 : -1); railing(front ? 1 : -1, false); }
+  }
+
+  if (has('glass')) {
+    for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
+      const a0 = 0.2 + ((edge - 0.2) * i) / 4;
+      const a1 = 0.2 + ((edge - 0.2) * (i + 1)) / 4;
+      plate(m, arc, s > 0 ? a0 : -a1, s > 0 ? a1 : -a0, R, zc, 0.8, -64, 64, pane);
+    }
+    if (part === 'all') railing(1, true);
+    else railing(front ? 1 : -1, true);
+  }
+}
+
+/** A strip of the canopy between two angles. */
+function plate(m: Model, arc: (a: number) => [number, number], a0: number, a1: number, R: number, zc: number, thick: number, y0: number, y1: number, paint: Paint): void {
+  const mid = (a0 + a1) / 2;
+  const [xa, za] = arc(a0);
+  const [xb, zb] = arc(a1);
+  const n: [number, number, number] = [Math.sin(mid), 0, Math.cos(mid)];
+  const d = R * Math.cos((a1 - a0) / 2) + zc * Math.cos(mid);
+  const top = a0 < 0 && a1 > 0 ? zc + R : Math.max(za, zb);
+  m.cut([xa, y0, Math.min(za, zb) - thick * 2], [xb, y1, top + 0.5], [[n, d], [[-n[0], 0, -n[2]], thick - d]], paint);
 }
 
 /** Model units in a pixel of height. */
 const UNITS = 71 / 61;
 
+/**
+ * Name of the picture of one layer of a station, `px` pixels above the usual height. Trains and people go between the
+ * layers, so that the canopy is over them.
+ */
+export const stationLayer = (px: number, front: boolean, part: 'base' | 'frame' | 'glass'): string => `monorail_station@${px}@${front ? 1 : 0}@${part}`;
+
 export function buildBuildingModel(id: BuildingId): Model {
   const m = new Model();
-  // Stations come at different heights: "monorail_station@12" is twelve pixels above the usual one
-  const [kind, px] = id.split('@');
-  if (px) {
-    station(m, Number(px) * UNITS);
+  const [kind, px, front, part] = id.split('@');
+  if (kind === 'monorail_station') {
+    station(m, Number(px ?? 0) * UNITS, (part as StationPart | undefined) ?? 'all', front !== '0');
     return m;
   }
   const build = BUILDERS[kind];
@@ -930,4 +1047,3 @@ export function buildBuildingModel(id: BuildingId): Model {
   else m.box([-14, -14, 0], [14, 14, 24], plaster('#cfc6b0'));
   return m;
 }
-

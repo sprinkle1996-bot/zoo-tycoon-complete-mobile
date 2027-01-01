@@ -871,6 +871,12 @@ export class HudController {
     if (state.metrics.guestCount >= 15 && !staff.some((s) => s.role === 'maintenance')) {
       return { text: 'Litter is piling up. Hire a maintenance worker.', button: 'Staff', step: 'staff' };
     }
+    const stations = buildings.filter((b) => b.buildingId === STATION);
+    const cut = stations.length > 1 && stations.find((b) => this.stationTrouble(b.id));
+    if (cut) {
+      const path = this.stationTrouble(cut.id)!.kind === 'path';
+      return { text: `Monorail ${this.store.stationName(cut.id)} ${path ? 'has no path to its door' : 'is not on the line'}, so guests can't ride from there.`, button: path ? 'Fix it' : 'See why', step: 'station', id: cut.id };
+    }
     const crowded = exhibits.find((e) => herdsIn(e, animals)[0]?.extra >= 2);
     if (crowded) return { text: `${crowded.name} is too crowded. Other zoos would take some.`, button: 'Sell extras', step: 'herd', id: crowded.id };
     const poor = exhibits.filter((e) => e.animalIds.length > 0).sort((a, b) => a.overallSuitability - b.overallSuitability)[0];
@@ -1564,7 +1570,7 @@ export class HudController {
     const hint =
       tool.job === 'lay'
         ? tool.from
-          ? 'Tap where the track should go, or the next station. You can also drag from the arrow.'
+          ? 'Tap where the track should go, the next station, or the line to join it there. You can also drag from the arrow.'
           : stations === 0
             ? 'Place a station first.'
             : 'Tap a station or a glowing end to start from.'
@@ -2446,8 +2452,8 @@ export class HudController {
             <div class="zt-inspector-title">
               <span class="zt-portrait-medallion"><img src="${bldgUrl}" alt="${cfg.name}" /></span>
               <div class="zt-inspector-name-block">
-                <span class="zt-inspector-name-text">${cfg.name}</span>
-                <span class="zt-inspector-sub">Upkeep $${cfg.monthlyUpkeep}/mo · ${isCommercial ? `Retail $${currentPrice}` : 'Free Guest Amenity'}</span>
+                <span class="zt-inspector-name-text">${b.buildingId === STATION ? `Monorail ${this.store.stationName(b.id)}` : cfg.name}</span>
+                <span class="zt-inspector-sub">Upkeep $${cfg.monthlyUpkeep}/mo · ${isCommercial ? `${b.buildingId === STATION ? 'Ticket' : 'Retail'} $${currentPrice}` : 'Free Guest Amenity'}</span>
               </div>
             </div>
             <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
@@ -2582,7 +2588,7 @@ export class HudController {
     if (!line) return manual ? 'No two stations are joined yet. Tap Edit track, then a station, then the next one.' : 'There is no way between your stations without going through enclosures. Leave a gap, move a station, or build the track yourself.';
     const off = stations - line.stops.length;
     const cut = line.stops.filter((s) => !s.door).length;
-    return `${line.stops.length} stations on ${Math.round(line.length)} tiles of track, with ${trains.length} train${trains.length === 1 ? '' : 's'}${line.loop ? ' going round' : ' going back and forth'}.${off > 0 ? ` ${off} ${off === 1 ? 'station is' : 'stations are'} ${manual ? 'not joined to it yet' : 'out of reach behind enclosures'}.` : ''}${cut > 0 ? ` ${cut} station${cut === 1 ? ' has' : 's have'} no path beside ${cut === 1 ? 'it' : 'them'}, so nobody can get on there.` : ''}`;
+    return `${line.stops.length} stations on ${Math.round(line.length)} tiles of track, with ${trains.length} train${trains.length === 1 ? '' : 's'}${line.loop ? ' going round' : ' going back and forth'}.${off > 0 ? ` ${off} ${off === 1 ? 'station is' : 'stations are'} ${manual ? 'not on it yet: tap one to join it.' : 'out of reach behind enclosures.'}` : ''}${cut > 0 ? ` ${cut} station${cut === 1 ? ' has' : 's have'} no path to ${cut === 1 ? 'its' : 'their'} door.` : ''}`;
   }
 
   /** Who builds the track, and how high it is. */
@@ -2615,11 +2621,42 @@ export class HudController {
     `;
   }
 
+  /** What keeps guests from using a station, if anything does. */
+  private stationTrouble(id: string): { text: string; kind: 'line' | 'path' } | null {
+    const on = this.store.rail().stationAt(id);
+    const alone = this.store.buildings.filter((b) => b.buildingId === STATION).length < 2;
+    if (!on?.stop.door) return { text: 'No path from the entrance to its door', kind: 'path' };
+    if (!on.joined) return { text: alone ? 'Place a second station to start trains' : 'Not on the line yet', kind: 'line' };
+    return null;
+  }
+
   private renderStationPanel(b: (typeof this.store.buildings)[number]): string {
     const level = this.store.stationLevel(b);
-    const waiting = this.store.guests.filter((g) => g.rail?.at === b.id && g.rail.train === undefined).length;
+    const manual = this.store.railSetup.mode === 'manual';
+    const on = this.store.rail().stationAt(b.id);
+    const alone = this.store.buildings.filter((x) => x.buildingId === STATION).length < 2;
+    const here = this.store.guests.filter((g) => g.rail?.at === b.id && g.rail.train === undefined).length;
+    const row = (good: boolean, text: string, buttons = '') =>
+      `<div class="zt-fence-verdict ${good ? '' : 'bad'}"><b>${good ? '✓' : '!'}</b><span>${text}</span></div>${buttons ? `<div class="zt-rail-row">${buttons}</div>` : ''}`;
+    const line = on?.joined
+      ? row(true, this.railNote())
+      : alone
+        ? row(false, 'This is the only station. Place another one far away, and trains start running.')
+        : manual
+          ? row(
+              false,
+              'Not on the line yet.',
+              `<button type="button" id="btn-join-station" class="zt-action-btn" data-action="join-station" data-id="${b.id}">Join it for me</button>
+               <button type="button" id="btn-lay-from-station" class="zt-action-btn secondary" data-action="lay-from-station" data-id="${b.id}">Lay track myself</button>`,
+            )
+          : row(false, "The track can't get here without going through enclosures. Leave a gap, move the station, or build the track yourself.");
+    const path = on?.stop.door
+      ? ''
+      : row(false, 'Guests have no path from the entrance to its door, so nobody can get on here.', `<button type="button" id="btn-station-path" class="zt-action-btn" data-action="station-path" data-id="${b.id}">Lay a path</button>`);
     return `
-      <div class="zt-inspector-tip" id="rail-note">${this.railNote()} ${waiting} waiting here now.</div>
+      ${path}
+      ${line}
+      <p class="zt-care-note" id="rail-note"><b>${b.totalVisits.toLocaleString()}</b> ${b.totalVisits === 1 ? 'guest has' : 'guests have'} taken the train from here. ${here} waiting now.</p>
       ${this.renderStepperRow({
         idPrefix: 'station-level',
         caption: 'Station height',
@@ -2628,8 +2665,29 @@ export class HudController {
         down: level > MIN_STATION ? `data-action="station-level" data-id="${b.id}" data-level="${level - 1}"` : null,
         up: level < MAX_STATION ? `data-action="station-level" data-id="${b.id}" data-level="${level + 1}"` : null,
       })}
-      <div class="zt-inspector-actions"><button type="button" id="btn-rail-options" class="zt-action-btn secondary" data-action="rail-options">Track options</button></div>
+      <div class="zt-rail-row">
+        <button type="button" id="btn-add-station" class="zt-action-btn secondary" data-action="add-station">Add a station</button>
+        <button type="button" id="btn-rail-options" class="zt-action-btn secondary" data-action="rail-options">Track options</button>
+      </div>
     `;
+  }
+
+  /** Every station there is, to go and look at. */
+  private stationCards(): string {
+    const list = this.store.buildings.filter((b) => b.buildingId === STATION);
+    if (list.length === 0) return '';
+    return `<div class="zt-strip-label" role="presentation"><span>Yours</span><b>${list.length}</b></div>${list
+      .map((b) => {
+        const bad = this.stationTrouble(b.id);
+        return `
+          <button type="button" id="station-${b.id}" class="zt-swatch-card zt-station-card ${bad ? 'bad' : ''}" data-action="goto-station" data-id="${b.id}">
+            <span class="zt-swatch-name">${this.store.stationName(b.id)}</span>
+            <span class="zt-swatch-sub">${bad ? (bad.kind === 'path' ? 'No path to it' : 'Not on the line') : 'On the line'}</span>
+            <span class="zt-swatch-cost">${b.totalVisits.toLocaleString()} rides</span>
+          </button>
+        `;
+      })
+      .join('')}`;
   }
 
   private renderBottomDock(state: GameState): string {
@@ -3085,7 +3143,7 @@ export class HudController {
           </div>
           ${tab === 'transport' ? this.renderRailSetup() : ''}
           <div class="zt-palette-strip" role="listbox" aria-label="Guest Buildings">
-            ${buildingList.map((b) => this.buildingCard(state, b)).join('')}
+            ${buildingList.map((b) => this.buildingCard(state, b)).join('')}${tab === 'transport' ? this.stationCards() : ''}
           </div>
         </div>
       `;
@@ -4186,7 +4244,8 @@ export class HudController {
         else if (step === 'herd') {
           this.openOnTab = 'herd';
           this.store.setInspector({ kind: 'exhibit', exhibitId: target.dataset.id ?? '' });
-        } else if (step === 'exhibit') this.store.setInspector({ kind: 'exhibit', exhibitId: target.dataset.id ?? '' });
+        } else if (step === 'station') this.store.jumpToAndInspect({ kind: 'building', buildingId: target.dataset.id ?? '' });
+        else if (step === 'exhibit') this.store.setInspector({ kind: 'exhibit', exhibitId: target.dataset.id ?? '' });
         else this.store.setActiveDock(step as DockCategory);
         break;
       }
@@ -4545,6 +4604,24 @@ export class HudController {
         this.store.setInspector(null);
         if (this.store.getState().activeDock !== 'buildings') this.store.setActiveDock('buildings');
         this.store.setBuildingTab('transport');
+        break;
+      case 'goto-station':
+        this.searchDock = null;
+        this.store.setActiveDock(null);
+        this.store.jumpToAndInspect({ kind: 'building', buildingId: target.dataset.id! });
+        break;
+      case 'join-station':
+        this.store.joinStationToLine(target.dataset.id!);
+        break;
+      case 'station-path':
+        this.store.connectStationPath(target.dataset.id!);
+        break;
+      case 'lay-from-station':
+        this.store.layFromStation(target.dataset.id!);
+        break;
+      case 'add-station':
+        this.store.setInspector(null);
+        this.store.setActiveTool({ kind: 'building', buildingId: STATION });
         break;
       case 'edit-track':
         this.store.setActiveDock(null);

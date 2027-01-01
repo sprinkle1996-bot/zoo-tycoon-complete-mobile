@@ -128,11 +128,11 @@ export function layTo(map: TileMap, buildings: readonly PlacedBuilding[], plan: 
   let goal: Spot | null = null;
   if (station) {
     const best = yard.endTowards(station, start.at);
-    if (!best) return { from: start.at, changed: false, problem: 'Both ends of this station have track already.' };
+    if (!best) return joinAt(map, buildings, plan, start.at, tap);
     goal = yard.open(best);
   } else {
     const there = plan.track.get(key(tap.x, tap.y));
-    if (there && count(there.links) >= 2) return { from: start.at, changed: false, problem: "Track can't cross other track." };
+    if (there && count(there.links) >= 2) return joinAt(map, buildings, plan, start.at, tap);
     if (there) goal = yard.open(tap);
   }
   const end = goal?.at ?? tap;
@@ -161,6 +161,106 @@ export function layTo(map: TileMap, buildings: readonly PlacedBuilding[], plan: 
   if (!goal) return { from: end, changed: true };
   // Through a station, the track can go straight on from its other side
   return { from: (goal.station && yard.freeEnds(goal.station)[0]) ?? null, changed: true };
+}
+
+/** Lays a worked-out way between two ends, climbing or dropping evenly from the one to the other. */
+function layWay(yard: Yard, way: readonly TileCoord[]): void {
+  const n = way.length - 1;
+  const [a, b] = [yard.spot(way[0])!.level, yard.spot(way[n])!.level];
+  way.forEach((c, i) => {
+    if (i > 0 && i < n) yard.plan.track.set(key(c.x, c.y), { x: c.x, y: c.y, level: Math.max(b - (n - i), Math.min(b + (n - i), a)), links: 0 });
+  });
+  for (let i = 1; i <= n; i++) yard.link(way[i - 1], way[i]);
+}
+
+/** Tapping the line while laying track brings the new stretch into it, both its ends. */
+function joinAt(map: TileMap, buildings: readonly PlacedBuilding[], plan: RailPlan, from: TileCoord, tap: TileCoord): LayResult {
+  const res = joinChains(map, buildings, plan, from, tap);
+  return res.changed ? { from: null, changed: true } : { from, changed: false, problem: res.problem };
+}
+
+/** Works a station, with whatever track it has, into the main line at the place where that takes the least new track. */
+export function joinStation(map: TileMap, buildings: readonly PlacedBuilding[], plan: RailPlan, station: PlacedBuilding): { changed: boolean; problem?: string } {
+  return joinChains(map, buildings, plan, berth(station)[1], null);
+}
+
+function joinChains(map: TileMap, buildings: readonly PlacedBuilding[], plan: RailPlan, member: TileCoord, near: TileCoord | null): { changed: boolean; problem?: string } {
+  const yard = new Yard(plan, buildings);
+  const has = (c: Chain, at: TileCoord) => c.tiles.some((t) => t.x === at.x && t.y === at.y);
+  const chains = chainsOf(plan, buildings);
+  const mine = chains.find((c) => has(c, member));
+  if (!mine || mine.loop) return { changed: false, problem: 'This track goes round in a loop of its own already.' };
+  const touched = near && (yard.stations.find((b) => covers(b, near.x, near.y)) ?? null);
+  const goal = touched ? berth(touched)[1] : near;
+  const main = goal ? chains.find((c) => has(c, goal)) : chains.filter((c) => c !== mine && c.stations.length > 0).sort((a, b) => b.stations.length - a.stations.length || b.tiles.length - a.tiles.length)[0];
+  if (!main) return { changed: false, problem: 'There is no other station to join it to yet.' };
+  if (main === mine) return { changed: false, problem: "Track can't cross other track." };
+
+  const open = tileCosts(map, buildings);
+  const cost = Float32Array.from(open);
+  const at = (c: TileCoord) => c.y * map.width + c.x;
+  for (const p of plan.track.values()) if (map.inBounds(p.x, p.y)) cost[at(p)] = BLOCKED;
+  const [e1, e2] = [mine.tiles[0], mine.tiles[mine.tiles.length - 1]];
+  const middle = { x: (e1.x + e2.x) / 2, y: (e1.y + e2.y) / 2 };
+  const long = mine.tiles.length > 1;
+  const comes = (tiles: readonly TileCoord[], end: TileCoord, inner: TileCoord | undefined) => (tiles.length > 1 && inner ? headingOf(inner, end) : null);
+  const find = (a: TileCoord, heading: number | null, b: TileCoord) => {
+    const keep = [cost[at(a)], cost[at(b)]];
+    cost[at(a)] = cost[at(b)] = 1;
+    const way = findWay(map, cost, a, heading, b, null, false);
+    [cost[at(a)], cost[at(b)]] = keep;
+    return way.length > 1 ? way : null;
+  };
+
+  let best: { ways: TileCoord[][]; out: TileCoord[]; price: number } | null = null;
+  const offer = (ways: TileCoord[][], out: TileCoord[]) => {
+    const price = ways.reduce((n, w) => n + w.length, 0) - out.length;
+    if (!best || price < best.price) best = { ways, out, price };
+  };
+  const line = main.tiles;
+  const n = line.length;
+  // On from one of its ends
+  if (!main.loop && !near) {
+    for (const [end, inner] of [[line[0], line[1]], [line[n - 1], line[n - 2]]] as const) {
+      for (const e of long ? [e1, e2] : [e1]) {
+        const way = find(end, comes(line, end, inner), e);
+        if (way) offer([way], []);
+      }
+    }
+  }
+  // Or in between: a few tiles go, and both ends of the gap lead to the new stretch
+  if (long) {
+    const aim = near ?? middle;
+    const free = line.map((c, i) => ({ c, i })).filter(({ c }) => plan.track.has(key(c.x, c.y)));
+    free.sort((a, b) => gap(a.c, aim) - gap(b.c, aim));
+    const tries = free.slice(0, near ? 4 : 1);
+    for (let k = 3; !near && k < free.length && tries.length < 9; k += 3) tries.push(free[k]);
+    for (const { i } of tries) for (const half of [1, 3, 6]) {
+      const [a, b] = [i - half, i + half];
+      if (!main.loop && (a < 0 || b >= n)) continue;
+      if (half * 2 + 1 > n - 2) continue;
+      const get = (k: number) => line[((k % n) + n) % n];
+      const out = Array.from({ length: half * 2 - 1 }, (_, k) => get(a + 1 + k));
+      if (out.some((c) => !plan.track.has(key(c.x, c.y)))) continue;
+      for (const c of out) cost[at(c)] = open[at(c)];
+      for (const [p, q] of [[e1, e2], [e2, e1]]) {
+        const first = find(get(a), main.loop || a > 0 ? headingOf(get(a - 1), get(a)) : null, p);
+        if (!first) continue;
+        const hidden = first.slice(1, -1).map((c) => [at(c), cost[at(c)]] as const);
+        for (const [j] of hidden) cost[j] = BLOCKED;
+        const second = find(q, comes(mine.tiles, q, q === e1 ? mine.tiles[1] : mine.tiles[mine.tiles.length - 2]), get(b));
+        for (const [j, v] of hidden) cost[j] = v;
+        if (second) offer([first, second], out);
+      }
+      for (const c of out) cost[at(c)] = BLOCKED;
+    }
+  }
+  const chosen = best as { ways: TileCoord[][]; out: TileCoord[] } | null;
+  if (!chosen) return { changed: false, problem: 'There is no way from there to the line. Enclosures, stations and other track are in between.' };
+  removeTrack(plan, chosen.out);
+  for (const way of chosen.ways) layWay(new Yard(plan, buildings), way);
+  plan.rev++;
+  return { changed: true };
 }
 
 /** Tiles of track in order, from `p` on, going away from `prev`. Ends early when it comes back to the start. */

@@ -1411,17 +1411,22 @@ export class SimulationEngine {
     const been = (g.been ??= []);
     let best: GuestEntity['plan'];
     let most = -Infinity;
+    const firstRide = this.fancies(g) && !g.inventory.includes('Monorail Ticket');
     for (const ex of exhibits) {
       if (ex.animalIds.length === 0) continue;
       const views = (ground.views.get(ex.id) ?? []).filter((v) => (gate[v.y * map.width + v.x] ?? -1) >= 0);
       if (views.length === 0) continue;
       const spot = views[Math.floor(Math.random() * views.length)];
+      // With a train at hand, the far side of the park is no longer far
+      const walk = Math.hypot(spot.x - g.x, spot.y - g.y);
+      const ride = this.rail.shortcut(g, spot);
       const score =
-        Math.random() * 1.2 -
+        Math.random() * 1.2 +
+        (firstRide && ride < walk - 4 ? 1.1 : 0) -
         (been.includes(ex.id) ? 1.6 : 0) +
         (ex.suitabilityBySpecies[g.favoriteAnimal] ? 0.5 : 0) -
         (crowd.get(ex.id) ?? 0) * 0.09 -
-        Math.hypot(spot.x - g.x, spot.y - g.y) * 0.012;
+        Math.min(walk, ride) * 0.012;
       if (score > most) {
         most = score;
         best = { ...spot, steps: 160, exhibitId: ex.id };
@@ -1608,12 +1613,16 @@ export class SimulationEngine {
     } else if (!g.ride && goal && errand && g.weighed !== errand) {
       g.weighed = errand;
       const walk = steps(goal, here);
-      if (walk >= 18 && Math.random() < 0.9) {
-        const fast = rail.plan((door) => steps(door, here), (door) => steps(goal, door), walk);
+      const fresh = !g.inventory.includes('Monorail Ticket');
+      if (walk >= 12) {
+        // Most would rather sit in a train than walk, even if that takes a little longer
+        const patience = walk * (g.energy < 45 ? 1.35 : 1.1) + (fresh && this.fancies(g) ? 9 : 2);
+        const fast = rail.plan((door) => steps(door, here), (door) => steps(goal, door), patience);
         if (fast && this.affords(g, fast.from, buildings)) g.ride = fast;
-      } else if (!g.leaving && !g.inventory.includes('Monorail Ticket') && Math.random() < 0.12) {
+      }
+      if (!g.ride && !g.leaving && fresh && this.fancies(g) && Math.random() < 0.3) {
         // Some just fancy a ride
-        const near = rail.line.stops.filter((s) => s.door && steps(s.door, here) >= 0 && steps(s.door, here) < 26);
+        const near = rail.line.stops.filter((s) => s.door && steps(s.door, here) >= 0 && steps(s.door, here) < 36);
         const from = near[Math.floor(Math.random() * near.length)];
         const far = rail.line.stops.filter((s) => s.door && s !== from);
         const to = far[Math.floor(Math.random() * far.length)];
@@ -1634,6 +1643,12 @@ export class SimulationEngine {
     g.x = g.targetX = spot.x;
     g.y = g.targetY = spot.y;
     return 'aboard';
+  }
+
+  /** Two in three parties look forward to the monorail from the moment they come in. */
+  private fancies(g: GuestEntity): boolean {
+    const n = Number((g.leaderId ?? g.id).replace(/\D/g, '')) || 0;
+    return ((n * 2654435761) >>> 0) % 3 !== 0;
   }
 
   private affords(g: GuestEntity, stationId: string, buildings: readonly PlacedBuilding[]): boolean {

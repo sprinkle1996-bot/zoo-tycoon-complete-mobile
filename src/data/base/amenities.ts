@@ -119,7 +119,7 @@ export const AMENITIES: readonly Entry[] = [
     id: 'monorail_station', name: 'Monorail Station', shortName: 'Monorail Station', pack: 'base', category: 'transport', footprint: [3, 2],
     cost: 2400, monthlyUpkeep: 130, serviceType: 'transport', pricePerUse: 4, needRestore: 0, beauty: 1,
     primaryColor: '#d8432f', roofColor: '#f4f1e7',
-    description: 'Place two or more beside paths. The track builds itself between them, high above everything, and trains start running.',
+    description: 'A glass-roofed station with an escalator up to the trains. Place two or more, far apart. Each one joins the line.',
   },
 
   // Attractions
