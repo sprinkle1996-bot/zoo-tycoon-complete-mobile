@@ -443,6 +443,9 @@ export class HudController {
     const on = this.sound.isMusicOn();
     const now = on && !state.isMuted ? this.sound.soundtrack.current() : null;
     const volume = Math.round(this.sound.soundtrack.getVolume() * 100);
+    const status = state.isMuted ? 'ok' : this.sound.status();
+    const trouble = status === 'stuck' ? 'Your phone is holding the sound back. Close the game completely, then open it again.'
+      : status === 'waiting' ? 'Tap anywhere to start the sound.' : '';
     return `
       <div class="zt-pause-section">
         <h3>Music</h3>
@@ -454,6 +457,12 @@ export class HudController {
           </div>
         </div>
         <input type="range" id="music-volume" class="zt-range-slider" min="0" max="100" step="5" value="${volume}" aria-label="Music volume" />
+        ${trouble ? `<div class="zt-sound-trouble">${trouble}</div>` : ''}
+        ${this.sound.canChooseSilentMode() ? `
+        <div class="zt-pause-row">
+          <span>Play in silent mode</span>
+          <button type="button" id="btn-silent-mode" class="zt-mini-btn ${this.sound.playsInSilentMode() ? '' : 'secondary'}" data-action="toggle-silent-mode">${this.sound.playsInSilentMode() ? 'On' : 'Off'}</button>
+        </div>` : ''}
         <div class="zt-piece-list">
           ${PIECES.map((p) => `
             <button type="button" class="zt-piece ${p.id === now ? 'on' : ''}" data-action="play-piece" data-id="${p.id}" aria-pressed="${p.id === now}">
@@ -4288,6 +4297,10 @@ export class HudController {
           this.store.setMuted(false);
         }
         this.sound.playPiece(action === 'play-piece' ? target.dataset.id : undefined);
+        this.render(this.store.getState());
+        break;
+      case 'toggle-silent-mode':
+        this.sound.setPlaysInSilentMode(!this.sound.playsInSilentMode());
         this.render(this.store.getState());
         break;
       case 'toggle-music':

@@ -51,11 +51,13 @@ export function choosePiece(scene: Scene, here: ReadonlySet<Scene>, played: read
 export class Soundtrack {
   /** Called when another piece starts or the music stops */
   onChange: () => void = () => {};
-  private volume = 0.55;
+  private volume = 0.65;
   /** The last piece could not be fetched: no connection */
   failed = false;
-  private playing: { piece: Piece; source: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private playing: { piece: Piece; source: AudioBufferSourceNode; gain: GainNode; buffer: AudioBuffer; startedAt: number } | null = null;
+  private request = 0;
   private loading: string | null = null;
+  /** In seconds of real time */
   private nextAt = 0;
   private played: string[] = [];
   private bus: GainNode | null = null;
@@ -85,7 +87,7 @@ export class Soundtrack {
 
   /** The slider feels even when the loudness behind it is curved. */
   private level(): number {
-    return 0.95 * this.volume ** 1.7;
+    return 1.25 * this.volume ** 1.7;
   }
 
   /** The piece that is on, or about to be. */
@@ -95,7 +97,7 @@ export class Soundtrack {
 
   /** Call a few times a second while music is wanted. */
   tick(ctx: AudioContext, scene: Scene, here: ReadonlySet<Scene>): void {
-    if (this.playing || this.loading || ctx.currentTime < this.nextAt) return;
+    if (this.playing || this.loading || performance.now() / 1000 < this.nextAt) return;
     void this.play(ctx, choosePiece(scene, here, this.played).id);
   }
 
@@ -111,42 +113,58 @@ export class Soundtrack {
     this.fadeOut(0.7);
     this.loading = id;
     this.failed = false;
+    const request = ++this.request;
     this.onChange();
     try {
       const response = await fetch(`./music/${id}.mp3`);
       if (!response.ok) throw new Error(String(response.status));
       const buffer = await ctx.decodeAudioData(await response.arrayBuffer());
       // Something else was picked, or the music was turned off, in the meantime
-      if (this.loading !== id) return;
-      if (!this.bus) {
-        this.bus = ctx.createGain();
-        this.bus.connect(ctx.destination);
-        this.bus.gain.value = this.level();
-      }
-      const source = ctx.createBufferSource();
-      const gain = ctx.createGain();
-      source.buffer = buffer;
-      source.connect(gain).connect(this.bus);
-      this.playing = { piece, source, gain };
+      if (this.loading !== id || request !== this.request) return;
       this.loading = null;
       this.played = [...this.played, id].slice(-4);
-      source.onended = () => {
-        if (this.playing?.source !== source) return;
-        this.playing = null;
-        this.nextAt = ctx.currentTime + 5 + Math.random() * 9;
-        this.onChange();
-      };
-      source.start(ctx.currentTime + 0.05);
+      this.start(ctx, piece, buffer, 0);
       this.onChange();
     } catch {
       // Offline, and this piece isn't saved yet: stay quiet and try another later
-      if (this.loading !== id) return;
+      if (this.loading !== id || request !== this.request) return;
       this.loading = null;
       this.played = [...this.played, id].slice(-4);
-      this.nextAt = ctx.currentTime + 20;
+      this.nextAt = performance.now() / 1000 + 20;
       this.failed = true;
       this.onChange();
     }
+  }
+
+  private start(ctx: AudioContext, piece: Piece, buffer: AudioBuffer, offset: number): void {
+    if (!this.bus) {
+      this.bus = ctx.createGain();
+      this.bus.connect(ctx.destination);
+      this.bus.gain.value = this.level();
+    }
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    source.buffer = buffer;
+    source.connect(gain).connect(this.bus);
+    this.playing = { piece, source, gain, buffer, startedAt: ctx.currentTime - offset };
+    source.onended = () => {
+      if (this.playing?.source !== source) return;
+      this.playing = null;
+      this.nextAt = performance.now() / 1000 + 5 + Math.random() * 9;
+      this.onChange();
+    };
+    source.start(0, offset);
+  }
+
+  /** The sound was started afresh: pick the piece up where it was. Call before the old one is closed. */
+  moveTo(ctx: AudioContext): void {
+    const old = this.playing;
+    const wanted = this.loading;
+    this.playing = null;
+    this.loading = null;
+    this.bus = null;
+    if (old) this.start(ctx, old.piece, old.buffer, Math.min(old.buffer.duration, Math.max(0, old.source.context.currentTime - old.startedAt)));
+    else if (wanted) void this.play(ctx, wanted);
   }
 
   stop(): void {
