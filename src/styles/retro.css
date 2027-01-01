@@ -409,3 +409,8 @@
 .zt-size-buttons .zt-action-btn { min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 .zt-size-buttons small { font-size: 12px; font-weight: 600; opacity: 0.9; }
 .zt-size-buttons .zt-action-btn:disabled { opacity: 0.5; }
+
+/* ---------- a new version ---------- */
+.zt-update-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 104px); z-index: 70; width: max-content; max-width: calc(100vw - 20px); display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; background: var(--zt-panel-grad); border: 2px solid var(--zt-brass-500); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); color: var(--zt-text-light); font-size: 13.5px; font-weight: 700; line-height: 1.25; }
+.zt-update-bar button { flex: none; min-height: 44px; padding: 0 16px; border: 1px solid #6b4715; border-radius: 3px; background: linear-gradient(#ffe9a8, #e2b64c); color: #3b2508; font: inherit; font-weight: 800; }
+.zt-update-bar button.later { background: none; border-color: transparent; color: var(--zt-text-light); padding: 0 10px; }

@@ -14,11 +14,12 @@ import { IsoRenderer } from './renderer/IsoRenderer';
 import { HudController } from './ui/HudController';
 import { MenuController } from './ui/MenuController';
 import { MiniMap } from './ui/MiniMap';
+import { watchForUpdates } from './ui/updates';
 
 function registerServiceWorker(): void {
   if ('serviceWorker' in navigator && import.meta.env.PROD) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {
         // Gracefully ignore SW registration failures in restricted webviews
       });
     });
@@ -193,6 +194,13 @@ function bootstrap(): void {
     for (const b of ALL_BUILDINGS) sprites.getBuildingThumbUrl(b.id);
   });
   registerServiceWorker();
+  watchForUpdates({
+    isPlaying: () => store.getState().appView === 'PLAYING',
+    atTitle: () => store.getState().appView === 'HOME',
+    save: () => {
+      if (store.animals.length + store.buildings.length + store.exhibits.length > 0) saveZooSlot(store, { isAutosave: true });
+    },
+  });
 }
 
 bootstrap();

@@ -60,6 +60,7 @@ import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS, ZOOKEEPER_PORTRAIT_SVG } from '
 import { BIOMES, biomeOfAnimal, biomesOf, type BiomeId } from '../data/biomes';
 import { BREEDING, careCost, DIETS, ENRICHMENT, exhibitGoals, HABITATS, mainSpecies, PERK_INFO, speciesName } from '../world/exhibitCare';
 import { ALL_ANIMALS as COMPLETE_ANIMALS } from '../data/animals';
+import { REEF_GROUPS, reefGroup } from '../data/marineMania/reefScenery';
 import { ICONS, speedArrows } from './Icons';
 import { fenceShortfall, planHeight, planSwap, type FenceNeeds, type FencePlan } from '../world/fenceUpgrade';
 import { morphInto } from './morph';
@@ -1015,6 +1016,12 @@ export class HudController {
   }
 
   /** A heading and its cards, small items first. */
+  /** Tank items under their headings, small ones first. */
+  private reefGroups(items: readonly (typeof ALL_SCENERY)[number][]): { label: string; items: (typeof ALL_SCENERY)[number][] }[] {
+    const area = (s: (typeof ALL_SCENERY)[number]) => (s.footprint ? s.footprint[0] * s.footprint[1] : 1);
+    return REEF_GROUPS.map((label) => ({ label, items: items.filter((s) => reefGroup(s.id) === label).sort((a, b) => area(a) - area(b) || a.cost - b.cost) }));
+  }
+
   private renderSceneryGroup(label: string, items: (typeof ALL_SCENERY)[number][]): string {
     if (items.length === 0) return '';
     const tool = this.store.getState().activeTool;
@@ -2650,27 +2657,14 @@ export class HudController {
                 `;
               })
               .join('')}
-            ${marineItems
-              .map((s) => {
-                const active =
-                  state.activeTool.kind === 'scenery' && state.activeTool.sceneryId === s.id;
-                const thumb = this.sprites.getSceneryThumbUrl(s.id);
-                return `
-                  <button type="button" id="scenery-${s.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-scenery" data-scenery="${s.id}">
-                    <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
-                    <span class="zt-swatch-name">${s.shortName}</span>
-                    <span class="zt-swatch-cost">$${s.cost}</span>
-                  </button>
-                `;
-              })
-              .join('')}
+            ${this.reefGroups(marineItems).map((g) => this.renderSceneryGroup(g.label, g.items)).join('')}
           </div>
         `;
       } else if (sub === 'biomes') {
         const biome = state.sceneryBiome === 'all' ? 'Savannah' : state.sceneryBiome;
         const residents = ALL_ANIMALS.filter((a) => packs[a.pack] && biomeOfAnimal(a) === biome);
         const here = ALL_SCENERY.filter((s) => packs[s.pack] && biomesOf(s).includes(biome));
-        const groups = SCENERY_KINDS.map(({ kind, label }) => ({ label: label as string, items: here.filter((s) => s.kind === kind) }));
+        const groups = biome === 'Marine' ? this.reefGroups(here) : SCENERY_KINDS.map(({ kind, label }) => ({ label: label as string, items: here.filter((s) => s.kind === kind) }));
         groups.push({ label: 'Any biome', items: biome === 'Marine' ? [] : ALL_SCENERY.filter((s) => packs[s.pack] && biomesOf(s).length === 0) });
         content = `
           ${this.renderBiomePills(biome, false)}

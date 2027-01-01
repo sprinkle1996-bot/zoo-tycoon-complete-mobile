@@ -1,7 +1,7 @@
 import type { Sprite } from './model3d';
 import { modelSprites } from './ModelSprites';
 import { TERRAIN_MAP } from '../data/terrain';
-import { edgeNeighborDelta, HALF_H, HALF_W, TILE_H, viewEdgeToMapEdge, type Point2D } from '../engine/IsoMath';
+import { edgeNeighborDelta, HALF_H, HALF_W, TILE_H, TILE_W, viewEdgeToMapEdge, type Point2D } from '../engine/IsoMath';
 import type { TileMap } from '../engine/TileMap';
 import type { LitterItem } from '../types/entities';
 import type { MapRotation } from '../types/game';
@@ -13,6 +13,11 @@ import {
 } from '../world/EnvironmentSystem';
 import type { SpriteFactory } from './SpriteFactory';
 
+const LIGHT_FRAMES = 32;
+/** Spare room round a pane of tank glass, for its frame. */
+const PANE_PAD = 4;
+const FISH_COLORS = ['#ffb037', '#ffe14d', '#ff7a5c', '#7fe3ff'];
+
 /**
  * Renders dynamic 2003-style Zoo Tycoon environment behaviors:
  * - Shaded angled isometric elevation slopes & cliff strata
@@ -23,6 +28,10 @@ import type { SpriteFactory } from './SpriteFactory';
  * - 3-state fence integrity (intact / worn / broken) + electric fence spark arcs
  */
 export class EnvironmentRenderer {
+  private readonly lights: HTMLCanvasElement[] = [];
+  private readonly fish: HTMLCanvasElement[] = [];
+  private readonly panes = new Map<string, HTMLCanvasElement>();
+
   drawAnimatedWaterTile(
     ctx: CanvasRenderingContext2D,
     map: TileMap,
@@ -113,7 +122,14 @@ export class EnvironmentRenderer {
   drawTankBed(ctx: CanvasRenderingContext2D, tile: TileData, quad: readonly Point2D[], timeMs: number): void {
     const x = quad[0].x;
     const y = quad[1].y;
-    const seed = (tile.x * 41 + tile.y * 97) & 63;
+    // Well scrambled, or the weed would stand in rows
+    const mixed = Math.imul(Math.imul(tile.x + 131, 374761393) ^ Math.imul(tile.y + 57, 668265263), 1274126177);
+    const seed = (mixed ^ (mixed >>> 15)) >>> 20;
+
+    // Sunlight, bent by the waves, moving over the sand
+    const step = Math.floor(timeMs / 130) + seed;
+    ctx.drawImage(this.sunlight(step % LIGHT_FRAMES), x - HALF_W, y - HALF_H, TILE_W, TILE_H);
+
     if (seed % 5 === 0) {
       const sway = Math.sin(timeMs * 0.0018 + tile.x + tile.y) * 3;
       const tall = 8 + tile.tankLevel * 5;
@@ -131,6 +147,73 @@ export class EnvironmentRenderer {
       ctx.ellipse(x + 4, y + 2, 7, 3.4, 0, 0, Math.PI * 2);
       ctx.ellipse(x - 5, y + 4, 4, 2.2, 0, 0, Math.PI * 2);
       ctx.fill();
+    } else if (seed % 9 === 2) {
+      // A starfish and a shell
+      ctx.fillStyle = seed % 2 ? '#f08a5a' : '#e8d9b8';
+      for (let i = 0; i < 5; i++) ctx.fillRect(x + 4 + Math.cos(i * 1.257) * 3 - 1, y + Math.sin(i * 1.257) * 1.7 - 0.8, 2, 1.6);
+      ctx.fillStyle = '#f6ead2';
+      ctx.fillRect(x - 11, y + 2, 3, 2);
+    }
+    if (tile.tankLevel > 1 && seed % 6 === 3) this.drawLittleFish(ctx, x, y, seed, tile.tankLevel, timeMs);
+  }
+
+  /** One moment of the light on a tank floor, drawn once and kept. */
+  private sunlight(frame: number): HTMLCanvasElement {
+    const ready = this.lights[frame];
+    if (ready) return ready;
+    const c = document.createElement('canvas');
+    c.width = TILE_W * 2;
+    c.height = TILE_H * 2;
+    const ctx = c.getContext('2d')!;
+    ctx.scale(2, 2);
+    const t = (frame / LIGHT_FRAMES) * Math.PI * 2;
+    const bend = (k: number) => Math.sin(t + k * 2.1) * 4;
+    const x = HALF_W;
+    const y = HALF_H;
+    ctx.strokeStyle = 'rgba(214, 255, 246, 0.22)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x - 24, y + bend(0) * 0.4);
+    ctx.quadraticCurveTo(x - 8 + bend(1), y - 8 + bend(2) * 0.5, x + bend(3), y - 1);
+    ctx.quadraticCurveTo(x + 9 + bend(4), y + 8, x + 24, y + bend(5) * 0.4);
+    ctx.moveTo(x + bend(3), y - 1);
+    ctx.quadraticCurveTo(x - 5 + bend(6), y + 6, x - 2 + bend(7), y + 12);
+    ctx.stroke();
+    this.lights[frame] = c;
+    return c;
+  }
+
+  /** A small fish, drawn once for each color and direction. */
+  private littleFish(color: number, to: 1 | -1): HTMLCanvasElement {
+    const key = color * 2 + (to > 0 ? 1 : 0);
+    const ready = this.fish[key];
+    if (ready) return ready;
+    const c = document.createElement('canvas');
+    c.width = 28;
+    c.height = 14;
+    const ctx = c.getContext('2d')!;
+    ctx.scale(2, 2);
+    ctx.translate(7, 3.5);
+    ctx.fillStyle = FISH_COLORS[color];
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 3.4, 1.7, 0, 0, Math.PI * 2);
+    ctx.moveTo(-to * 2.6, 0);
+    ctx.lineTo(-to * 5.6, -2);
+    ctx.lineTo(-to * 5.6, 2);
+    ctx.fill();
+    ctx.fillStyle = '#20303a';
+    ctx.fillRect(to * 1.7 - 0.5, -0.9, 1, 1);
+    this.fish[key] = c;
+    return c;
+  }
+
+  /** A few small fish going back and forth. Only for show. */
+  private drawLittleFish(ctx: CanvasRenderingContext2D, x: number, y: number, seed: number, level: number, timeMs: number): void {
+    for (let i = 0; i < 3; i++) {
+      const phase = timeMs * 0.0005 * (1 + (seed % 5) * 0.12) + seed + i * 0.35;
+      const fx = x + Math.sin(phase) * 19 + (i - 1) * 3;
+      const fy = y - level * (4 + (seed % 3) * 2) + Math.sin(phase * 2.3 + i * 2) * 3 + i * 4;
+      ctx.drawImage(this.littleFish((seed >> 2) % 4, Math.cos(phase) >= 0 ? 1 : -1), fx - 7, fy - 3.5, 14, 7);
     }
   }
 
@@ -151,7 +234,7 @@ export class EnvironmentRenderer {
       ctx.arc(t.x + bubble.offsetX, r.y + bubble.offsetY, bubble.radius, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = 'rgba(46, 158, 200, 0.36)';
+    ctx.fillStyle = 'rgba(52, 186, 216, 0.24)';
     ctx.beginPath();
     for (const p of quad) ctx.lineTo(p.x, p.y);
     ctx.closePath();
@@ -162,15 +245,17 @@ export class EnvironmentRenderer {
     ctx.strokeStyle = `rgba(226, 251, 255, ${foam.toFixed(2)})`;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
+    let shore = false;
     for (const [edge, p, q] of [['n', t, r], ['e', r, b], ['s', b, l], ['w', l, t]] as const) {
       const mapEdge = viewEdgeToMapEdge(edge, rot);
       const d = edgeNeighborDelta(mapEdge);
       const next = map.getTile(tile.x + d.x, tile.y + d.y);
       if (!tile.edges[mapEdge] && next && TERRAIN_MAP[next.terrain].isWater) continue;
+      shore = true;
       ctx.moveTo(p.x, p.y);
       ctx.lineTo(q.x, q.y);
     }
-    ctx.stroke();
+    if (shore) ctx.stroke();
 
     const wave = Math.sin(shimmerPhase + tile.x * 0.7 + tile.y * 0.9);
     if (wave > 0.2) {
@@ -180,7 +265,7 @@ export class EnvironmentRenderer {
     }
   }
 
-  /** Every tank wall is glass: plain acrylic, thick glass in a steel frame, or the keepers' door in either. */
+  /** A section of tank wall. Sections are alike, so each kind is drawn once and then copied. */
   drawTankGlass(
     ctx: CanvasRenderingContext2D,
     x1: number,
@@ -190,7 +275,41 @@ export class EnvironmentRenderer {
     h: number,
     kind: 'plain' | 'armored' | 'door',
     postColor: string,
-    timeMs: number,
+    isFront: boolean,
+  ): void {
+    const left = Math.min(x1, x2);
+    const top = Math.min(y1, y2) - h;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    // The sand heaps up differently from one to the next
+    const sand = isFront ? Math.abs(Math.round(x1 / HALF_W) * 3 + Math.round(y1 / HALF_H)) % 4 : 0;
+    const key = `${kind}${isFront ? sand : 'b'},${dx.toFixed(1)},${dy.toFixed(1)},${h.toFixed(1)}`;
+    let pane = this.panes.get(key);
+    if (!pane) {
+      if (this.panes.size > 160) this.panes.clear();
+      pane = document.createElement('canvas');
+      pane.width = Math.ceil((Math.abs(dx) + PANE_PAD * 2) * 2);
+      pane.height = Math.ceil((Math.abs(dy) + h + PANE_PAD * 2) * 2);
+      const own = pane.getContext('2d')!;
+      own.scale(2, 2);
+      own.translate(PANE_PAD - left, PANE_PAD - top);
+      this.paintTankGlass(own, x1, y1, x2, y2, h, kind, postColor, sand, isFront);
+      this.panes.set(key, pane);
+    }
+    ctx.drawImage(pane, left - PANE_PAD, top - PANE_PAD, pane.width / 2, pane.height / 2);
+  }
+
+  /** Every tank wall is glass: plain acrylic, thick glass in a steel frame, or the keepers' door in either. */
+  private paintTankGlass(
+    ctx: CanvasRenderingContext2D,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    h: number,
+    kind: 'plain' | 'armored' | 'door',
+    postColor: string,
+    sand: number,
     isFront: boolean,
   ): void {
     const line = (xa: number, ya: number, xb: number, yb: number) => {
@@ -201,9 +320,9 @@ export class EnvironmentRenderer {
     };
     const grad = ctx.createLinearGradient(x1, y1 - h, x1, y1);
     // The near glass stays clear enough to watch the animals through
-    grad.addColorStop(0, isFront ? 'rgba(150, 228, 248, 0.2)' : 'rgba(130, 216, 242, 0.3)');
-    grad.addColorStop(0.5, isFront ? 'rgba(48, 158, 204, 0.24)' : 'rgba(46, 150, 196, 0.38)');
-    grad.addColorStop(1, isFront ? 'rgba(16, 84, 130, 0.38)' : 'rgba(18, 88, 132, 0.5)');
+    grad.addColorStop(0, isFront ? 'rgba(170, 240, 250, 0.16)' : 'rgba(120, 222, 240, 0.3)');
+    grad.addColorStop(0.5, isFront ? 'rgba(40, 176, 210, 0.2)' : 'rgba(30, 158, 196, 0.36)');
+    grad.addColorStop(1, isFront ? 'rgba(0, 104, 150, 0.34)' : 'rgba(6, 104, 146, 0.46)');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.moveTo(x1, y1);
@@ -213,12 +332,26 @@ export class EnvironmentRenderer {
     ctx.closePath();
     ctx.fill();
 
+    if (isFront && h > 14) {
+      // The sand bed, cut off by the glass
+      const bank = (f: number) => (kind === 'armored' ? 8 : 5) + Math.sin(sand * 1.7 + f * 3.5) * 1.6;
+      ctx.fillStyle = '#d9c08a';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x2, y2 - bank(1));
+      ctx.quadraticCurveTo((x1 + x2) / 2, (y1 + y2) / 2 - bank(0.5) * 1.25, x1, y1 - bank(0));
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(120, 92, 48, 0.5)';
+      for (const f of [0.2, 0.47, 0.78]) ctx.fillRect(x1 + (x2 - x1) * f, y1 + (y2 - y1) * f - 3, 2, 1.2);
+    }
+
     // Waterline just under the rim
-    const wave = Math.sin(timeMs * 0.004 + (x1 + y1) * 0.05) * 1.3;
     const top = Math.max(1, h - 5);
     ctx.strokeStyle = 'rgba(225, 252, 255, 0.8)';
     ctx.lineWidth = 2;
-    line(x1, y1 - top + wave * 0.5, x2, y2 - top - wave * 0.5);
+    line(x1, y1 - top, x2, y2 - top);
 
     // Glare
     const mx = (x1 + x2) * 0.5;
@@ -235,18 +368,18 @@ export class EnvironmentRenderer {
       // Steel sill, rim and posts, with a bolt at each corner
       const lit = (x2 - x1) * (y2 - y1) > 0;
       const steel = lit ? '#b9c6cf' : '#93a2ad';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1 - 1.7);
+      ctx.lineTo(x2, y2 - 1.7);
+      ctx.lineTo(x2, y2 - h + 0.8);
+      ctx.lineTo(x1, y1 - h + 0.8);
+      ctx.closePath();
       ctx.strokeStyle = postColor;
       ctx.lineWidth = 4.2;
-      line(x1, y1 - 1.6, x2, y2 - 1.6);
-      line(x1, y1 - h + 1, x2, y2 - h + 1);
-      line(x1, y1, x1, y1 - h);
-      line(x2, y2, x2, y2 - h);
+      ctx.stroke();
       ctx.strokeStyle = steel;
       ctx.lineWidth = 2;
-      line(x1, y1 - 1.9, x2, y2 - 1.9);
-      line(x1, y1 - h + 0.6, x2, y2 - h + 0.6);
-      line(x1, y1, x1, y1 - h);
-      line(x2, y2, x2, y2 - h);
+      ctx.stroke();
       ctx.fillStyle = '#eef4f7';
       for (const f of [0.14, 0.86]) {
         const p = along(f);

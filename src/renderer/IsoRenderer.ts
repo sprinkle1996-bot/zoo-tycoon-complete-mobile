@@ -5,6 +5,7 @@ import { PERIOD } from '../render/groundTexture';
 import { LEVEL_LIGHTS, TerrainShaper } from '../render/terrainShape';
 import { fenceHeightPx } from '../world/enclosureHeights';
 import { ANIMAL_CATALOG, FENCE_CATALOG, SCENERY_CATALOG } from '../data/catalog';
+import { FLOATING } from '../data/marineMania/reefScenery';
 import { PATH_MAP } from '../data/paths';
 import { TERRAIN_MAP } from '../data/terrain';
 import { computeFenceRectSegments } from '../engine/ExhibitManager';
@@ -69,8 +70,6 @@ interface AmbientBird {
   tint: string;
 }
 
-/** Tank props that sit on the bottom rather than float. */
-const SUBMERGED = new Set(['coral_reef', 'kelp_forest', 'sunken_ship', 'sea_arch', 'mermaid_statue', 'anemone_garden', 'table_coral', 'sea_cave', 'giant_clam', 'diving_bell', 'sunken_temple']);
 /** Low plants, which never hide much. */
 const BRUSH = new Set(['bramble_thicket', 'rhododendron', 'arctic_heath', 'prickly_pear', 'prairie_grass', 'wildflowers', 'papyrus', 'savannah_grass', 'reed_bed', 'desert_shrub', 'orchid_bush', 'prehistoric_fern', 'fir_sapling']);
 const NOTHING: ReadonlySet<string> = new Set();
@@ -413,7 +412,7 @@ export class IsoRenderer {
         if (scList) {
           for (const s of scList) {
             // Buoys, hoops and filters float; they are drawn once the water is in
-            if (isTankWater && !SUBMERGED.has(s.sceneryId)) continue;
+            if (isTankWater && FLOATING.has(s.sceneryId)) continue;
             const selected = state.inspector?.kind === 'scenery' && state.inspector.itemId === s.id;
             this.drawSceneryPart(ctx, map, s, x, y, vx, vy, tile.elevation, rot, timeMs, selected, showTileGrid, asleepIn.get(s.id) ?? 0, isLaid);
           }
@@ -528,7 +527,7 @@ export class IsoRenderer {
           this.envRenderer.drawTankSurface(ctx, map, tile, surface, rot, shimmerPhase, timeMs);
           ctx.restore();
           for (const s of scList ?? []) {
-            if (SUBMERGED.has(s.sceneryId)) continue;
+            if (!FLOATING.has(s.sceneryId)) continue;
             const selected = state.inspector?.kind === 'scenery' && state.inspector.itemId === s.id;
             this.drawSceneryPart(ctx, map, s, x, y, vx, vy, tile.elevation + tile.tankLevel, rot, timeMs, selected, false, 0, isLaid);
           }
@@ -748,7 +747,7 @@ export class IsoRenderer {
       const ground = isTankWater ? 'sand' : tile.terrain;
       const sprite = this.sprites.getGroundTile(ground, viewX, viewY);
       const key = `${ground}${((viewX % PERIOD) + PERIOD) % PERIOD}_${((viewY % PERIOD) + PERIOD) % PERIOD}`;
-      const tint = isTankWater ? `rgba(8, 74, 118, ${(0.3 + tile.tankLevel * 0.05).toFixed(2)})` : undefined;
+      const tint = isTankWater ? `rgba(0, 122, 158, ${(0.26 + tile.tankLevel * 0.04).toFixed(2)})` : undefined;
       this.shaper.drawSurface(ctx, sprite, key, view, baseX, baseY, lights, tint);
     }
     if (hasRelief) this.drawCliffEdges(ctx, map, tile, quad, view, deck, rot);
@@ -1405,7 +1404,7 @@ export class IsoRenderer {
 
     if (cfg.isTankWall) {
       const kind = cfg.isGate ? 'door' : cfg.id === 'tank_concrete' ? 'armored' : 'plain';
-      this.envRenderer.drawTankGlass(ctx, x1, y1, x2, y2, h, kind, cfg.postColor, timeMs, isTankFront);
+      this.envRenderer.drawTankGlass(ctx, x1, y1, x2, y2, h, kind, cfg.postColor, isTankFront);
     } else if (seg.isGate) {
       // Classic Zoo Tycoon arched blue-steel Zookeeper Gate (just like photo-2.png!)
       const mx = (x1 + x2) * 0.5;

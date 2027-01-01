@@ -1,6 +1,8 @@
 import { SCENERY_CATALOG } from '../data/catalog';
 import type { SceneryId } from '../types/entities';
+import { FLOATING } from '../data/marineMania/reefScenery';
 import { BIOME_SIZES, drawBiomeItem } from './biomeModels';
+import { drawReefItem } from './reefModels';
 import { flat, mix, Model, noise3, rgb, type Paint } from './model3d';
 import { bark, boulders, canopy, crags, den, detail, fronds, leaves, logY, planks, rng, setDetail, shingles, stone, straw } from './sceneryParts';
 
@@ -62,7 +64,7 @@ export function sceneryFootprint(id: SceneryId): readonly [number, number] {
 }
 
 /** These ride on the water, part of them under it. */
-const AFLOAT = new Set<SceneryId>(['water_filter', 'marine_buoy', 'show_hoop']);
+const AFLOAT = FLOATING;
 
 export function buildSceneryModel(id: SceneryId): Model {
   const [source, k, paintToo] = SIZES[id] ?? BIOME_SIZES[id] ?? [id, 1];
@@ -673,6 +675,6 @@ function drawScenery(id: SceneryId, m: Model, r: () => number): Model {
       return m;
     }
     default:
-      return drawBiomeItem(id, m, r);
+      return drawReefItem(id, m, r) ?? drawBiomeItem(id, m, r);
   }
 }

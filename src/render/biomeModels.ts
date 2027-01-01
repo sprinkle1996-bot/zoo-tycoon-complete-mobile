@@ -24,6 +24,7 @@ export const BIOME_SIZES: Readonly<Record<string, readonly [SceneryId, number, b
   mangrove: ['mangrove', 2.9],
   bald_cypress: ['bald_cypress', 3.2],
   papyrus: ['papyrus', 1.6],
+  poseidon_statue: ['poseidon_statue', 0.82],
 };
 
 const TAU = Math.PI * 2;

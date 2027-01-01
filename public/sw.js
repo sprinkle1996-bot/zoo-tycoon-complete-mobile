@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ztcc-mobile-v14';
+const CACHE_NAME = 'ztcc-mobile-v15';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -37,11 +37,14 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // The game asking whether there is a newer release
+  if (url.searchParams.has('now')) return;
 
   // Page itself: newest build first, saved copy when offline. Otherwise updates show up one visit late.
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      // Ask the server itself: the browser may hold on to a page for ten minutes
+      fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();

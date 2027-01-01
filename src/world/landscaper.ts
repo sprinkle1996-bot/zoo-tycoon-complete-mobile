@@ -118,8 +118,11 @@ export function planLandscape(
   if (ex.isTank) {
     if (ex.filterCount === 0) place('water_filter', false);
     const reefWanted = Math.max(1, headcount) - (ex.foliageById.coral_reef ?? 0) - ex.toyCount - ex.hoopCount;
-    const reef: SceneryId[] = ['coral_reef', 'kelp_forest', 'marine_buoy'];
-    for (let i = 0; i < Math.min(6, Math.max(reefWanted, 2 - ex.sceneryKinds)); i++) place(reef[i % 3], false);
+    const reef: SceneryId[] = ['coral_reef', 'kelp_forest', 'marine_buoy', 'staghorn_coral', 'sea_fan', 'live_rock', 'brain_coral', 'tube_sponge', 'seagrass'];
+    // Roomy tanks get a centrepiece and a few more plants
+    if (ex.tiles.length >= 80 && ex.sceneryKinds < 4) place('rainbow_reef', false);
+    const roomy = ex.sceneryKinds < 4 ? Math.floor(ex.tiles.length / 24) : 0;
+    for (let i = 0; i < Math.min(9, Math.max(reefWanted, 2 - ex.sceneryKinds, roomy)); i++) place(reef[i], false);
     return plan;
   }
 
