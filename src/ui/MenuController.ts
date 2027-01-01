@@ -1,3 +1,4 @@
+import { ALL_ANIMALS } from '../data/catalog';
 import type { SoundManager } from '../audio/SoundManager';
 import { isScenarioUnlocked, SCENARIOS } from '../data/scenarios';
 import { MAP_SIZES, type GameStore, type SandboxOptions } from '../engine/GameStore';
@@ -41,6 +42,8 @@ function mapPhoto(layout: string, name: string): string {
   const src = cachedMapPreview(layout);
   return `<img data-map="${layout}" ${src ? `src="${src}"` : ''} alt="Map of ${name}" width="256" height="150" />`;
 }
+
+const kinds = (pack: string): number => ALL_ANIMALS.filter((a) => a.sourcePack === pack).length;
 
 export class MenuController {
   private root: HTMLElement;
@@ -507,7 +510,7 @@ export class MenuController {
               <div class="zt-toggle-row">
                 <div class="zt-toggle-copy">
                   <strong>Start with All Species Unlocked</strong>
-                  <span>Adopt all 118+ Base, Bonus, Dinosaur &amp; Marine species immediately</span>
+                  <span>Adopt all ${ALL_ANIMALS.length} species immediately, from macaws to mosasaurs</span>
                 </div>
                 <button
                   type="button"
@@ -528,7 +531,7 @@ export class MenuController {
                 <div class="zt-toggle-row locked">
                   <div class="zt-toggle-copy">
                     <strong>Base Game + Bonus <span class="zt-lock-pill">${ICONS.lock} Core</span></strong>
-                    <span>45 Base + 19 Endangered/Bonus + 2 Secret species (Unicorn &amp; Mermaid)</span>
+                    <span>${kinds('base') + kinds('bonus') + kinds('world') + kinds('sky')} land animals and birds + 2 Secret species (Unicorn &amp; Mermaid)</span>
                   </div>
                   <span class="zt-switch on locked" aria-label="Base Game Locked On">
                     <span class="zt-switch-knob"></span>
@@ -537,7 +540,7 @@ export class MenuController {
 
                 <div class="zt-toggle-row">
                   <div class="zt-toggle-copy">
-                    <strong>Dinosaur Digs (27 Species)</strong>
+                    <strong>Dinosaur Digs (${kinds('dino')} Species)</strong>
                     <span>T. rex, Spinosaurus, Apatosaurus, Triceratops, Mammoth, DRT Scientists &amp; Electric Fences</span>
                   </div>
                   <button
@@ -555,7 +558,7 @@ export class MenuController {
 
                 <div class="zt-toggle-row">
                   <div class="zt-toggle-copy">
-                    <strong>Marine Mania (27 Species)</strong>
+                    <strong>Marine Mania (${kinds('marine')} Species)</strong>
                     <span>Dolphin, Orca, Whale Shark, Giant Squid, Narwhal, Show Tanks &amp; Marine Specialists</span>
                   </div>
                   <button

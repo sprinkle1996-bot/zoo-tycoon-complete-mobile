@@ -337,7 +337,11 @@ export function calculateSuitability(
     );
   }
   const fenceTooWeak = exhibit.minFenceStrength < animalConfig.minFenceStrength;
-  if (!exhibit.isTank && exhibit.lowestFencePx < fenceHeightNeeded(animalConfig.id)) {
+  if (animalConfig.flies && !exhibit.isAviary) {
+    cleanFencePts = 0;
+    issues.unshift(`${animalConfig.name} flies: it needs aviary walls all round, which bring a roof.`);
+  }
+  if (!exhibit.isTank && !exhibit.isAviary && exhibit.lowestFencePx < fenceHeightNeeded(animalConfig.id)) {
     issues.unshift(`Raise the fence: ${animalConfig.name} can get over it.`);
   }
   if (fenceTooWeak) {

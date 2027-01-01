@@ -1,8 +1,10 @@
 import { ANIMAL_CATALOG } from '../data/catalog';
+import { FLYERS, feathered } from './flyerModels';
 import { flat, mix, Model, noise3, rgb, type Paint, type RGB, type Vec3 } from './model3d';
+import { crab, cuttlefish, discFish, nautilus, seahorses, seaReptile, shoal, snake, sunfish, tortoise } from './oddModels';
 
 /** Original low-detail models for the whole roster, built from a handful of adjustable body plans. */
-export type Pose = 'walk' | 'graze' | 'sleep';
+export type Pose = 'walk' | 'graze' | 'sleep' | 'fly';
 export const WALK_FRAMES = 6;
 
 type Coat =
@@ -11,7 +13,7 @@ type Ear = 'none' | 'round' | 'point' | 'long' | 'fan' | 'small';
 type Horn =
   | 'none' | 'straight' | 'curl' | 'sweep' | 'spiral' | 'buffalo' | 'antler' | 'palm' | 'nose' | 'nose2' | 'uni'
   | 'giraffe' | 'three' | 'spikes';
-type Tail = 'thin' | 'tuft' | 'bushy' | 'stub' | 'heavy' | 'horse' | 'club' | 'thagomizer';
+type Tail = 'thin' | 'tuft' | 'bushy' | 'stub' | 'heavy' | 'horse' | 'club' | 'thagomizer' | 'paddle';
 
 interface Quad {
   L: number; H: number; W: number; leg: number; lr: number;
@@ -20,6 +22,8 @@ interface Quad {
   ear?: Ear; horn?: Horn; hornC?: string; tail?: Tail; tl?: number;
   mane?: 'lion' | 'crest' | 'shag'; maneC?: string; hump?: number; slope?: number;
   trunk?: boolean; tusk?: number; plates?: 'stego' | 'armour'; frill?: string; whiskers?: boolean;
+  /** Long hollow crest swept back from the nose; tall spines down neck and back; a coat of quills. */
+  pipe?: string; spines?: string; quills?: string; twoHumps?: boolean;
 }
 
 const EYE = flat('#15110d');
@@ -73,7 +77,7 @@ function quadruped(q: Quad, pose: Pose, frame: number): Model {
   m.ball([0, 0, cz], [q.L * 0.4, q.W * 0.5, q.H * 0.48], skin);
   m.ball([q.L * 0.25, 0, cz + q.H * 0.05 + slope * 0.5], [q.L * 0.25, q.W * 0.5, q.H * (heavy ? 0.52 : 0.54)], skin);
   m.ball([-q.L * 0.27, 0, cz + q.H * 0.02 - slope * 0.5], [q.L * 0.25, q.W * 0.5, q.H * 0.5], skin);
-  if (q.hump) m.ball([q.L * (q.horn === 'buffalo' ? 0.2 : 0), 0, cz + q.H * 0.5], [q.L * 0.17, q.W * 0.28, q.hump], skin);
+  if (q.hump) for (const hx of q.twoHumps ? [0.2, -0.2] : [q.horn === 'buffalo' ? 0.2 : 0]) m.ball([q.L * hx, 0, cz + q.H * 0.5], [q.L * (q.twoHumps ? 0.12 : 0.17), q.W * 0.28, q.hump], skin);
 
   const phase = (frame / WALK_FRAMES) * Math.PI * 2;
   for (const [fx, side, off] of [[0.3, 1, 0], [0.3, -1, Math.PI], [-0.31, 1, Math.PI], [-0.31, -1, 0]] as const) {
@@ -195,6 +199,23 @@ function quadruped(q: Quad, pose: Pose, frame: number): Model {
     }
   }
 
+  if (q.pipe) m.tube([[hc[0] + h * 0.5, 0, hc[2] + h * 0.6], [hc[0] - h * 0.7, 0, hc[2] + h * 1.5], [hc[0] - h * 2.3, 0, hc[2] + h * 2]], [h * 0.42, h * 0.36, h * 0.2], flat(q.pipe));
+  if (q.spines) {
+    for (let i = 0; i <= 15; i++) {
+      const t = i / 15;
+      const onNeck = t > 0.4;
+      const u = onNeck ? (t - 0.4) / 0.6 : t / 0.4;
+      const at: Vec3 = onNeck ? [nb[0] + (hc[0] - nb[0]) * u * 0.9, 0, nb[2] + (hc[2] - nb[2]) * u * 0.9 + q.nr] : [-q.L * 0.35 + u * q.L * 0.75, 0, cz + q.H * 0.48];
+      const len = q.H * (onNeck ? 0.55 - u * 0.35 : 0.2 + u * 0.3);
+      m.limb(at, [at[0] - len * 0.3, 0, at[2] + len], 1.3, 0.6, flat(i % 2 ? q.spines : q.c));
+    }
+  }
+  if (q.quills) for (let i = 0; i < 70; i++) {
+    const a = ((i * 0.618034) % 1) * Math.PI - Math.PI / 2;
+    const u = i / 70 - 0.5;
+    const from: Vec3 = [u * q.L * 0.7 - q.L * 0.08, Math.sin(a) * q.W * 0.45, cz + Math.cos(a) * q.H * 0.42];
+    m.limb(from, [from[0] - q.H * 0.55, from[1] * 1.5, from[2] + q.H * 0.34 * Math.cos(a) + 0.6], 0.5, 0.4, flat(i % 3 ? q.quills : '#2a2119'));
+  }
   if (q.trunk) {
     const sway = frame < 0 ? 0 : Math.sin(phase) * h * 0.2;
     const low = pose === 'graze' || lying;
@@ -212,6 +233,8 @@ function quadruped(q: Quad, pose: Pose, frame: number): Model {
     m.tube([[tb[0] + q.L * 0.12, 0, cz], [tb[0] - tl * 0.45, wag * 0.4, tb[2] - q.H * 0.16], tip], [q.H * 0.34, q.H * 0.17, Math.max(0.8, q.H * 0.05)], skin);
     if (tail === 'club') m.ball(tip, [q.H * 0.24, q.H * 0.26, q.H * 0.17], dark);
     if (tail === 'thagomizer') m.pair((s) => { m.limb([tip[0] + 3, tip[1], tip[2]], [tip[0] - 1, tip[1] + s * 5, tip[2] + 5], 0.9, 0.4, hornC); m.limb([tip[0], tip[1], tip[2]], [tip[0] - 5, tip[1] + s * 4, tip[2] + 4], 0.9, 0.4, hornC); });
+  } else if (tail === 'paddle') {
+    m.ball([tb[0] - tl * 0.5, wag * 0.4, Math.max(1.6, tb[2] - q.H * 0.45)], [tl * 0.55, q.W * 0.34, 1.1], dark);
   } else if (tail === 'stub') {
     m.ball([tb[0], 0, tb[2]], q.H * 0.13, skin);
   } else if (tail === 'horse') {
@@ -236,7 +259,10 @@ function quadruped(q: Quad, pose: Pose, frame: number): Model {
 
 // ---------------------------------------------------------------------------------------------
 
-interface Theropod { size: number; c: string; belly: string; dark: string; coat?: Coat; feather?: string; sail?: string; ears?: boolean; beak?: string; jaw?: number; arm?: number; neck?: number }
+interface Theropod { size: number; c: string; belly: string; dark: string; coat?: Coat; feather?: string; sail?: string; ears?: boolean; beak?: string; jaw?: number; arm?: number; neck?: number;
+  /** Bony dome; twin head crests; brow horns; claws (length); thick back hump. */
+  dome?: string; crests?: string; brow?: string; claws?: number; hump?: string;
+}
 
 /** Two-legged bodies balanced by a heavy tail: hunting dinosaurs, ostrich mimics and kangaroos. */
 function theropod(t: Theropod, pose: Pose, frame: number): Model {
@@ -266,6 +292,10 @@ function theropod(t: Theropod, pose: Pose, frame: number): Model {
   if (!t.beak && !t.ears) for (let i = 0; i < 4; i++) m.pair((e) => m.ball([head[0] + s * (0.1 + i * (jaw - 0.1) / 4), e * s * 0.058, head[2] - s * 0.055], Math.max(0.5, s * 0.014), flat('#f3ecd6')));
   m.pair((e) => m.ball([head[0] + s * 0.06, e * s * 0.07, head[2] + s * 0.045], Math.max(0.6, s * 0.02), EYE));
   if (t.ears) m.pair((e) => m.limb([head[0] - s * 0.05, e * s * 0.05, head[2] + s * 0.07], [head[0] - s * 0.1, e * s * 0.1, head[2] + s * 0.27], s * 0.045, s * 0.02, coat));
+  if (t.dome) { m.ball([head[0] - s * 0.01, 0, head[2] + s * 0.09], [s * 0.1, s * 0.085, s * 0.085], flat(t.dome)); for (let i = 0; i < 7; i++) m.ball([head[0] - s * 0.06, Math.sin(i - 3) * s * 0.08, head[2] + s * (0.03 + Math.cos(i - 3) * 0.02)], s * 0.018, flat('#e9dcb8')); }
+  if (t.crests) m.pair((e) => { for (let i = 0; i < 6; i++) m.ball([head[0] + s * (0.16 - i * 0.045), e * s * 0.045, head[2] + s * (0.09 + Math.sin((i / 5) * Math.PI) * 0.05)], [s * 0.035, s * 0.014, s * 0.06], flat(t.crests!)); });
+  if (t.brow) m.pair((e) => m.limb([head[0] + s * 0.03, e * s * 0.06, head[2] + s * 0.07], [head[0] + s * 0.02, e * s * 0.13, head[2] + s * 0.17], s * 0.032, s * 0.01, flat(t.brow!)));
+  if (t.hump) for (let i = 0; i < 9; i++) { const u = i / 8; const hg = Math.sin(u * Math.PI) * s * 0.18; m.ball([s * 0.34 - u * s * 0.62, 0, z + s * 0.12 + hg * 0.5], [s * 0.08, s * 0.09, s * 0.06 + hg * 0.6], flat(t.hump)); }
   m.pair((e) => {
     const off = e > 0 ? 0 : Math.PI;
     const hop = t.ears ? Math.sin(phase) : Math.sin(phase + off);
@@ -279,6 +309,7 @@ function theropod(t: Theropod, pose: Pose, frame: number): Model {
     m.ball([foot[0] + s * 0.06, y, foot[2]], [s * (t.ears ? 0.16 : 0.1), s * 0.05, s * 0.03], coat);
     const arm = t.arm ?? 0.16;
     m.limb([chest[0] + s * 0.03, e * s * 0.12, chest[2] - s * 0.05], [chest[0] + s * 0.13, e * s * 0.13, chest[2] - s * arm], s * 0.035, s * 0.02, coat);
+    if (t.claws) for (let i = -1; i <= 1; i++) m.tube([[chest[0] + s * 0.13, e * s * 0.13, chest[2] - s * arm], [chest[0] + s * (0.16 + t.claws * 0.5), e * s * (0.13 + i * 0.03), chest[2] - s * (arm + t.claws * 0.35)], [chest[0] + s * (0.14 + t.claws * 0.55), e * s * (0.13 + i * 0.04), chest[2] - s * (arm + t.claws)]], [s * 0.016, s * 0.013, s * 0.006], flat('#3a3128'));
     if (t.feather) m.ball([chest[0] - s * 0.06, e * s * 0.15, chest[2] - s * 0.05], [s * 0.2, s * 0.035, s * 0.09], flat(t.feather), 0.2);
   });
   if (t.feather) m.ball([-s * 0.86, wag, z + s * 0.05], [s * 0.17, s * 0.1, s * 0.03], flat(t.feather));
@@ -516,20 +547,20 @@ function tentacled(kind: 'octopus' | 'squid' | 'jelly', c: string, frame: number
   return m;
 }
 
-function ray(frame: number): Model {
+function ray(frame: number, c = '#33424f', spots?: string): Model {
   const m = new Model();
   const f = frame < 0 ? 0 : Math.sin((frame / WALK_FRAMES) * Math.PI * 2);
-  const p: Paint = (_x, _y, z) => rgb(z < 5.5 ? '#e4e8ea' : '#33424f');
+  const p: Paint = (x, y, z) => rgb(z < 5.5 ? '#e4e8ea' : spots && noise3(x * 1.1, y * 1.1, 2) > 0.74 ? spots : c);
   m.ball([0, 0, 7], [12, 7, 3], p);
   m.pair((s) => { for (let i = 1; i <= 6; i++) { const t = i / 6; m.ball([1 - t * 5, s * (4 + t * 17), 7 + f * t * t * 5], [9 * (1 - t * 0.78), 3.4, 1.7 * (1 - t * 0.6)], p); } m.limb([10, s * 3, 7], [16, s * 3.4, 6.6], 1.4, 0.7, p); });
   return m.limb([-11, 0, 7], [-27, f, 7], 0.9, 0.35, p);
 }
 
-function eel(frame: number): Model {
+function eel(frame: number, c = '#7f9a37', dark = '#35531f', under?: string): Model {
   const ph = frame < 0 ? 0 : (frame / WALK_FRAMES) * Math.PI * 2;
   const pts: Vec3[] = [];
   for (let i = 0; i <= 12; i++) pts.push([20 - i * 3.6, Math.sin(ph + i * 0.75) * 4.2, 4.5]);
-  const p: Paint = (x, y, z) => (noise3(x * 0.7, y * 0.7, z * 0.7) > 0.62 ? rgb('#35531f') : rgb('#7f9a37'));
+  const p: Paint = (x, y, z) => (noise3(x * 0.7, y * 0.7, z * 0.7) > 0.62 ? rgb(dark) : under && z < 3.6 ? rgb(under) : rgb(c));
   const m = new Model().tube(pts, pts.map((_, i) => (i < 9 ? 3 : 3 - (i - 8) * 0.55)), p);
   return m.pair((s) => m.ball([21.4, pts[0][1] + s * 1.9, 6], 0.75, EYE));
 }
@@ -565,6 +596,7 @@ function merfolk(frame: number): Model {
 // ---------------------------------------------------------------------------------------------
 
 type Builder = (pose: Pose, frame: number) => Model;
+const still = (build: (frame: number) => Model): Builder => (_p, f) => build(f);
 const Q = (q: Quad): Builder => (p, f) => quadruped(q, p, f);
 const T = (t: Theropod): Builder => (p, f) => theropod(t, p, f);
 const S = (s: Swimmer): Builder => (_p, f) => swimmer(s, f);
@@ -707,6 +739,151 @@ const SPECIES: Record<string, Builder> = {
   manta_ray: (_p, f) => ray(f),
   green_moray_eel: (_p, f) => eel(f),
   mermaid: (_p, f) => merfolk(f),
+  ...FLYERS,
+  // Land animals from around the world
+  red_panda: Q({ ...bear, L: 17, H: 8, W: 7, leg: 5, lr: 1.5, neck: 3, nr: 3, head: 3.7, snout: 1.7, c: '#b5532a', belly: '#2b1a14', sock: '#2b1a14', dark: '#e8c9a0', muzzle: '#f4ead8', ear: 'point', tail: 'bushy', tl: 15 }),
+  koala: A({ s: 15, c: '#9a9da0', face: '#cfcfcd' }),
+  capybara: Q({ L: 20, H: 11, W: 9.6, leg: 5, lr: 1.7, neck: 4, na: 14, nr: 4, head: 4, snout: 3.8, sr: 3, c: '#9a6b3e', dark: '#4a3320', ear: 'small', tail: 'stub' }),
+  meerkat: T({ size: 15, c: '#c6a06c', belly: '#ead9b8', dark: '#5f452a', ears: true, jaw: 0.2, neck: 0.3, arm: 0.2, coat: 'stripes' }),
+  red_fox: Q({ ...hound, L: 17, H: 6.4, W: 5.4, leg: 7.4, lr: 1.1, nr: 2.1, head: 2.9, c: '#cf6427', belly: '#f6f0e4', sock: '#2a211c', dark: '#3b2417', muzzle: '#f6f0e4', tl: 14 }),
+  arctic_fox: Q({ ...hound, L: 16, H: 7, W: 6, leg: 6, lr: 1.2, nr: 2.5, head: 2.9, snout: 2.3, c: '#f6f7f6', belly: '#ffffff', dark: '#b9c2c8', ear: 'round', tl: 14 }),
+  fennec_fox: Q({ ...hound, L: 14, H: 5.4, W: 4.6, leg: 6, lr: 0.95, nr: 1.8, head: 2.6, snout: 2, c: '#e7c894', belly: '#fbf3e0', dark: '#9a7748', ear: 'long', tl: 11 }),
+  ring_tailed_lemur: Q({ L: 15, H: 6.4, W: 5.4, leg: 7.6, lr: 1.1, neck: 4, na: 42, nr: 2.1, head: 2.9, snout: 2, c: '#9a968f', belly: '#efece4', dark: '#1f1d1c', muzzle: '#2a2726', coat: 'bands', ear: 'point', tail: 'bushy', tl: 20 }),
+  two_toed_sloth: A({ s: 18, c: '#a08a68', face: '#d8c6a4', long: true }),
+  tasmanian_devil: Q({ ...bear, L: 16, H: 7.6, W: 6.8, leg: 4.6, lr: 1.4, neck: 3, na: 10, nr: 3.1, head: 3.5, snout: 2.4, c: '#221f21', dark: '#efece6', muzzle: '#8a5f5a', ear: 'round', tail: 'thin', tl: 9 }),
+  common_wombat: Q({ ...bear, L: 18, H: 9.6, W: 9, leg: 4.2, lr: 1.9, neck: 3, na: 6, nr: 4, head: 4.1, snout: 2, c: '#7b6450', muzzle: '#4b3a30', ear: 'small' }),
+  crested_porcupine: Q({ L: 18, H: 9, W: 8.4, leg: 4, lr: 1.4, neck: 3, na: 6, nr: 3.2, head: 3.3, snout: 2.6, c: '#3b302a', dark: '#1b1512', ear: 'small', tail: 'stub', quills: '#f1e9d6' }),
+  giant_armadillo: Q({ L: 21, H: 9, W: 9, leg: 4.4, lr: 1.6, neck: 4, na: -4, nr: 2.6, head: 2.6, snout: 4.4, c: '#8d7a62', dark: '#4d4031', ear: 'long', tail: 'heavy', tl: 13, plates: 'armour', hornC: '#b09a7c' }),
+  ground_pangolin: Q({ L: 19, H: 8.4, W: 7.4, leg: 4.4, lr: 1.5, neck: 4, na: -8, nr: 2.3, head: 2.2, snout: 3.6, c: '#8f6b3f', dark: '#4f3a22', ear: 'none', tail: 'heavy', tl: 20, plates: 'armour', hornC: '#a98250' }),
+  muskox: Q({ ...ox, L: 30, H: 19, W: 15, leg: 7, c: '#4a3324', mane: 'shag', maneC: '#382517', hornC: '#d8cdb0', hump: 4, slope: 2 }),
+  wild_yak: Q({ ...ox, L: 32, H: 19, leg: 8, c: '#2c2422', mane: 'shag', maneC: '#1f1817', horn: 'straight', hornC: '#8f857a', tail: 'bushy', hump: 4, slope: 2 }),
+  greater_kudu: Q({ ...deer, L: 27, H: 12, W: 9, leg: 15, lr: 1.6, neck: 12, nr: 2.9, head: 3.4, snout: 4.2, c: '#a68763', belly: '#a68763', dark: '#efe6d4', coat: 'stripes', horn: 'spiral', hornC: '#4f4132', mane: 'crest', maneC: '#6c5338' }),
+  impala: Q({ ...deer, L: 20, coat: 'saddle', c: '#d9ae74', belly: '#f8f1e2', dark: '#a8622c', horn: 'sweep' }),
+  waterbuck: Q({ ...deer, L: 25, H: 12, W: 9.4, leg: 11.5, lr: 1.6, nr: 3.4, head: 3.5, snout: 4, c: '#6f5e50', belly: '#8d7d6e', dark: '#2c231d', horn: 'straight', mane: 'shag', maneC: '#645344' }),
+  red_deer: Q({ ...deer, L: 26, H: 12, W: 9.4, leg: 13, lr: 1.6, neck: 11, nr: 3.4, head: 3.5, snout: 4, c: '#8f5a34', belly: '#c9a882', horn: 'antler', hornC: '#a98f6a', mane: 'crest', maneC: '#5c3a22' }),
+  eurasian_lynx: Q({ ...cat, L: 21, H: 9, W: 7.8, leg: 10.5, lr: 1.9, head: 3.9, c: '#b99a72', belly: '#f2e8d6', dark: '#5f472e', coat: 'spots', ear: 'point', tail: 'stub', mane: 'crest', maneC: '#cbb088' }),
+  serval: Q({ ...cat, L: 20, H: 7, W: 6, leg: 11, lr: 1.2, head: 3, c: '#dcb267', coat: 'spots', ear: 'long', tl: 9 }),
+  ocelot: Q({ ...cat, L: 19, H: 7, W: 6, leg: 7.4, lr: 1.4, head: 3.3, c: '#cfa467', coat: 'rosettes', tl: 11 }),
+  caracal: Q({ ...cat, L: 20, H: 7.6, W: 6.4, leg: 9.8, lr: 1.4, head: 3.2, c: '#c07a46', belly: '#f4e6d0', ear: 'long', tl: 8 }),
+  honey_badger: Q({ ...bear, L: 18, H: 7, W: 7, leg: 4.4, lr: 1.5, neck: 4, na: 4, nr: 2.9, head: 3, snout: 2.4, c: '#dedbd2', dark: '#1b191a', sock: '#1b191a', belly: '#1b191a', coat: 'mottle', muzzle: '#1b191a', ear: 'none', tail: 'bushy', tl: 6 }),
+  wolverine: Q({ ...bear, L: 20, H: 8.6, W: 7.8, leg: 5.6, lr: 1.8, neck: 4, nr: 3.2, head: 3.4, snout: 2.6, c: '#4a3223', dark: '#b08a5c', muzzle: '#2b1d15', tail: 'bushy', tl: 10 }),
+  common_raccoon: Q({ ...bear, L: 16, H: 8, W: 7, leg: 5, lr: 1.2, neck: 3, nr: 2.7, head: 3.2, snout: 2.2, c: '#87837c', belly: '#c9c4b9', dark: '#2a2725', muzzle: '#2a2725', coat: 'bands', ear: 'point', tail: 'bushy', tl: 11 }),
+  aardvark: Q({ L: 24, H: 11, W: 9, leg: 7, lr: 1.8, neck: 5, na: -4, nr: 3, head: 3, snout: 7.5, sr: 1.9, c: '#a58670', belly: '#c5a68e', dark: '#5c4536', ear: 'long', tail: 'heavy', tl: 15 }),
+  north_american_beaver: Q({ ...bear, L: 18, H: 9.4, W: 8.6, leg: 3.6, lr: 1.4, neck: 3, na: 6, nr: 3.4, head: 3.5, snout: 2, c: '#6b4427', dark: '#2b2320', muzzle: '#8d6540', ear: 'small', tail: 'paddle', tl: 12 }),
+  sun_bear: Q({ ...bear, L: 23, H: 11.6, W: 10, leg: 8, lr: 2.3, c: '#1f1a1a', dark: '#e0a24a', muzzle: '#c99a62', ear: 'small' }),
+  spectacled_bear: Q({ ...bear, L: 27, H: 14, W: 12, c: '#211b1a', muzzle: '#ecd9a8', mane: 'shag', maneC: '#2b2423' }),
+  bactrian_camel: Q({ ...horse, L: 29, H: 15, W: 12, leg: 15, neck: 13, na: 38, c: '#a47a48', belly: '#8a6237', hump: 8, twoHumps: true, tail: 'tuft', tl: 10, mane: undefined, dark: '#5b4024', snout: 4.4 }),
+  pygmy_hippopotamus: Q({ L: 25, H: 13.6, W: 12.4, leg: 6, lr: 2.5, neck: 4, na: 4, nr: 5.4, head: 4.8, snout: 4, sr: 3.6, c: '#4b4143', belly: '#8d706b', dark: '#2a2224', ear: 'small', tail: 'stub' }),
+  lar_gibbon: A({ s: 17, c: '#d9c49a', face: '#241d1a', long: true }),
+  japanese_macaque: A({ s: 17, c: '#a79a86', face: '#d9736a' }),
+  dingo: Q({ ...hound, L: 20, c: '#cf9350', belly: '#f1e2c4', sock: '#f1e2c4', dark: '#8a5a2c' }),
+  coyote: Q({ ...hound, L: 20, H: 7.4, c: '#a58d6c', belly: '#e6dcc4', coat: 'saddle', dark: '#7c6a52', muzzle: '#b98d5c' }),
+  red_river_hog: Q({ L: 21, H: 10.4, W: 8.6, leg: 6.4, lr: 1.5, neck: 4, na: 0, nr: 3.8, head: 3.7, snout: 4.6, c: '#c4602a', dark: '#2b1a12', muzzle: '#f4ece0', ear: 'long', tail: 'tuft', tl: 9, tusk: 2, mane: 'crest', maneC: '#f4ece0' }),
+  babirusa: Q({ L: 21, H: 10.4, W: 8.6, leg: 7, lr: 1.4, neck: 4, na: 0, nr: 3.6, head: 3.5, snout: 4.4, c: '#8c8078', dark: '#4b423d', ear: 'small', tail: 'thin', tl: 8, tusk: 5 }),
+  red_necked_wallaby: T({ size: 20, c: '#8f7a68', belly: '#efe6d6', dark: '#5a3826', ears: true, jaw: 0.18, neck: 0.24, arm: 0.22 }),
+  alpaca: Q({ ...goat, L: 20, H: 14, W: 12, leg: 9.5, neck: 13, na: 72, nr: 4, head: 3.8, snout: 2, c: '#f3ece0', dark: '#8d6a4b', horn: 'none', ear: 'point', mane: 'shag', maneC: '#f8f3ea' }),
+  aldabra_giant_tortoise: (p, f) => tortoise(40, '#6a6250', '#857c68', p, f),
+  american_alligator: (p, f) => crawler(48, '#3d4534', '#cfc79a', p, f, 0.15, true),
+  gharial: (p, f) => crawler(50, '#77784f', '#d8d2a8', p, f, 0.26, false),
+  green_anaconda: (p, f) => snake({ L: 76, r: 3.1, c: '#5f7034', dark: '#23291a', marks: 'saddles' }, p, f),
+  king_cobra: (p, f) => snake({ L: 62, r: 2.1, c: '#5c5a33', dark: '#e0cf8c', marks: 'bands', hood: '#e6c65a' }, p, f),
+  // Birds that keep their feet on the ground
+  emu: feathered({ r: 8.6, span: 20, leg: 15, neck: 14, c: '#5e4b3a', wing: '#6b5745', mid: '#4f3f31', head: '#56646e', beak: '#3a3430', bill: 'short', tail: 5, upright: 0.15, legC: '#4b443c' }),
+  southern_cassowary: feathered({ r: 8.4, span: 18, leg: 13, neck: 12, c: '#1c1a1e', wing: '#232026', head: '#2a68c0', face: '#3f8fd8', beak: '#3a3430', bill: 'short', tail: 4, crest: '#9a8458', crown: 'up', upright: 0.15, legC: '#8a8474', ruff: '#d4402c' }),
+  greater_rhea: feathered({ r: 7.8, span: 22, leg: 14, neck: 14, c: '#8f867a', belly: '#ece6da', wing: '#a59b8e', mid: '#7a7166', head: '#c9c0b2', beak: '#9a8460', bill: 'short', tail: 3, upright: 0.15, legC: '#a89a84' }),
+  secretary_bird: feathered({ r: 5.4, span: 50, leg: 18, neck: 6, c: '#b9bdc0', wing: '#aab0b4', mid: '#2a2a2c', tip: '#1f1f21', head: '#c6c9cb', face: '#e8752c', beak: '#8f979c', bill: 'hook', tail: 15, tailC: '#8f9599', crest: '#1f1f21', crown: 'fan', upright: 0.35, legC: '#d8a48c' }),
+  african_penguin: (p, f) => penguin(p, f).grow(0.78, true),
+  dodo: feathered({ r: 8.4, span: 14, leg: 6, neck: 5, c: '#8c8c8e', belly: '#b9b7b0', wing: '#a3a3a4', mid: '#e2dccb', head: '#a2a09c', face: '#cdb89a', beak: '#b9a24c', bill: 'hook', tail: 5, tailC: '#efe9da', upright: 0.3, legC: '#d9b44a' }),
+  terror_bird: feathered({ r: 11, span: 26, leg: 20, neck: 15, c: '#7c4a2a', belly: '#d9bb8c', wing: '#8d5a34', mid: '#5b331b', head: '#a9612f', face: '#d9852f', beak: '#e0c27a', bill: 'hook', tail: 9, crest: '#3f2413', crown: 'fan', upright: 0.25, legC: '#b99a5c' }),
+  // More dinosaurs
+  brachiosaurus: Q({ ...sauropod, L: 50, H: 29, W: 23, leg: 27, lr: 5.2, neck: 56, na: 66, nr: 5.4, head: 5, slope: 9, c: '#8a8f6a', belly: '#d2cda4', dark: '#545a3d', tl: 38 }),
+  diplodocus: Q({ ...sauropod, L: 52, H: 22, W: 18, leg: 18, lr: 4.2, neck: 50, na: 24, nr: 4, head: 4, c: '#8f7b66', belly: '#d8cab0', dark: '#57483a', tl: 68 }),
+  amargasaurus: Q({ ...sauropod, L: 36, H: 19, W: 15, leg: 14, lr: 3.4, neck: 27, na: 40, nr: 3.6, head: 3.6, c: '#5f8a7a', belly: '#d9dcb8', dark: '#335247', tl: 36, spines: '#dd7a35' }),
+  carnotaurus: T({ size: 44, c: '#a34a2e', belly: '#e6cda0', dark: '#52201a', coat: 'mottle', jaw: 0.22, arm: 0.06, brow: '#3a2a20' }),
+  giganotosaurus: T({ size: 58, c: '#5b6470', belly: '#d9d3bc', dark: '#272d36', coat: 'stripes', jaw: 0.33, arm: 0.12, neck: 0.25 }),
+  carcharodontosaurus: T({ size: 54, c: '#a98d4c', belly: '#eee0b4', dark: '#5f4a22', coat: 'stripes', jaw: 0.34, arm: 0.12 }),
+  baryonyx: T({ size: 42, c: '#4f7d78', belly: '#dfe2c0', dark: '#28453f', coat: 'mottle', jaw: 0.36, arm: 0.24, claws: 0.07 }),
+  dilophosaurus: T({ size: 36, c: '#5d7a3c', belly: '#e0d9a0', dark: '#2f4120', coat: 'stripes', jaw: 0.25, neck: 0.36, crests: '#e0562c' }),
+  utahraptor: T({ size: 37, c: '#4b4a55', belly: '#d8cfbd', dark: '#1f1f27', coat: 'stripes', feather: '#7f3a2c', jaw: 0.26, arm: 0.22 }),
+  deinonychus: T({ size: 28, c: '#c0904a', belly: '#f0e0b4', dark: '#6b4420', coat: 'stripes', feather: '#3a2c24', jaw: 0.27, arm: 0.2 }),
+  therizinosaurus: T({ size: 48, c: '#8a7a5a', belly: '#dccfa8', dark: '#4a3f2c', coat: 'mottle', feather: '#a78a54', neck: 0.56, beak: '#5a4c36', jaw: 0.17, arm: 0.2, claws: 0.24 }),
+  oviraptor: T({ size: 22, c: '#3f7f8c', belly: '#ead8b0', dark: '#1f474f', feather: '#d08a34', neck: 0.34, beak: '#e0c060', jaw: 0.15, crests: '#e0703a' }),
+  compsognathus: T({ size: 15, c: '#6f9a3e', belly: '#e9e4ae', dark: '#3c5a20', coat: 'stripes', neck: 0.34, jaw: 0.24 }),
+  deinocheirus: T({ size: 50, c: '#9c7146', belly: '#ecd6a8', dark: '#55381f', coat: 'mottle', feather: '#c9a25c', neck: 0.44, beak: '#4f4234', jaw: 0.26, arm: 0.28, claws: 0.08, hump: '#b5542c' }),
+  pachycephalosaurus: T({ size: 30, c: '#8d6f4b', belly: '#e6d5aa', dark: '#4c3920', coat: 'mottle', neck: 0.3, beak: '#6a553a', jaw: 0.17, arm: 0.13, dome: '#d8893c' }),
+  parasaurolophus: Q({ ...ornitho, L: 33, c: '#b38a42', belly: '#efdfb0', dark: '#6b4a1e', pipe: '#c2482e', neck: 13 }),
+  corythosaurus: Q({ ...ornitho, L: 33, c: '#5f8f6a', belly: '#dfe0b4', dark: '#31523a', frill: '#dc8a34', head: 4.4 }),
+  maiasaura: Q({ ...ornitho, L: 32, c: '#9a7f66', belly: '#e8dabd', dark: '#574433' }),
+  ouranosaurus: Q({ ...ornitho, L: 31, c: '#7f8fa0', belly: '#e4dfc8', dark: '#465463', spines: '#d8683a' }),
+  protoceratops: Q({ ...cera, L: 21, H: 11, W: 10, leg: 6, lr: 2.1, neck: 3, nr: 3.8, head: 4.2, snout: 3.4, tl: 13, c: '#c09a5c', dark: '#77572c', horn: 'none', frill: '#d86f3c' }),
+  psittacosaurus: Q({ ...ornitho, L: 17, H: 8.4, W: 6.8, leg: 7.4, lr: 1.5, neck: 5, nr: 2.2, head: 3.1, snout: 2, tl: 17, c: '#6e7a3a', dark: '#39421c', belly: '#dfd29a' }),
+  pachyrhinosaurus: Q({ ...cera, L: 37, H: 20, c: '#6b7f73', dark: '#36463d', belly: '#d8d8bd', horn: 'spikes', frill: '#c9683a', hornC: '#e9dcc0' }),
+  torosaurus: Q({ ...cera, L: 41, H: 22, c: '#86603f', dark: '#452d1a', frill: '#d9a53c', head: 7 }),
+  euoplocephalus: Q({ ...cera, L: 32, H: 14, W: 18, leg: 6.6, frill: undefined, horn: 'none', plates: 'armour', tail: 'club', tl: 21, head: 4.6, snout: 2.6, c: '#5f6b4a', dark: '#323a26', hornC: '#c4bd94' }),
+  huayangosaurus: Q({ ...cera, L: 27, H: 14, leg: 9, frill: undefined, horn: 'none', plates: 'stego', tail: 'thagomizer', tl: 21, head: 3.3, snout: 3, nr: 3.4, neck: 7, c: '#a87a3c', dark: '#5f401c', hornC: '#4f7f9a' }),
+  // Before and after the dinosaurs
+  dimetrodon: (p, f) => {
+    const m = crawler(44, '#7a5a38', '#dcc594', p, f, 0.07, false);
+    for (let i = 0; i < 17; i++) { const u = i / 16; const h = Math.sin(u * Math.PI) * 17 + 2; m.limb([9 - u * 22, 0, 6], [9 - u * 22, 0, 6 + h], 1.15, 0.7, flat(i % 2 ? '#d2562e' : '#e59a3f')); }
+    return m;
+  },
+  titanoboa: (p, f) => snake({ L: 130, r: 5.6, c: '#6b5a34', dark: '#2c2415', marks: 'saddles' }, p, f),
+  glyptodon: (p, f) => tortoise(50, '#8d7c5c', '#a58a66', p, f),
+  dire_wolf: Q({ ...hound, L: 28, H: 11, W: 9.4, leg: 11.5, lr: 1.9, neck: 7, nr: 3.9, head: 4.3, snout: 4, c: '#6a5c4c', belly: '#c9b99c', coat: 'saddle', dark: '#2f2822', tl: 14 }),
+  cave_bear: Q({ ...bear, L: 38, H: 21, W: 18, leg: 11, lr: 3.9, nr: 6.6, head: 6.6, c: '#8d6a46', mane: 'shag', maneC: '#765638', slope: 3 }),
+  cave_lion: Q({ ...cat, L: 33, H: 12.6, W: 11.4, leg: 11, lr: 2.3, head: 5.2, c: '#cdb78c', belly: '#f0e6ce', tail: 'tuft', mane: 'crest', maneC: '#b59b6c' }),
+  megaloceros: Q({ ...deer, L: 31, H: 15, W: 11.5, leg: 16, lr: 2, neck: 11, na: 44, nr: 4.4, head: 4.3, snout: 5, c: '#8a5f3c', belly: '#e2cda8', horn: 'palm', hornC: '#c7ab7a', hump: 4, tail: 'stub' }),
+  entelodon: Q({ L: 30, H: 15, W: 11.6, leg: 12, lr: 2.2, neck: 6, na: 4, nr: 5.4, head: 5.6, snout: 7, c: '#6e5240', belly: '#b8987a', dark: '#33241b', ear: 'small', tail: 'tuft', tl: 9, tusk: 3, mane: 'crest', maneC: '#2f2018', slope: 2 }),
+  paraceratherium: Q({ L: 52, H: 31, W: 25, leg: 31, lr: 5.2, neck: 26, na: 46, nr: 7.4, head: 6.6, snout: 7.4, c: '#8b8175', belly: '#b3a897', dark: '#4b443c', ear: 'round', tail: 'tuft', tl: 15, slope: 4 }),
+  // More life under water
+  clownfish: still((f) => shoal((k) => discFish('#ef7a22', '#fbfaf4', '#ef7a22', 0.72, k, 1.6), [[9, 3, 6], [-3, -7, 11], [-5, 8, 3], [6, -2, 17], [-12, 1, 9]], 0.62, f)),
+  blue_tang: still((f) => shoal((k) => discFish('#2450c8', '#141d4e', '#f2cf2e', 0.95, k, 0.8), [[9, 3, 4], [-3, -8, 9], [-6, 8, 2], [5, -2, 16], [-13, 0, 8]], 0.66, f)),
+  queen_angelfish: still((f) => shoal((k) => discFish('#f0c63a', '#2f7fd0', '#f4dc4a', 1.4, k, 1), [[7, 4, 2], [-7, -6, 8], [-5, 9, 12]], 0.85, f)),
+  red_bellied_piranha: still((f) => shoal((k) => swimmer({ L: 15, fat: 0.5, c: '#a04a3a', belly: '#e0552f', dark: '#2c343a', dorsal: 0.1, nose: 'round', fin: 0.1 }, k), [[8, 4, 1], [-4, -7, 6], [-6, 9, 9], [6, -3, 13], [-13, 1, 3]], 0.95, f)),
+  lined_seahorse: still((f) => seahorses('#e0a63a', '#fbe3a4', f)),
+  ocean_sunfish: still(sunfish),
+  japanese_spider_crab: still((f) => crab(8, 30, '#d2622f', '#f0c49a', f)),
+  american_lobster: still((f) => crab(7, 13, '#a8341f', '#4c1a14', f, 17)),
+  chambered_nautilus: still((f) => nautilus(13, '#f6ead4', '#b3532a', '#e6b98e', f, 1.05)),
+  common_cuttlefish: still((f) => cuttlefish('#c9a47a', '#6b4a33', f)),
+  moon_jelly: still((f) => tentacled('jelly', '#bcd0ea', f)),
+  spotted_eagle_ray: still((f) => ray(f, '#26344a', '#eef3f5')),
+  electric_eel: still((f) => eel(f, '#4b4a3e', '#2c2b25', '#d98a3c')),
+  leatherback_turtle: still((f) => turtle(48, '#2b3138', '#3b444d', f, false)),
+  harbor_seal: E({ L: 30, c: '#8f9496', belly: '#c5c8c6', whisk: true }),
+  leopard_seal: E({ L: 42, c: '#5d666e', belly: '#d3d7d6' }),
+  dugong: E({ L: 42, c: '#a08a78', belly: '#c9b6a4', paddle: true }),
+  amazon_river_dolphin: S({ L: 35, fat: 0.3, c: '#e59aa0', belly: '#f7d2d0', fluke: true, dorsal: 0.04, nose: 'beak', fin: 0.2 }),
+  commersons_dolphin: S({ L: 28, fat: 0.34, c: '#1f2429', belly: '#f6f7f4', coat: 'orca', fluke: true, dorsal: 0.1, nose: 'round' }),
+  long_finned_pilot_whale: S({ L: 50, fat: 0.31, c: '#22262b', belly: '#5d646a', fluke: true, dorsal: 0.1, nose: 'blunt', fin: 0.24 }),
+  blue_whale: S({ L: 88, fat: 0.26, c: '#4c7391', belly: '#a9c0cc', dark: '#355468', coat: 'mottle', fluke: true, dorsal: 0.03, nose: 'bow', fin: 0.14 }),
+  basking_shark: S({ L: 60, fat: 0.27, c: '#5b5750', belly: '#b5afa4', dark: '#3a3733', coat: 'mottle', dorsal: 0.14, nose: 'bow' }),
+  thresher_shark: (p, f) => { const m = S({ L: 40, fat: 0.28, c: '#5a5f86', belly: '#f0f1ef', dorsal: 0.13, nose: 'point', fin: 0.22 })(p, f); const w = f < 0 ? 0 : Math.sin((f / WALK_FRAMES) * Math.PI * 2 - 3); return m.tube([[-17, 0, 9], [-32, w * 4, 17], [-50, w * 9, 22]], [1.5, 1.4, 0.5], flat('#5a5f86')); },
+  leopard_shark: S({ L: 36, fat: 0.22, c: '#a5a08c', belly: '#f0ede0', dark: '#4c4638', coat: 'stripes', dorsal: 0.12, nose: 'round' }),
+  nurse_shark: S({ L: 42, fat: 0.26, c: '#9a7048', belly: '#dcc19c', dorsal: 0.1, nose: 'blunt' }),
+  arapaima: S({ L: 46, fat: 0.24, c: '#5a6b58', belly: '#c9573f', dark: '#9a3324', coat: 'mottle', dorsal: 0.05, nose: 'round', fin: 0.08 }),
+  white_sturgeon: S({ L: 46, fat: 0.23, c: '#7f8a8c', belly: '#ecebe2', dark: '#55605f', coat: 'mottle', dorsal: 0.06, nose: 'point', fin: 0.1 }),
+  // Old seas
+  mosasaurus: still((f) => seaReptile({ L: 92, neck: 0.1, head: 0.22, c: '#3c5f74', belly: '#dbe3da', dark: '#1d3240', fluke: true, girth: 0.1 }, f)),
+  megalodon: S({ L: 82, fat: 0.31, c: '#5f6c78', belly: '#eef0ec', dorsal: 0.17, nose: 'point', fin: 0.2 }),
+  ichthyosaurus: S({ L: 40, fat: 0.31, c: '#3f6b7f', belly: '#e0e8e2', dark: '#254250', coat: 'mottle', dorsal: 0.14, nose: 'beak', fin: 0.18 }),
+  liopleurodon: still((f) => seaReptile({ L: 70, neck: 0.12, head: 0.27, c: '#2f3c42', belly: '#eee9d6', dark: '#131a1d', girth: 0.13 }, f)),
+  elasmosaurus: still((f) => seaReptile({ L: 62, neck: 0.95, head: 0.11, c: '#5f8a76', belly: '#e6e6c8', dark: '#30503f', girth: 0.14 }, f)),
+  dunkleosteus: (p, f) => {
+    const m = S({ L: 56, fat: 0.36, c: '#6b5b45', belly: '#cdbd98', dark: '#3c3224', coat: 'mottle', nose: 'blunt', fin: 0.14, dorsal: 0.06 })(p, f);
+    m.ball([14, 0, 14], [13, 10.6, 11], (x, _y, z) => (Math.abs(Math.sin(x * 0.42)) < 0.14 || Math.abs(Math.sin(z * 0.34 + 1)) < 0.1 ? rgb('#3c3224') : rgb('#9a8460')));
+    m.limb([22, 0, 14.5], [29, 0, 12], 5, 2.4, flat('#a8926c')).limb([20, 0, 6.6], [27.5, 0, 6.8], 3.6, 1.7, flat('#8d7754'));
+    return m.pair((s) => { m.limb([28, s * 1.5, 11], [28.4, s * 1.4, 7.6], 1.3, 0.4, flat('#f3ead0')); m.ball([21, s * 7.6, 17], 1.9, flat('#d9b23c')); m.ball([21.9, s * 8.6, 17.2], 1, EYE); });
+  },
+  helicoprion: (p, f) => {
+    const m = S({ L: 48, fat: 0.25, c: '#556f6a', belly: '#dde4d6', dark: '#2f4642', coat: 'mottle', dorsal: 0.15, nose: 'point' })(p, f);
+    m.limb([19, 0, 4.6], [26, 0, 4.4], 2.2, 1.5, flat('#c9d2c2'));
+    for (let i = 0; i < 22; i++) { const a = i * 0.46; const r = 3.4 - i * 0.11; m.ball([24 + Math.cos(a) * r, 0, 6 + Math.sin(a) * r], [0.9, 0.5, 0.9], flat('#f8f2de')); }
+    return m;
+  },
+  archelon: still((f) => turtle(66, '#5c4a33', '#6f6a52', f, false)),
+  ammonite: still((f) => nautilus(15, '#c98f4a', '#7a4526', '#d98a72', f, 2.3)),
+  coelacanth: S({ L: 42, fat: 0.33, c: '#3a4d78', belly: '#6f86ae', dark: '#dfe6ee', coat: 'spots', nose: 'round', dorsal: 0.1, fin: 0.16 }),
 };
 
 /** Walking frames run 0..WALK_FRAMES-1; frame -1 is standing still. */

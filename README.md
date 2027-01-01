@@ -17,7 +17,7 @@ A faithful, 100% browser-based clone of *Zoo Tycoon: Complete Collection* (2003)
 - **Park atmosphere:** wildflowers, lawn variation, cloud shadows and a light seasonal tint (`src/render/ParkAtmosphere.ts`), plus generated music, birdsong, crowd noise and animal calls.
 - Winning a scenario no longer stops time: choose **Keep Playing**.
 
-- **Pre-rendered 3D sprites:** all 120 species, guests, staff, trees and rocks are small 3D models (`src/render/animalModels.ts`, `personModels.ts`, `sceneryModels.ts`) rendered to shaded sprites in the browser by `src/render/model3d.ts`, with four facings, walk cycles, grazing and sleeping poses.
+- **Pre-rendered 3D sprites:** all 268 species, guests, staff, trees and rocks are small 3D models (`src/render/animalModels.ts`, `personModels.ts`, `sceneryModels.ts`) rendered to shaded sprites in the browser by `src/render/model3d.ts`, with four facings, walk cycles, grazing and sleeping poses.
 - **Fifteen maps:** hills, canyon, islands, jungle river, marsh, lake, mountains, volcano, fjord and more, at 40 to 250 tiles a side (`src/world/mapLayouts.ts`). The menus show a picture of each. Boardwalk is the path that can cross water.
 - **Sixteen scenarios** in `src/data/scenarios.ts`.
 - **Buildings and decorations:** food, shops, attractions and gardens from 1×1 to 3×3 tiles, modelled in `src/render/buildingModels.ts` and seen from all four sides. They face the nearest path unless turned. Some need research first. Prices and effects are in `src/data/base/amenities.ts`.
@@ -26,6 +26,9 @@ A faithful, 100% browser-based clone of *Zoo Tycoon: Complete Collection* (2003)
 - **Size:** new zoos start at 40×40 up to 250×250 tiles, and Build › Land adds land to an existing one until it reaches that size. Saves pack repeated tiles (`src/world/tilePack.ts`).
 - **Funds:** in free play, the Finances page can add money or make it unlimited while the zoo is running.
 - **Getting about:** staff find their way round fences and only enter an exhibit by its gate; guides never go in (`src/world/walkways.ts`). Guests choose exhibits to visit, and guides take groups on tours deeper into the zoo.
+- **More animals:** 148 species beyond the original roster, one line each in `src/data/animals/wildlife.ts`: land animals, birds, dinosaurs and other prehistoric life, and sea life. Their models are in `src/render/animalModels.ts`, `flyerModels.ts` and `oddModels.ts`. The first animal to move into an empty tank decides whether it holds fresh or salt water.
+- **Aviaries:** two kinds of see-through wall that bring a domed roof once they close (`src/world/aviary.ts`, `src/render/AviaryArt.ts`). Birds and pterosaurs live only in these, fly about, and land on perches, nests and ledges (`src/world/flight.ts`).
+- **Monorail:** place two or more stations, and the track finds its own way between them (`src/world/monorail.ts`, `src/render/RailArt.ts`). Guests take the train when it is quicker than walking.
 - **Breeding:** mates, litter sizes, chances and rests between litters per species follow the 2001 game, scaled to this game's calendar (`src/world/breeding.ts`, `src/data/breeding.ts`). Eggs need staff to look after them.
 - **Running an exhibit:** five goals worth a star each, diet, play programme, breeding and keeper talks, care items with their own effects (`src/world/exhibitCare.ts`), and one-tap furnishing for a species or habitat (`src/world/landscaper.ts`).
 - **Smooth menus and turning:** sprites and menu pictures are drawn in a background worker (`src/render/spriteWorker.ts`), menus change in place (`src/ui/morph.ts`), and level ground is kept as ready-made sheets that can be laid at any angle, so the map turns with everything on it upright (`src/render/GroundCache.ts`).

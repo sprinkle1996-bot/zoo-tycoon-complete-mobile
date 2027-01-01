@@ -2,6 +2,8 @@ import { DIETS, ENRICHMENT, starGiving, starThrill } from '../world/exhibitCare'
 import { distanceTo, frontDoor } from '../world/footprints';
 import { castFor, performance, SHOW_REST, showClock, SHOWS, showsFor, type ShowKind } from '../world/marineShows';
 import { breed } from '../world/breeding';
+import { Monorail, platformSpot, STATION } from '../world/monorail';
+import { fly, ground, isAloft } from '../world/flight';
 import { entryDone, entryPose, ladderOf, startEntry } from '../world/tankLadder';
 import { gateFront, groundSignature, Walkways, type Walker } from '../world/walkways';
 import { fenceHeightNeeded, maxCliffStep } from '../world/enclosureHeights';
@@ -145,19 +147,24 @@ const BATTERED = 12;
 const RESTLESS_PER_SECOND = 1.25;
 const OPEN_GRACE_SECONDS = 40;
 
+/** Whether an enclosure is of the right sort: a tank for swimmers, a roof for those that fly. */
+export const suitsKind = (e: ExhibitInfo, cfg: { requiresTank?: boolean; requiresAviary?: boolean } | undefined): boolean =>
+  e.isTank === Boolean(cfg?.requiresTank) && (!cfg?.requiresAviary || e.isAviary);
+
 /** Its old exhibit if that still stands, otherwise one with its own kind. */
 export function findHomeExhibit(
   animal: AnimalEntity,
   exhibits: readonly ExhibitInfo[],
   animals: readonly AnimalEntity[],
 ): ExhibitInfo | undefined {
-  const wantsTank = Boolean(ANIMAL_CATALOG[animal.speciesId]?.requiresTank);
+  const cfg = ANIMAL_CATALOG[animal.speciesId];
+  const fits = (e: ExhibitInfo) => suitsKind(e, cfg);
   const key = `${Math.floor(animal.homeX ?? -1)},${Math.floor(animal.homeY ?? -1)}`;
   return (
-    exhibits.find((e) => e.isTank === wantsTank && e.tileKeys.has(key)) ??
-    exhibits.find((e) => e.isTank === wantsTank && animals.some((a) => a.exhibitId === e.id && a.speciesId === animal.speciesId)) ??
+    exhibits.find((e) => fits(e) && e.tileKeys.has(key)) ??
+    exhibits.find((e) => fits(e) && animals.some((a) => a.exhibitId === e.id && a.speciesId === animal.speciesId)) ??
     // Saves from before homes were remembered: any empty enclosure will do
-    (animal.homeX === undefined ? exhibits.find((e) => e.isTank === wantsTank && e.animalIds.length === 0) : undefined)
+    (animal.homeX === undefined ? exhibits.find((e) => fits(e) && e.animalIds.length === 0) : undefined)
   );
 }
 
@@ -180,6 +187,7 @@ export function putInExhibit(animal: AnimalEntity, home: ExhibitInfo): void {
   const spot = walkable[Math.floor(walkable.length / 2)] ?? home.tiles[Math.floor(home.tiles.length / 2)];
   animal.insideOf = undefined;
   animal.bedtimeIn = undefined;
+  ground(animal);
   animal.x = animal.targetX = spot.x + 0.5;
   animal.y = animal.targetY = spot.y + 0.5;
   animal.exhibitId = home.id;
@@ -238,6 +246,7 @@ export class SimulationEngine {
   private clock = 0;
   /** Steps along paths to the furthest corner of the zoo. */
   private reach = 0;
+  readonly rail = new Monorail();
   private nearby = new Map<string, { guests: number; dung: number; until: number }>();
   /** Exhibits a member of staff found no way into, and until when not to try again. */
   private noWay = new Map<string, number>();
@@ -269,6 +278,8 @@ export class SimulationEngine {
         this.reach = this.routeTo(map, map.entranceCenter).reduce((m, d) => (d > m ? d : m), 0);
       }
     }
+    this.rail.refresh(map, exhibits, buildings, this.stamp);
+    this.runTrains(dt, guests, callbacks);
     this.updateExhibitsAndShows(dt, map, exhibits, animals, guests, buildings, dateLabel, callbacks);
     this.updateAnimals(dt, map, exhibits, animals, guests, litter, callbacks);
     this.updateGuestSpawning(
@@ -509,7 +520,7 @@ export class SimulationEngine {
         }
       } else {
         animal.energy = clamp(animal.energy - dt * 0.34, 0, 100);
-        if (animal.energy < 30 && !animal.isEscaped && !animal.bedtimeIn && exhibit && !cfg.requiresTank) {
+        if (animal.energy < 30 && !animal.isEscaped && !animal.bedtimeIn && exhibit && !cfg.requiresTank && !isAloft(animal) && !animal.alt) {
           // Head for a shelter with a free place, if it can walk there
           const den = exhibit.dens.find(
             (d) =>
@@ -606,7 +617,18 @@ export class SimulationEngine {
         animal.looseFor = 0;
         // Everyday wear makes a fence shabby but never opens it
         if (Math.random() < dt * 0.008) this.damageExhibitFence(map, exhibit, 4, callbacks, WORN_FLOOR);
-        this.updateRestlessness(animal, cfg, exhibit, animals, map, dt, callbacks);
+        if (cfg.requiresAviary && !exhibit.isAviary) {
+          // Nothing but air above it
+          if (!animal.roofless) callbacks.onNotify(`${animal.name} has no roof over it and may fly off. Put aviary walls all round!`, 'warning');
+          animal.roofless = (animal.roofless ?? 0) + dt;
+          if (animal.roofless > OPEN_GRACE_SECONDS) {
+            animal.roofless = 0;
+            this.breakOut(animal, `${animal.name} (${cfg.name}) flew out of its open exhibit!`, callbacks);
+          }
+        } else {
+          animal.roofless = undefined;
+          this.updateRestlessness(animal, cfg, exhibit, animals, map, dt, callbacks);
+        }
       } else if (!exhibit && !animal.isEscaped && !animal.isEgg && !cfg.requiresTank) {
         // The enclosure is open, usually because its fence is being rebuilt. Animals take a while to notice
         if (!animal.looseFor) callbacks.onNotify(`${animal.name}'s exhibit is open. Close the fence!`, 'warning');
@@ -630,6 +652,7 @@ export class SimulationEngine {
 
       // 9. Movement & swimming (pauses while Sleeping)
       if (this.perform(animal, exhibit, dt)) continue;
+      if (cfg.requiresAviary && fly(animal, animal.isEscaped ? null : exhibit, map, animals, { space: cfg.minSpacePerAnimal, baby: animal.isBaby }, dt)) continue;
       if (animal.aiState === 'Sleeping' || animal.insideOf) continue;
 
       animal.wanderTimer -= dt;
@@ -740,7 +763,7 @@ export class SimulationEngine {
   ): void {
     const before = animal.restless ?? 0;
     const gap = cfg.minFenceStrength - exhibit.minFenceStrength;
-    const tooLow = !exhibit.isTank && exhibit.lowestFencePx < fenceHeightNeeded(animal.speciesId);
+    const tooLow = !exhibit.isTank && !exhibit.isAviary && exhibit.lowestFencePx < fenceHeightNeeded(animal.speciesId);
     const noPower = Boolean(cfg.requiresElectricFence && (!exhibit.isElectrified || !exhibit.isPowered));
     const mood = animal.happiness;
 
@@ -1000,6 +1023,11 @@ export class SimulationEngine {
       g.energy = clamp(g.energy - dt * 0.3, 0, 100);
       g.fun = clamp(g.fun - dt * 0.42, 0, 100);
 
+      if (g.rail) {
+        this.rideAlong(g, map, dt, dateLabel);
+        continue;
+      }
+
       for (const esc of escapedAnimals) {
         if (Math.hypot(esc.x - g.x, esc.y - g.y) < 6.5) {
           g.happiness = clamp(g.happiness - dt * 16, 5, 100);
@@ -1221,7 +1249,7 @@ export class SimulationEngine {
   ): void {
     for (const b of buildings) {
       const cfg = BUILDING_CATALOG[b.buildingId];
-      if (!cfg || cfg.serviceType === 'decor' || cfg.serviceType === 'compost') continue;
+      if (!cfg || cfg.serviceType === 'decor' || cfg.serviceType === 'compost' || cfg.serviceType === 'transport') continue;
       if (distanceTo(b, g.x, g.y) > 2.5) continue;
       const price = b.itemPrice ?? cfg.pricePerUse;
       const overpriced = cfg.pricePerUse > 0 && price > cfg.pricePerUse * 1.45;
@@ -1501,6 +1529,13 @@ export class SimulationEngine {
       brisk = true;
     }
 
+    const board = guide ? null : this.towardsTrain(g, map, goal, leader, buildings);
+    if (board === 'aboard') return { x: cx, y: cy };
+    if (board) {
+      goal = board;
+      brisk = true;
+    }
+
     const dirs = [
       { dx: 1, dy: 0 },
       { dx: -1, dy: 0 },
@@ -1529,10 +1564,10 @@ export class SimulationEngine {
         return d < 0 ? 9999 : d;
       };
       const here = map.inBounds(cx, cy) ? cost({ x: cx, y: cy }) : 9999;
-      if (here >= 9999) g.plan = undefined;
+      if (here >= 9999) g.plan = g.ride = undefined;
       walkable.sort((a, b) => cost(a) - cost(b));
-      const visit = g.plan;
-      if (here > (visit ? 0 : 1) && Math.random() < 0.96) return { ...walkable[0], brisk };
+      const visit = board ? undefined : g.plan;
+      if (here > (visit || board ? 0 : 1) && Math.random() < 0.96) return { ...walkable[0], brisk };
       if (visit && here === 0) {
         // Arrived: stand and watch for a while, then on to the next thing
         visit.stay ??= 5 + Math.floor(Math.random() * 8);
@@ -1545,6 +1580,124 @@ export class SimulationEngine {
     // Mill about instead of pacing between the same two tiles
     if (guide) return Math.random() < 0.8 ? { x: cx, y: cy } : walkable[Math.floor(Math.random() * walkable.length)];
     return walkable[Math.floor(Math.random() * walkable.length)];
+  }
+
+  /**
+   * Whether to go by monorail. Hands back the way to the platform, 'aboard' for those who just got there,
+   * or null for anyone better off on foot.
+   */
+  private towardsTrain(
+    g: GuestEntity,
+    map: TileMap,
+    goal: TileCoord | null,
+    leader: GuestEntity | undefined,
+    buildings: readonly PlacedBuilding[],
+  ): TileCoord | 'aboard' | null {
+    const { rail } = this;
+    if (!rail.line) {
+      g.ride = undefined;
+      return null;
+    }
+    const steps = (to: TileCoord, from: TileCoord) => this.routeTo(map, to)[from.y * map.width + from.x] ?? -1;
+    const here = { x: Math.floor(g.x), y: Math.floor(g.y) };
+    const errand = g.leaving ? 'home' : g.plan ? `${g.plan.x},${g.plan.y}` : '';
+    if (!g.ride && leader && !g.leaving) {
+      // Families travel together
+      const theirs = leader.rail ? { from: leader.rail.at, to: leader.rail.to } : leader.ride;
+      if (theirs && Math.min(g.hunger, g.thirst, g.restroom) >= 30) g.ride = { ...theirs };
+    } else if (!g.ride && goal && errand && g.weighed !== errand) {
+      g.weighed = errand;
+      const walk = steps(goal, here);
+      if (walk >= 18 && Math.random() < 0.9) {
+        const fast = rail.plan((door) => steps(door, here), (door) => steps(goal, door), walk);
+        if (fast && this.affords(g, fast.from, buildings)) g.ride = fast;
+      } else if (!g.leaving && !g.inventory.includes('Monorail Ticket') && Math.random() < 0.12) {
+        // Some just fancy a ride
+        const near = rail.line.stops.filter((s) => s.door && steps(s.door, here) >= 0 && steps(s.door, here) < 26);
+        const from = near[Math.floor(Math.random() * near.length)];
+        const far = rail.line.stops.filter((s) => s.door && s !== from);
+        const to = far[Math.floor(Math.random() * far.length)];
+        if (from && to && this.affords(g, from.station.id, buildings)) g.ride = { from: from.station.id, to: to.station.id };
+      }
+    }
+    if (!g.ride) return null;
+    const stop = rail.line.stops[rail.stopOf(g.ride.from)];
+    if (!stop?.door || rail.stopOf(g.ride.to) < 0) {
+      g.ride = undefined;
+      return null;
+    }
+    if (steps(stop.door, here) !== 0) return stop.door;
+    const spot = platformSpot(stop.station, Number(g.id.replace(/\D/g, '')) || 1);
+    g.rail = { at: g.ride.from, to: g.ride.to, since: 0 };
+    g.ride = undefined;
+    g.guideId = undefined;
+    g.x = g.targetX = spot.x;
+    g.y = g.targetY = spot.y;
+    return 'aboard';
+  }
+
+  private affords(g: GuestEntity, stationId: string, buildings: readonly PlacedBuilding[]): boolean {
+    const b = buildings.find((x) => x.id === stationId);
+    const usual = BUILDING_CATALOG[STATION].pricePerUse;
+    const price = b?.itemPrice ?? usual;
+    return g.cash >= price && (price <= usual * 1.5 || Math.random() < (usual * 1.1) / price);
+  }
+
+  private runTrains(dt: number, guests: GuestEntity[], callbacks: SimCallbacks): void {
+    this.rail.step(
+      dt,
+      guests,
+      (g, b) => {
+        const price = b.itemPrice ?? BUILDING_CATALOG[STATION].pricePerUse;
+        if (g.cash < price) return false;
+        this.sell(g, b, price, 'admissions', callbacks);
+        if (!g.inventory.includes('Monorail Ticket')) g.inventory.push('Monorail Ticket');
+        return true;
+      },
+      (g, _b, door) => this.setDown(g, door),
+    );
+  }
+
+  private setDown(g: GuestEntity, at: TileCoord): void {
+    g.rail = undefined;
+    g.x = at.x + 0.3 + Math.random() * 0.4;
+    g.y = at.y + 0.3 + Math.random() * 0.4;
+    g.targetX = g.x;
+    g.targetY = g.y;
+    g.moveTimer = Math.random() * 0.3;
+  }
+
+  /** Waiting on a platform or sitting in a train. */
+  private rideAlong(g: GuestEntity, map: TileMap, dt: number, dateLabel: string): void {
+    const ride = g.rail!;
+    const { line } = this.rail;
+    ride.since += dt;
+    g.energy = clamp(g.energy + dt * 2.2, 0, 100);
+    if (ride.train !== undefined) {
+      g.fun = clamp(g.fun + dt * 1.6, 0, 100);
+      g.happiness = clamp(g.happiness + dt * 0.5, 0, 100);
+      if (Math.random() < dt * 0.06) pushGuestThought(g, 'You can see the whole zoo from the monorail!', dateLabel, 'good');
+    }
+    const from = this.rail.stopOf(ride.at);
+    const gone = !line || from < 0 || this.rail.stopOf(ride.to) < 0 || (ride.train !== undefined && !this.rail.trains[ride.train]);
+    const bored = ride.train === undefined && ride.since > 60;
+    if (!gone && !bored) return;
+    if (bored) pushGuestThought(g, 'The train never came. I will walk.', dateLabel, 'bad');
+    const stop = line?.stops[from] ?? line?.stops.find((s) => s.door);
+    this.setDown(g, stop?.door ?? this.nearestPath(map, g));
+  }
+
+  private nearestPath(map: TileMap, at: { x: number; y: number }): TileCoord {
+    for (let r = 0; r <= 10; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const t = map.getTile(Math.floor(at.x) + dx, Math.floor(at.y) + dy);
+          if (t?.path && !t.exhibitId) return { x: t.x, y: t.y };
+        }
+      }
+    }
+    return map.entranceCenter;
   }
 
   /** Breadth-first distances over path tiles, starting from the path nearest the goal. -1 = unreachable. */

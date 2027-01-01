@@ -32,6 +32,9 @@ import { BRIDGE_LIFT, type TileMap } from '../engine/TileMap';
 import { CharacterSpriteRenderer } from '../render/CharacterSprite';
 import { EnvironmentRenderer } from '../render/EnvironmentRenderer';
 import { modelSprites } from '../render/ModelSprites';
+import { type AviaryKind, drawAviaryRoof, drawAviaryWall } from '../render/AviaryArt';
+import { type Bystander, RailArt } from '../render/RailArt';
+import { PLATFORM_PX } from '../world/monorail';
 import { TankActs } from '../render/TankActs';
 import { ParkAtmosphere } from '../render/ParkAtmosphere';
 import { SpriteFactory } from '../render/SpriteFactory';
@@ -89,6 +92,12 @@ export class IsoRenderer {
   /** Somebody is on their way through the gate being drawn. */
   private gateAjar = false;
   private goers: readonly StaffEntity[] = [];
+  /** Aviary panelling for the wall being drawn: how high it goes, and from where up. */
+  private panel: { kind: AviaryKind; from: number; h: number } | null = null;
+  private rails = new RailArt();
+  private roofs: ReadonlyMap<string, ExhibitInfo> = new Map();
+  /** Close enough to see threads of mesh. */
+  private fineLines = true;
   /** How dark the water behind the wall being drawn is. */
   private glassDark = 0;
   private readonly atmosphere = new ParkAtmosphere();
@@ -245,6 +254,7 @@ export class IsoRenderer {
 
     const guestMap = new Map<string, GuestEntity[]>();
     for (const g of store.guests) {
+      if (g.rail) continue;
       const k = `${Math.floor(g.x)},${Math.floor(g.y)}`;
       const arr = guestMap.get(k) ?? [];
       arr.push(g);
@@ -327,11 +337,29 @@ export class IsoRenderer {
     this.zoomSeen = scale;
     if (this.zoomSteady >= 10 || this.groundDensity === 0) this.groundDensity = scale;
     this.shaper.coarse = camera.zoom < 0.62;
+    this.fineLines = camera.zoom >= 0.7;
+    this.roofs = exhibitMap;
     const density = this.groundDensity;
     // While turning, sheets that are already there do for every angle
     const project = turn ? turn.project : this.straight(map, rot);
     this.goers = store.staff.filter((m) => m.role !== 'tour_guide' && m.way && m.way.length > 0);
     this.acts.prepare(map, store.exhibits, store.animals, store.staff, rot, project, store.sinceLastStep(), this.characterRenderer, timeMs);
+    const platforms: Bystander[] = [];
+    for (const g of store.guests) {
+      if (!g.rail || g.rail.train !== undefined) continue;
+      const picked = state.inspector?.kind === 'guest' && state.inspector.guestId === g.id;
+      platforms.push({
+        x: g.x, y: g.y, stationId: g.rail.at,
+        draw: () => {
+          const v = mapToViewFloat(g.x, g.y, map.width, map.height, rot);
+          ctx.save();
+          turn?.carry(ctx, (v.x - v.y) * HALF_W, (v.x + v.y) * HALF_H);
+          this.characterRenderer.drawGuest(ctx, map, rot, g, map.heightAt(g.x, g.y) + PLATFORM_PX / ELEV_STEP, timeMs, picked, this.drawSelectionRing);
+          ctx.restore();
+        },
+      });
+    }
+    this.rails.prepare(map, store.rail(), project, store.sinceLastStep(), platforms);
     const isLaid = this.ground.draw(ctx, map, inView, rot, density, turn ? this.strained : density === scale, turn ? 1 : 2, project, (g, t, gx, gy, grot) => {
       const q = tileQuad(gx, gy, viewCorners(t.corners, grot));
       this.drawTileGround(g, map, t, tileToWorld(gx, gy, t.elevation), q, 0, gx, gy, grot, false, 0, 0, false, NOTHING, 'still');
@@ -430,6 +458,8 @@ export class IsoRenderer {
             this.drawSceneryPart(ctx, map, s, x, y, vx, vy, tile.elevation, rot, timeMs, selected, showTileGrid, asleepIn.get(s.id) ?? 0, isLaid);
           }
         }
+
+        this.rails.drawUnder(ctx, tileKey, tile.elevation * ELEV_STEP);
 
         const bldg = buildingMap.get(tileKey);
         if (bldg) {
@@ -576,6 +606,13 @@ export class IsoRenderer {
         if (vx === viewW - 1) {
           const edgeFrontE = tile.edges[frontEMapEdge];
           if (edgeFrontE) this.drawWall(ctx, map, tile, vx, vy, 'e', edgeFrontE, rot, timeMs);
+        }
+
+        this.rails.drawOver(ctx, tileKey);
+
+        if (tile.roofPx && tile.exhibitId) {
+          const home = exhibitMap.get(tile.exhibitId);
+          if (home) drawAviaryRoof(ctx, map, home, tile, project, this.fineLines);
         }
 
         if (!entranceDrawn && x === entrance.x && y === entrance.y) {
@@ -1155,6 +1192,12 @@ export class IsoRenderer {
     let scale = 1;
     if (s.small && cfg.footprint) scale = 2 / (cfg.footprint[0] + cfg.footprint[1]);
     else if (plant || (cfg.kind === 'rock' && !wide)) scale = 0.94 + (((plot.x * 73 + plot.y * 151) >>> 0) % 7) * 0.03;
+    // Plants in an aviary are kept trimmed to fit under its roof
+    const eaves = plant ? map.getTile(x, y)?.roofPx : undefined;
+    if (eaves) {
+      const tall = spriteFor(rot)?.ay ?? 0;
+      if (tall > 0) scale = Math.min(scale, Math.max(0.35, (eaves - elevation * ELEV_STEP + 8) / tall));
+    }
     // Tall trees turn glassy while something is being built, so they don't hide the ground
     const veil = building && plant && !BRUSH.has(s.sceneryId) ? 0.5 : 1;
 
@@ -1302,7 +1345,17 @@ export class IsoRenderer {
     // Tank walls reach just above the water, wherever the bed is
     let rim = -Infinity;
     for (const t of [tile, neighbor]) if (t && t.tankLevel > 0) rim = Math.max(rim, t.elevation + t.tankLevel);
-    if (rim > -Infinity) {
+    // Aviary panels all reach the same eaves, and go on above the zoo's own wall and the gate
+    const roofed = Math.max(tile.roofPx ?? 0, neighbor?.roofPx ?? 0);
+    this.panel = null;
+    if (rim === -Infinity && (roofed > 0 || cfg.isAviary)) {
+      const home = roofed > 0 ? this.roofs.get((tile.roofPx ? tile : neighbor!).exhibitId ?? '') : undefined;
+      if (roofed > 0 && (cfg.isAviary || seg.isGate || seg.isPerimeterWall)) rim = roofed / ELEV_STEP;
+      const full = rim > -Infinity ? Math.max(6, (rim - low) * ELEV_STEP) : h;
+      this.panel = { kind: cfg.isAviary ? (cfg.id === 'aviary_glass' ? 'glass' : 'mesh') : (home?.aviaryKind ?? 'mesh'), from: cfg.isAviary ? 0 : seg.isGate ? 26 : 22, h: full };
+      if (cfg.isAviary) h = full;
+      else if (seg.isGate) h = 24;
+    } else if (rim > -Infinity) {
       const tankH = Math.max(5, (rim - low) * ELEV_STEP + 5);
       h = seg.isPerimeterWall ? Math.max(h, tankH) : tankH;
     }
@@ -1348,7 +1401,7 @@ export class IsoRenderer {
       ctx,
       { x: a.x, y: a.y - ha + sunk },
       { x: b.x, y: b.y - hb + sunk },
-      Math.max(h, (higher - low) * ELEV_STEP + 5),
+      this.panel ? h : Math.max(h, (higher - low) * ELEV_STEP + 5),
       edge,
       seg,
       timeMs,
@@ -1389,6 +1442,14 @@ export class IsoRenderer {
     isTankFront = false,
   ): void {
     const cfg = FENCE_CATALOG[seg.fenceId as FenceId] ?? FENCE_CATALOG.low_chainlink;
+    const panel = this.panel;
+    this.panel = null;
+    if (panel || cfg.isAviary) {
+      const p = panel ?? { kind: cfg.id === 'aviary_glass' ? ('glass' as const) : ('mesh' as const), from: 0, h };
+      if (p.from > 0) this.drawFenceEdge(ctx, a, b, h, edge, seg, timeMs);
+      drawAviaryWall(ctx, a, b, p.h, p.kind, p.from, seg.health < 70, this.fineLines);
+      return;
+    }
     const { x: x1, y: y1 } = a;
     const { x: x2, y: y2 } = b;
     const damaged = seg.health < 70;

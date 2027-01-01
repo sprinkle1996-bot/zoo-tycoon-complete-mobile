@@ -20,7 +20,8 @@ import type {
   StagedFenceEdge,
 } from '../types/entities';
 import type { CardinalEdge, FenceSegment, TileCoord, TileData } from '../types/grid';
-import { canonicalizeFenceEdge, type CanonicalFenceEdge } from './IsoMath';
+import { PERCHES } from '../world/aviary';
+import { canonicalizeFenceEdge, ELEV_STEP, type CanonicalFenceEdge } from './IsoMath';
 import { evaluateSpeciesSuitability, getFenceStrength } from './SuitabilityEngine';
 import type { TileMap } from './TileMap';
 
@@ -700,15 +701,18 @@ export function isEdgeBlockedByFence(tile: TileData, edge: CardinalEdge): boolea
 }
 
 /** Works out where animals can walk, sleep, play, eat and drink among the things in an exhibit. */
-function layOut(items: readonly PlacedScenery[], tileKeys: ReadonlySet<string>): Pick<ExhibitInfo, 'solid' | 'dens' | 'spots'> {
+function layOut(items: readonly PlacedScenery[], tileKeys: ReadonlySet<string>): Pick<ExhibitInfo, 'solid' | 'dens' | 'spots' | 'perches'> {
   const solid = new Set<string>();
   const dens: ExhibitInfo['dens'] = [];
   const spots: ExhibitInfo['spots'] = { toy: [], feeder: [], drinker: [] };
+  const perches: ExhibitInfo['perches'] = [];
   for (const item of items) if (isSolid(item.sceneryId)) for (const t of plotTiles(sceneryPlot(item))) solid.add(`${t.x},${t.y}`);
   const open = (t: TileCoord) => tileKeys.has(`${t.x},${t.y}`) && !solid.has(`${t.x},${t.y}`);
   for (const item of items) {
     const cfg = SCENERY_CATALOG[item.sceneryId];
     const plot = sceneryPlot(item);
+    const up = PERCHES[item.sceneryId];
+    if (up !== undefined) perches.push({ x: plot.x + plot.w / 2, y: plot.y + plot.h / 2, up });
     if (cfg.kind === 'shelter' && item.sceneryId !== 'egg_incubator') {
       const front = doorstep(plot, item.facing ?? 0);
       const door = front[Math.floor(front.length / 2)];
@@ -722,7 +726,7 @@ function layOut(items: readonly PlacedScenery[], tileKeys: ReadonlySet<string>):
     const kind = cfg.kind === 'toy' || cfg.perk === 'wallow' ? 'toy' : cfg.perk === 'feeder' || cfg.perk === 'drinker' ? cfg.perk : null;
     if (kind) spots[kind].push(...(isSolid(item.sceneryId) ? around(plot) : plotTiles(plot)).filter(open));
   }
-  return { solid, dens, spots };
+  return { solid, dens, spots, perches };
 }
 
 export function detectAndEvaluateExhibits(
@@ -747,6 +751,7 @@ export function detectAndEvaluateExhibits(
   for (const tile of map.getAllTiles()) {
     tile.exhibitId = null;
     tile.tankLevel = 0;
+    tile.roofPx = undefined;
     if (tile.isExterior) {
       outside[tile.y * w + tile.x] = 1;
     }
@@ -834,6 +839,10 @@ export function detectAndEvaluateExhibits(
       let electricSegments = 0;
       let unpoweredSegments = 0;
       let tankWallSegments = 0;
+      let aviarySegments = 0;
+      let glassSegments = 0;
+      let otherSegments = 0;
+      let highestCorner = 0;
       let waterTileCount = 0;
       let waterDepthSum = 0;
       let elevationSum = 0;
@@ -858,6 +867,7 @@ export function detectAndEvaluateExhibits(
         tileKeys.add(key);
         terrainCounts[tile.terrain] = (terrainCounts[tile.terrain] ?? 0) + 1;
         elevationSum += tile.elevation;
+        highestCorner = Math.max(highestCorner, ...tile.corners);
 
         if (TERRAIN_MAP[tile.terrain].isWater) {
           waterTileCount++;
@@ -918,6 +928,11 @@ export function detectAndEvaluateExhibits(
             } else {
               const str = seg.isPerimeterWall ? 5 : getFenceStrength(seg.fenceId);
               if (str < minFenceStrength) minFenceStrength = str;
+              if (!seg.isPerimeterWall) {
+                if (fCfg?.isAviary) aviarySegments++;
+                else otherSegments++;
+                if (seg.fenceId === 'aviary_glass') glassSegments++;
+              }
               if (!seg.isPerimeterWall && !seg.isTankWall && fCfg) {
                 lowestFencePx = Math.min(lowestFencePx, fenceHeightPx(fCfg.heightPx, seg));
                 lowestFenceLevel = Math.min(lowestFenceLevel, seg.h ?? DEFAULT_FENCE_HEIGHT);
@@ -975,7 +990,16 @@ export function detectAndEvaluateExhibits(
           tiles.some((tc) => Math.hypot(gs.x - tc.x, gs.y - tc.y) <= 4.5),
         );
 
-      const defaultName = isTank ? `Marine Tank ${exhibitNum}` : `Exhibit ${exhibitNum}`;
+      const isAviary = aviarySegments > 0 && otherSegments === 0 && !isTank;
+      const roofPx = isAviary ? highestCorner * ELEV_STEP + lowestFencePx : 0;
+      if (isAviary) {
+        for (const tc of tiles) {
+          const t = map.getTile(tc.x, tc.y);
+          if (t) t.roofPx = roofPx;
+        }
+      }
+
+      const defaultName = `${isTank ? 'Marine Tank' : isAviary ? 'Aviary' : 'Exhibit'} ${exhibitNum}`;
       const customName = prevMatch?.customName;
 
       exhibits.push({
@@ -995,6 +1019,9 @@ export function detectAndEvaluateExhibits(
         isElectrified: electricSegments > 0,
         isPowered: electricSegments > 0 && unpoweredSegments === 0,
         isTank,
+        isAviary,
+        aviaryKind: isAviary ? (glassSegments * 2 >= aviarySegments ? 'glass' : 'mesh') : undefined,
+        roofPx,
         isHybridTank,
         avgWaterDepth,
         waterCleanliness: prevMatch ? prevMatch.waterCleanliness : 95,

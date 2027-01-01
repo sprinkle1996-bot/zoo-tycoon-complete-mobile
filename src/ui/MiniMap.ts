@@ -1,3 +1,4 @@
+import type { RailLine } from '../world/monorail';
 import { TERRAIN_MAP } from '../data/terrain';
 import type { GameStore } from '../engine/GameStore';
 import {
@@ -18,6 +19,11 @@ const COMPASS_LABELS = ['N', 'E', 'S', 'W'] as const;
  * Classic 2003 Zoo Tycoon isometric Mini-Map widget with live compass orientation.
  * Tap or drag anywhere on the mini-map to jump the camera across the park instantly!
  */
+function trace(line: RailLine | null, draw: (x: number, y: number, first: boolean) => void): boolean {
+  line?.points.forEach((p, i) => draw(p.x, p.y, i === 0));
+  return Boolean(line?.loop);
+}
+
 export class MiniMap {
   private container: HTMLDivElement;
   private canvas: HTMLCanvasElement;
@@ -175,6 +181,21 @@ export class MiniMap {
         ctx.fillRect(pt.x - dotSize * 0.5, pt.y - dotSize * 0.5, dotSize, dotSize);
       }
     }
+    const line = new Path2D();
+    const loop = trace(this.store.rail().line, (x, y, first) => {
+      const v = mapToViewFloat(x, y, map.width, map.height, rot);
+      const pt = this.viewToMini(v.x - 0.5, v.y - 0.5, viewW, viewH);
+      if (first) line.moveTo(pt.x, pt.y);
+      else line.lineTo(pt.x, pt.y);
+    });
+    if (loop) line.closePath();
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(40, 12, 8, 0.7)';
+    ctx.lineWidth = 2.6;
+    ctx.stroke(line);
+    ctx.strokeStyle = '#ff6a4d';
+    ctx.lineWidth = 1.3;
+    ctx.stroke(line);
     return base;
   }
 

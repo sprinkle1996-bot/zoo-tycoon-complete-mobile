@@ -1,6 +1,7 @@
 import { ALL_ANIMALS as COMPLETE_ANIMALS } from './animals';
 import { BASE_BUILDINGS, BASE_STAFF, type BuildingConfig, type StaffConfig } from './base/buildings';
 import { AMENITIES } from './base/amenities';
+import { AVIARY_SCENERY } from './base/aviaryItems';
 import { BIOME_SCENERY } from './base/biomeScenery';
 import { REEF_SCENERY } from './marineMania/reefScenery';
 import { MORE_SCENERY } from './base/moreScenery';
@@ -46,6 +47,11 @@ const PREHISTORIC_MAMMALS_AND_TURTLES = new Set([
   'loch_ness_monster',
 ]);
 
+/** What is left of a long first name. */
+const SHORTER: Readonly<Record<string, string>> = {
+  'Red-Necked': '', 'Japanese Spider': 'Spider ', 'Amazon River': 'River ', 'Spotted Eagle': 'Eagle ', 'Queen': '', 'Pygmy': 'Pygmy ',
+};
+
 function makeShortName(name: string): string {
   const cleaned = name
     .replace(/\s*\([^)]*\)/g, '')
@@ -60,6 +66,8 @@ function makeShortName(name: string): string {
     .replace(/^Shortfin /, '')
     .replace(/^Przewalski's /, '')
     .replace(/^Thomson's /, '')
+    .replace(/^(Crested|Ground|Two-Toed|Ring-Tailed|Red-Necked|Sulphur-Crested|North American|Eurasian|Long-Finned|Red-Bellied|Japanese Spider|Grey|Great White(?= Pelican)|Southern|Laughing|Amazon River|Chambered|Queen|Spotted Eagle(?= Ray)|Pygmy) /, (m) => SHORTER[m.trim()] ?? '')
+    .replace(/ (Shoal|Trio)$/, '')
     .replace(/^Tyrannosaurus rex$/, 'T. rex')
     .replace(/^Loch Ness Monster$/, 'Nessie');
   return cleaned.length > 14 ? `${cleaned.slice(0, 13)}…` : cleaned;
@@ -151,7 +159,7 @@ function toUnifiedAnimal(a: AnimalConfig): UnifiedAnimalConfig {
       : a.pack === 'marine' || a.id === 'mermaid'
         ? 'marineMania'
         : 'base';
-  const isEggDino = a.pack === 'dino' && !a.tank && !PREHISTORIC_MAMMALS_AND_TURTLES.has(a.id);
+  const isEggDino = a.pack === 'dino' && !a.tank && !a.liveBorn && !PREHISTORIC_MAMMALS_AND_TURTLES.has(a.id);
   const preferredFoliage = (
     a.foliageCoverage.preferred.length > 0
       ? a.foliageCoverage.preferred
@@ -195,8 +203,9 @@ function toUnifiedAnimal(a: AnimalConfig): UnifiedAnimalConfig {
     escapeRisk: a.minFenceStrength >= 5 ? 0.9 : a.minFenceStrength === 4 ? 0.65 : a.minFenceStrength === 3 ? 0.45 : 0.15,
     strictSuitability: a.id === 'giant_panda' || a.pack === 'secret' || a.cost >= 4000,
     hatchedFromEgg: isEggDino,
-    requiresElectricFence: a.pack === 'dino' && !a.tank && a.minFenceStrength >= 5,
+    requiresElectricFence: a.pack === 'dino' && !a.tank && !a.flies && a.minFenceStrength >= 5,
     requiresTank: Boolean(a.tank),
+    requiresAviary: Boolean(a.flies),
     minWaterDepth: a.tank?.minDepth,
     trainableForShows: Boolean(a.tank?.showCapable),
     isHybrid,
@@ -204,7 +213,7 @@ function toUnifiedAnimal(a: AnimalConfig): UnifiedAnimalConfig {
     primaryColor: palette.primaryColor,
     secondaryColor: palette.secondaryColor,
     accentColor: palette.accentColor,
-    description: `${a.biome} species (${a.herdSize.min}–${a.herdSize.max} herd, Lvl ${a.minFenceStrength}+ barrier${a.tank ? `, Depth ${a.tank.minDepth}+ ${a.tank.salinity} tank${a.tank.showCapable ? ', Show Star' : ''}` : ''}).`,
+    description: `${a.biome} species (${a.herdSize.min}–${a.herdSize.max} herd, Lvl ${a.minFenceStrength}+ barrier${a.flies ? ', Aviary' : ''}${a.tank ? `, Depth ${a.tank.minDepth}+ ${a.tank.salinity} tank${a.tank.showCapable ? ', Show Star' : ''}` : ''}).`,
   };
 }
 
@@ -231,6 +240,7 @@ export const ALL_SCENERY: readonly UnifiedSceneryConfig[] = [
   ...MORE_SCENERY,
   ...BIOME_SCENERY,
   ...REEF_SCENERY,
+  ...AVIARY_SCENERY,
 ];
 
 export const SCENERY_CATALOG: Record<SceneryId, UnifiedSceneryConfig> = Object.fromEntries(

@@ -55,8 +55,8 @@ export type DockCategory =
   | 'bulldoze';
 
 export type ConstructionSubTab = 'terrain' | 'paths' | 'elevation' | 'land';
-export type BuildingSubTab = 'food' | 'services' | 'attractions' | 'decor';
-export type ExhibitSubTab = 'fences' | 'tanks' | 'biomes' | 'foliage' | 'rocks' | 'shelters' | 'toys' | 'care';
+export type BuildingSubTab = 'food' | 'services' | 'attractions' | 'transport' | 'decor';
+export type ExhibitSubTab = 'fences' | 'tanks' | 'aviaries' | 'biomes' | 'foliage' | 'rocks' | 'shelters' | 'toys' | 'care';
 
 export type BrushSize = 1 | 2 | 3 | 5;
 export type ElevationAction = 'raise' | 'lower' | 'cliff_up' | 'cliff_down' | 'flatten';
@@ -332,7 +332,7 @@ export interface ProgramUnlockPopup {
 }
 
 export type MapRotation = 0 | 1 | 2 | 3;
-export type AnimalRosterTab = 'base' | 'bonus' | 'dino' | 'marine' | 'secret';
+export type AnimalRosterTab = 'base' | 'bonus' | 'world' | 'sky' | 'dino' | 'marine' | 'secret';
 
 export interface GameState {
   appView: AppView;

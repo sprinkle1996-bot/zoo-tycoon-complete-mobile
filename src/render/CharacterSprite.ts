@@ -299,10 +299,16 @@ export class CharacterSpriteRenderer {
     const leap = act?.jump ?? 0;
     const swimming = isSwimming && !isSleeping;
     const walkFrame = moving || swimming ? Math.floor(modelSprites.time * (swimming ? 0.006 : 0.01) + (h % 7)) % WALK_FRAMES : -1;
-    const pose = isSleeping ? 'sleep' : isGrazing && !moving ? 'graze' : 'walk';
+    const flying = animal.aloft !== undefined;
+    const pose = flying ? 'fly' : isSleeping ? 'sleep' : isGrazing && !moving ? 'graze' : 'walk';
     const strideBob = act ? 0 : swimming ? Math.sin(modelSprites.time * 0.0045 + h) * 1.8 : 0;
     const strideTilt = isAgitated ? Math.sin(modelSprites.time * 0.02 + h) * 0.045 : 0;
-    const plain = modelSprites.animal(animal.speciesId, pose, dir, isSleeping ? -1 : walkFrame);
+    // Big wings beat slowly and glide in between
+    const broad = Math.min(1, (cfg?.minSpacePerAnimal ?? 4) / 10);
+    const beat = modelSprites.time * (0.016 - broad * 0.008) + h;
+    const gliding = flying && Math.sin(modelSprites.time * 0.0011 + h) > 0.75 - broad * 0.75 && (animal.alt ?? 0) > 8;
+    const wingFrame = gliding ? 0 : Math.floor(beat) % WALK_FRAMES;
+    const plain = modelSprites.animal(animal.speciesId, pose, dir, flying ? wingFrame : isSleeping ? -1 : (animal.alt ?? 0) > 0 ? -1 : walkFrame);
     const sprite = plain && paint ? paint(plain) : plain;
     const reach = sprite ? Math.max(8, Math.min(30, sprite.w * 0.3)) : 14;
 
@@ -316,8 +322,11 @@ export class CharacterSpriteRenderer {
       footY = bedY - up;
     }
 
+    const alt = animal.alt ?? 0;
+    footY -= alt;
+
     // Soft elliptical ground shadow (shrinks when leaping during marine shows)
-    const leapFactor = Math.max(0.55, 1 - leap / 38);
+    const leapFactor = Math.max(0.55, 1 - leap / 38 - alt / 260);
     this.drawSoftGroundShadow(
       ctx,
       cx + 4 * baseScale,

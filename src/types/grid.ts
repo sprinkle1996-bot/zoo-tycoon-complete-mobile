@@ -60,6 +60,7 @@ export interface TileData {
   edges: TileEdges;
   exhibitId: string | null;
   tankLevel: number; // Wall height of the marine tank this tile is part of, 0 elsewhere
+  roofPx?: number; // Height of the eaves above sea level if it lies in an aviary
   isEntrance: boolean;
   isLocked: boolean; // Entrance / border tiles that cannot be bulldozed
   isExterior?: boolean; // Decorative unbuildable exterior border outside the Zoo Perimeter Wall

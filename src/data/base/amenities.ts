@@ -114,6 +114,14 @@ export const AMENITIES: readonly Entry[] = [
     description: 'Turns droppings into garden compost and sells it: $7 a month for each land animal. One is enough.',
   },
 
+  // Getting about
+  {
+    id: 'monorail_station', name: 'Monorail Station', shortName: 'Monorail Station', pack: 'base', category: 'transport', footprint: [3, 2],
+    cost: 2400, monthlyUpkeep: 130, serviceType: 'transport', pricePerUse: 4, needRestore: 0, beauty: 1,
+    primaryColor: '#d8432f', roofColor: '#f4f1e7',
+    description: 'Place two or more beside paths. The track builds itself between them, high above everything, and trains start running.',
+  },
+
   // Attractions
   {
     id: 'reptile_house', name: 'Reptile House', shortName: 'Reptiles', pack: 'base', category: 'attractions', footprint: [3, 2],

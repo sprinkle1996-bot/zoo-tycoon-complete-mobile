@@ -1,7 +1,7 @@
 const MUTE_STORAGE_KEY = 'ztcc_audio_muted_v1';
 const MUSIC_STORAGE_KEY = 'ztcc_music_on_v1';
 
-export type AnimalCall = 'roar' | 'trumpet' | 'squeal' | 'chirp' | 'grunt' | 'whistle';
+export type AnimalCall = 'roar' | 'trumpet' | 'squeal' | 'chirp' | 'grunt' | 'whistle' | 'screech' | 'hoot' | 'howl' | 'hiss';
 
 export interface AmbienceMood {
   playing: boolean;
@@ -389,6 +389,17 @@ export class SoundManager {
       [0, 0.16, 0.32].forEach((d, i) => this.tone('triangle', 520 + i * 60, 760 + i * 80, t + d, 0.13, 0.05));
     } else if (kind === 'chirp') {
       [0, 0.12, 0.24].forEach((d) => this.tone('sine', 1500, 2100, t + d, 0.09, 0.04));
+    } else if (kind === 'screech') {
+      this.tone('sawtooth', 1250, 2050, t, 0.1, 0.022);
+      this.tone('sawtooth', 2100, 1150, t + 0.1, 0.3, 0.024);
+      this.tone('square', 2300, 1400, t + 0.44, 0.2, 0.01);
+    } else if (kind === 'hoot') {
+      [0, 0.34, 0.52].forEach((d, i) => this.tone('sine', 330, i === 0 ? 290 : 310, t + d, i === 0 ? 0.26 : 0.15, 0.07));
+    } else if (kind === 'howl') {
+      this.tone('triangle', 300, 620, t, 0.35, 0.045);
+      this.tone('triangle', 620, 420, t + 0.35, 0.75, 0.045);
+    } else if (kind === 'hiss') {
+      [0, 0.05, 0.1, 0.16, 0.23, 0.3].forEach((d, i) => this.tone('square', 5200 + i * 370, 6900 - i * 240, t + d, 0.09, 0.006));
     } else if (kind === 'whistle') {
       this.tone('sine', 1100, 2600, t, 0.28, 0.035);
       this.tone('sine', 2400, 1500, t + 0.32, 0.22, 0.03);

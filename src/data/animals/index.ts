@@ -3,6 +3,7 @@ import baseJson from './base.json';
 import bonusJson from './bonus.json';
 import dinoJson from './dino.json';
 import marineJson from './marine.json';
+import { WILDLIFE } from './wildlife';
 
 const BASE_LIST = baseJson as AnimalConfig[];
 const BONUS_AND_SECRET_LIST = bonusJson as AnimalConfig[];
@@ -14,6 +15,7 @@ export const ALL_ANIMALS: AnimalConfig[] = [
   ...BONUS_AND_SECRET_LIST,
   ...DINO_LIST,
   ...MARINE_LIST,
+  ...WILDLIFE,
 ];
 
 export const ANIMALS_BY_PACK: Record<AnimalConfig['pack'], AnimalConfig[]> = {
@@ -22,6 +24,8 @@ export const ANIMALS_BY_PACK: Record<AnimalConfig['pack'], AnimalConfig[]> = {
   dino: ALL_ANIMALS.filter((a) => a.pack === 'dino'),
   marine: ALL_ANIMALS.filter((a) => a.pack === 'marine'),
   secret: ALL_ANIMALS.filter((a) => a.pack === 'secret'),
+  world: ALL_ANIMALS.filter((a) => a.pack === 'world'),
+  sky: ALL_ANIMALS.filter((a) => a.pack === 'sky'),
 };
 
 const ANIMAL_BY_ID = new Map<string, AnimalConfig>();
@@ -32,8 +36,12 @@ for (const animal of ALL_ANIMALS) {
   ANIMAL_BY_ID.set(animal.id, animal);
 }
 
-if (ALL_ANIMALS.length !== 120) {
-  throw new Error(`Expected 120 Complete Collection animals, loaded ${ALL_ANIMALS.length}`);
+// Friendship goes both ways
+for (const animal of WILDLIFE) {
+  for (const id of animal.compatibleWith) {
+    const friend = ANIMAL_BY_ID.get(id);
+    if (friend && !friend.compatibleWith.includes(animal.id)) friend.compatibleWith.push(animal.id);
+  }
 }
 
 export function getAnimalById(id: string): AnimalConfig | undefined {

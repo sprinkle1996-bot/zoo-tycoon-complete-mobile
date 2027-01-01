@@ -1,3 +1,6 @@
+import { AVIARY_SCENERY } from '../data/base/aviaryItems';
+import { suitsKind } from '../engine/Simulation';
+import { STATION } from '../world/monorail';
 import {
   fenceHeightInfo,
   fenceHeightPx,
@@ -86,6 +89,10 @@ function itemEffect(cfg: (typeof SCENERY_CATALOG)[string]): string {
   if (cfg.id === 'egg_incubator') return 'Hatches eggs faster';
   return cfg.biome;
 }
+
+/** Birds that keep to the ground, and so live in ordinary exhibits. */
+const WALKING_BIRDS: ReadonlySet<string> = new Set(['greater_flamingo', 'ostrich', 'emperor_penguin', 'african_penguin', 'emu', 'greater_rhea', 'southern_cassowary', 'secretary_bird', 'dodo', 'terror_bird']);
+const onRosterTab = (a: (typeof ALL_ANIMALS)[number], tab: string): boolean => (tab === 'sky' ? Boolean(a.requiresAviary) || WALKING_BIRDS.has(a.id) : a.sourcePack === tab);
 
 const SCENERY_KINDS = [
   { kind: 'foliage', label: 'Plants' },
@@ -227,6 +234,7 @@ const BUILDING_TABS: readonly { id: BuildingSubTab; label: string }[] = [
   { id: 'food', label: 'Food & Drink' },
   { id: 'services', label: 'Shops & Services' },
   { id: 'attractions', label: 'Attractions' },
+  { id: 'transport', label: 'Monorail' },
   { id: 'decor', label: 'Decorations' },
 ];
 
@@ -732,7 +740,7 @@ export class HudController {
         <div class="zt-modal-backdrop" data-action="close-confirm-backdrop">
           <div class="zt-modal zt-confirm-modal" id="confirm-modal" role="dialog" aria-modal="true" aria-label="Name New Exhibit">
             <div class="zt-modal-head">
-              <h2>${m.isTank ? 'New Marine Tank!' : 'New Exhibit Completed!'}</h2>
+              <h2>${m.isTank ? 'New Marine Tank!' : this.store.exhibits.find((e) => e.id === m.exhibitId)?.isAviary ? 'New Aviary!' : 'New Exhibit Completed!'}</h2>
               <button type="button" class="zt-inspector-close" data-action="confirm-modal-cancel" aria-label="Keep Default Name">${ICONS.close}</button>
             </div>
             <p class="zt-modal-desc">${gateNote}</p>
@@ -1002,7 +1010,7 @@ export class HudController {
       const fits = marine.filter((a) => (a.minWaterDepth ?? 1) <= level).length;
       note = `Deep enough for ${fits} of ${marine.length} marine species`;
     } else {
-      note = this.fenceHeightNote(fenceHeightPx(cfg.heightPx, { h: level }));
+      note = cfg.isAviary ? 'The dome on top adds a little more' : this.fenceHeightNote(fenceHeightPx(cfg.heightPx, { h: level }));
     }
     return this.renderStepperRow({
       idPrefix,
@@ -1168,7 +1176,7 @@ export class HudController {
       <div class="zt-habitat-row">
         ${(ex.isTank
           ? ([['tanks', '+ Tank props']] as const)
-          : ([['biomes', home ? `All ${home} items` : 'Items by biome'], ['shelters', '+ Shelter'], ['toys', '+ Toy'], ['care', '+ Care'], ['foliage', '+ Plants'], ['rocks', '+ Rocks']] as const)
+          : ([...(ex.isAviary ? ([['aviaries', '+ Perches and nests']] as const) : []), ['biomes', home ? `All ${home} items` : 'Items by biome'], ['shelters', '+ Shelter'], ['toys', '+ Toy'], ['care', '+ Care'], ['foliage', '+ Plants'], ['rocks', '+ Rocks']] as const)
         )
           .map(([tab, label]) => `<button type="button" id="add-${tab}" class="zt-mini-btn secondary" data-action="add-to-exhibit" data-tab="${tab}"${home ? ` data-biome="${home}"` : ''}>${label}</button>`)
           .join('')}
@@ -1254,7 +1262,8 @@ export class HudController {
     if (ex.minFenceStrength < needs.strength) faults.push(`${needs.strongest} needs strength ${needs.strength}, and the weakest section is ${ex.minFenceStrength}.`);
     if (needs.electric && !ex.isElectrified) faults.push(`${needs.electric} needs an electric fence.`);
     else if (needs.electric && !ex.isPowered) faults.push('The power is out.');
-    if (!ex.isTank && ex.lowestFencePx < needs.px) faults.push(`${needs.jumper === needs.strongest && faults.length > 0 ? 'It' : needs.jumper} could ${faults.length > 0 ? 'also ' : ''}get over this height.`);
+    if (needs.roof && !ex.isAviary) faults.push(`${needs.roof} flies, and there is no roof. Put aviary walls all round.`);
+    if (!ex.isTank && !ex.isAviary && ex.lowestFencePx < needs.px) faults.push(`${needs.jumper === needs.strongest && faults.length > 0 ? 'It' : needs.jumper} could ${faults.length > 0 ? 'also ' : ''}get over this height.`);
     if (ex.damagedFenceCount > 0) faults.push(`${ex.damagedFenceCount} section${ex.damagedFenceCount === 1 ? ' is' : 's are'} damaged.`);
     if (faults.length === 0 && fix) faults.push('Some sections are not up to the job.');
     return faults.length > 0 ? { good: false, text: faults.join(' ') } : { good: true, text: 'Strong and tall enough for everyone in here.' };
@@ -1420,7 +1429,7 @@ export class HudController {
                   idPrefix: 'fence-height',
                   caption: 'Height',
                   value: fenceHeightInfo(level).name,
-                  note: this.fenceHeightNote(fenceHeightPx(cfg?.heightPx ?? 20, { h: level })),
+                  note: ex?.isAviary ? 'Taller gives more room to fly and for trees to grow' : this.fenceHeightNote(fenceHeightPx(cfg?.heightPx ?? 20, { h: level })),
                   down: level > 1 ? 'data-action="step-fence" data-delta="-1"' : null,
                   up: level < MAX_FENCE_HEIGHT ? 'data-action="step-fence" data-delta="1"' : null,
                   upNote: level < MAX_FENCE_HEIGHT ? `+1: $${raise.toLocaleString()}` : 'Highest',
@@ -1446,7 +1455,9 @@ export class HudController {
         ? minDepth
           ? `Goes up to ${MAX_TANK_HEIGHT}. These animals need ${minDepth} or more`
           : `Goes up to ${MAX_TANK_HEIGHT}. Taller means deeper water`
-        : this.fenceHeightNote(ex.lowestFencePx),
+        : ex.isAviary
+          ? 'Taller gives more room to fly and for trees to grow'
+          : this.fenceHeightNote(ex.lowestFencePx),
       down: level > 1 ? `data-action="exhibit-height" data-id="${ex.id}" data-delta="-1"` : null,
       up: level < max ? `data-action="exhibit-height" data-id="${ex.id}" data-delta="1"` : null,
       upNote: level < max ? `+1: $${cost.toLocaleString()}` : 'Highest',
@@ -1562,7 +1573,7 @@ export class HudController {
     } else if (tool.kind === 'building') {
       const cfg = BUILDING_CATALOG[tool.buildingId];
       label = cfg.shortName;
-      hint = cfg.id === 'show_grandstand' ? 'Drag pan · Tap near Tank' : cfg.serviceType === 'decor' ? 'Drag pan · Tap to place' : 'Drag pan · Tap by path';
+      hint = cfg.id === 'show_grandstand' ? 'Drag pan · Tap near Tank' : cfg.serviceType === 'decor' ? 'Drag pan · Tap to place' : cfg.serviceType === 'transport' ? 'Tap by a path · Track builds itself' : 'Drag pan · Tap by path';
     } else if (tool.kind === 'staff') {
       const cfg = STAFF_CATALOG[tool.role];
       label = `Hire ${cfg.shortName}`;
@@ -2268,7 +2279,7 @@ export class HudController {
             <div class="zt-inspector-title">
               <div class="zt-inspector-name-block">
                 ${titleHtml}
-                <span class="zt-inspector-sub">${ex.isTank ? 'Marine Tank' : ex.isElectrified ? 'Electrified Exhibit' : 'Land Exhibit'} · ${ex.tiles.length} tiles · ${entries.length > 0 ? `Suitability ${ex.overallSuitability}%` : 'Empty'}</span>
+                <span class="zt-inspector-sub">${ex.isTank ? 'Marine Tank' : ex.isAviary ? 'Aviary' : ex.isElectrified ? 'Electrified Exhibit' : 'Land Exhibit'} · ${ex.tiles.length} tiles · ${entries.length > 0 ? `Suitability ${ex.overallSuitability}%` : 'Empty'}</span>
               </div>
             </div>
             <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
@@ -2312,12 +2323,13 @@ export class HudController {
             <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
           </div>
           <div class="zt-sheet-body">
+            ${b.buildingId === STATION ? `<div class="zt-inspector-tip" id="rail-note">${this.railNote()} ${this.store.guests.filter((g) => g.rail?.at === b.id && g.rail.train === undefined).length} waiting here now.</div>` : ''}
             ${
               isCommercial
                 ? `
                   <div class="zt-price-control-card" id="shop-price-card">
                     <div class="zt-price-control-head">
-                      <span>Item Price: <strong id="shop-price-readout">$${currentPrice}</strong> <small>(Default $${cfg.pricePerUse})</small></span>
+                      <span>${b.buildingId === STATION ? 'Ticket' : 'Item'} Price: <strong id="shop-price-readout">$${currentPrice}</strong> <small>(Default $${cfg.pricePerUse})</small></span>
                       <span id="shop-price-fairness" class="zt-fairness-pill ${priceFb.tone}">${priceFb.label}</span>
                     </div>
                     <input
@@ -2428,6 +2440,17 @@ export class HudController {
         </div>
       </section>
     `;
+  }
+
+  /** How the line stands, in a sentence. */
+  private railNote(): string {
+    const { line, trains } = this.store.rail();
+    const stations = this.store.buildings.filter((b) => b.buildingId === STATION).length;
+    if (stations === 0) return 'Place two or more stations beside your paths, far apart. The track between them builds itself.';
+    if (stations === 1) return 'One station stands. Place another far away, and the track and train appear.';
+    if (!line) return 'There is no room for a track between your stations. Try moving one.';
+    const cut = line.stops.filter((s) => !s.door).length;
+    return `${stations} stations on ${Math.round(line.length)} tiles of track, with ${trains.length} train${trains.length === 1 ? '' : 's'}${line.loop ? ' going round' : ' going back and forth'}.${cut > 0 ? ` ${cut} station${cut === 1 ? ' has' : 's have'} no path beside ${cut === 1 ? 'it' : 'them'}, so nobody can get on there.` : ''}`;
   }
 
   private renderBottomDock(state: GameState): string {
@@ -2581,6 +2604,8 @@ export class HudController {
             : state.animalRosterTab;
 
       const baseCount = ALL_ANIMALS.filter((a) => a.sourcePack === 'base').length;
+      const worldCount = ALL_ANIMALS.filter((a) => a.sourcePack === 'world').length;
+      const skyCount = ALL_ANIMALS.filter((a) => packs[a.pack] && onRosterTab(a, 'sky')).length;
       const bonusCount = ALL_ANIMALS.filter((a) => a.sourcePack === 'bonus').length;
       const dinoCount = ALL_ANIMALS.filter((a) => a.sourcePack === 'dino').length;
       const marineCount = ALL_ANIMALS.filter((a) => a.sourcePack === 'marine').length;
@@ -2598,6 +2623,7 @@ export class HudController {
         { id: 'Grassland', label: 'Grassland' },
         { id: 'Aquatic', label: 'Aquatic' },
         { id: 'Marine', label: 'Marine Tank' },
+        { id: 'Aviary', label: 'Aviary' },
       ];
 
       const filterBanner = filterEx
@@ -2615,11 +2641,13 @@ export class HudController {
         <div class="zt-drawer zt-animal-drawer" id="dock-drawer">
           <div class="zt-drawer-header">
             <div class="zt-subtabs zt-roster-tabs" role="tablist" aria-label="Species Packs">
-              <button type="button" id="anipack-base" class="zt-subtab ${!filterEx && tab === 'base' ? 'active' : ''}" data-action="set-animal-roster-tab" data-tab="base">Base (${baseCount})</button>
+              <button type="button" id="anipack-base" class="zt-subtab ${!filterEx && tab === 'base' ? 'active' : ''}" data-action="set-animal-roster-tab" data-tab="base">Classic (${baseCount})</button>
+              <button type="button" id="anipack-world" class="zt-subtab ${!filterEx && tab === 'world' ? 'active' : ''}" data-action="set-animal-roster-tab" data-tab="world">World (${worldCount})</button>
+              <button type="button" id="anipack-sky" class="zt-subtab ${!filterEx && tab === 'sky' ? 'active' : ''}" data-action="set-animal-roster-tab" data-tab="sky">Birds &amp; Flyers (${skyCount})</button>
               <button type="button" id="anipack-bonus" class="zt-subtab ${!filterEx && tab === 'bonus' ? 'active' : ''}" data-action="set-animal-roster-tab" data-tab="bonus">Bonus (${bonusCount})</button>
               ${
                 packs.dinoDigs
-                  ? `<button type="button" id="anipack-dinoDigs" class="zt-subtab ${!filterEx && tab === 'dino' ? 'active' : ''}" data-action="set-animal-roster-tab" data-tab="dino">Dinosaurs (${dinoCount})</button>`
+                  ? `<button type="button" id="anipack-dinoDigs" class="zt-subtab ${!filterEx && tab === 'dino' ? 'active' : ''}" data-action="set-animal-roster-tab" data-tab="dino">Prehistoric (${dinoCount})</button>`
                   : ''
               }
               ${
@@ -2643,7 +2671,7 @@ export class HudController {
                 type="search"
                 id="animal-search-input"
                 class="zt-animal-search-input"
-                placeholder="Search 120 species..."
+                placeholder="Search animals"
                 value="${escapeHtml(state.animalSearchQuery)}"
                 autocomplete="off"
                 spellcheck="false"
@@ -2687,7 +2715,7 @@ export class HudController {
       const sub: ExhibitSubTab =
         state.exhibitTab === 'tanks' && !packs.marineMania ? 'fences' : state.exhibitTab;
       const presetBar =
-        sub === 'fences' || sub === 'tanks'
+        sub === 'fences' || sub === 'tanks' || sub === 'aviaries'
           ? `
             <div class="zt-drawer-presets">
               <span class="zt-preset-caption">Size:</span>
@@ -2697,7 +2725,7 @@ export class HudController {
           : '';
       let content = '';
       if (sub === 'fences') {
-        const landFences = ALL_FENCES.filter((f) => !f.isTankWall && packs[f.pack]);
+        const landFences = ALL_FENCES.filter((f) => !f.isTankWall && !f.isAviary && packs[f.pack]);
         content = `
           ${presetBar}
           <div class="zt-palette-strip" role="listbox" aria-label="Land & Electrified Fences">
@@ -2738,6 +2766,25 @@ export class HudController {
               })
               .join('')}
             ${this.reefGroups(marineItems).map((g) => this.renderSceneryGroup(g.label, g.items)).join('')}
+          </div>
+        `;
+      } else if (sub === 'aviaries') {
+        const walls = ALL_FENCES.filter((f) => f.isAviary && packs[f.pack]);
+        content = `
+          ${presetBar}
+          <p class="zt-biome-note">Birds and pterosaurs live in here. Pick a wall, tap the map, and the see-through roof goes on by itself.</p>
+          <div class="zt-palette-strip" role="listbox" aria-label="Aviaries and things to put in them">
+            ${walls
+              .map((f) => `
+                  <button type="button" id="fence-${f.id}" class="zt-swatch-card ${state.activeTool.kind === 'fence' && state.activeTool.fenceId === f.id ? 'active' : ''}" data-action="select-fence" data-fence="${f.id}">
+                    <span class="zt-sprite-frame"><img src="${this.sprites.getFenceThumbUrl(f.id)}" alt="" class="zt-sprite-thumb" /></span>
+                    <span class="zt-swatch-name">${f.shortName}</span>
+                    <span class="zt-swatch-sub">Strength ${f.strength}</span>
+                    <span class="zt-swatch-cost">$${f.cost}</span>
+                  </button>
+                `)
+              .join('')}
+            ${this.renderSceneryGroup('Perches, nests and feeders', [...AVIARY_SCENERY])}
           </div>
         `;
       } else if (sub === 'biomes') {
@@ -2789,6 +2836,7 @@ export class HudController {
                   ? `<button type="button" id="exsub-tanks" class="zt-subtab ${sub === 'tanks' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="tanks">Marine Tanks</button>`
                   : ''
               }
+              <button type="button" id="exsub-aviaries" class="zt-subtab ${sub === 'aviaries' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="aviaries">Aviaries</button>
               <button type="button" id="exsub-biomes" class="zt-subtab ${sub === 'biomes' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="biomes">By Biome</button>
               <button type="button" id="exsub-foliage" class="zt-subtab ${sub === 'foliage' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="foliage">Foliage</button>
               <button type="button" id="exsub-rocks" class="zt-subtab ${sub === 'rocks' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="rocks">Rocks</button>
@@ -2850,6 +2898,7 @@ export class HudController {
             </div>
             <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
           </div>
+          ${tab === 'transport' ? `<p class="zt-biome-note">${this.railNote()}</p>` : ''}
           <div class="zt-palette-strip" role="listbox" aria-label="Guest Buildings">
             ${buildingList
               .map((b) => {
@@ -4334,7 +4383,9 @@ export class HudController {
       const residents = this.store.animals.filter((a) => a.exhibitId === filterEx.id);
       const residentSpecies = new Set(residents.map((r) => r.speciesId));
       list = list.filter((a) => {
-        if (filterEx.isTank ? !a.requiresTank : a.requiresTank) return false;
+        if (!suitsKind(filterEx, a)) return false;
+        // An aviary is for those that fly, until the player puts others in
+        if (filterEx.isAviary && residentSpecies.size === 0 && !a.requiresAviary) return false;
         if (residentSpecies.size === 0) return true;
         for (const rs of residentSpecies) {
           const rsCfg = ANIMAL_CATALOG[rs];
@@ -4345,13 +4396,14 @@ export class HudController {
         return true;
       });
     } else if (!q) {
-      list = list.filter((a) => a.sourcePack === tab);
+      list = list.filter((a) => onRosterTab(a, tab));
     }
 
     if (biomeFilter !== 'all') {
       const bf = biomeFilter.toLowerCase();
       list = list.filter((a) => {
         if (bf === 'marine') return Boolean(a.requiresTank);
+        if (bf === 'aviary') return Boolean(a.requiresAviary);
         return (
           a.biome.toLowerCase().includes(bf) ||
           a.rawConfig.biome.toLowerCase().includes(bf)
@@ -4375,7 +4427,8 @@ export class HudController {
 
     // What can be adopted now comes first
     const open = new Map(list.map((a) => [a.id, this.store.getAnimalUnlock(a.id).unlocked]));
-    list = [...list].sort((a, b) => Number(open.get(b.id)) - Number(open.get(a.id)));
+    const sky = !filterEx && !q && tab === 'sky';
+    list = [...list].sort((a, b) => Number(open.get(b.id)) - Number(open.get(a.id)) || (sky ? Number(Boolean(b.requiresAviary)) - Number(Boolean(a.requiresAviary)) : 0));
 
     return list
       .map((a) => {
@@ -4395,7 +4448,7 @@ export class HudController {
                     ? 'M10'
                     : 'Yr 2';
         const biomeLabel = a.requiresTank
-          ? `Salt D${a.minWaterDepth}+`
+          ? `${a.rawConfig.tank?.salinity === 'fresh' ? 'Fresh' : 'Salt'} D${a.minWaterDepth}+`
           : a.biome.split('/')[0].trim();
         const primaryTerrainKey = (Object.keys(a.terrainMix)[0] ??
           (a.requiresTank ? 'salt_water' : 'grass')) as keyof typeof TERRAIN_MAP;
@@ -4416,7 +4469,9 @@ export class HudController {
             ${
               !unlock.unlocked
                 ? `<span class="zt-lock-corner">${ICONS.lock} ${lockShort}</span>`
-                : a.trainableForShows
+                : a.requiresAviary
+                  ? '<span class="zt-show-corner zt-fly-corner">Aviary</span>'
+                  : a.trainableForShows
                   ? `<span class="zt-show-corner">★ Show</span>`
                   : ''
             }

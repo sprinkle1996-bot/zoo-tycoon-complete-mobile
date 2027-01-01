@@ -674,6 +674,77 @@ function drawScenery(id: SceneryId, m: Model, r: () => number): Model {
       boulders(m, r, p, [[16, -26, 11, 13], [-14, 28, 13, 15]]);
       return m;
     }
+    case 'perch_tree': {
+      const b = bark('#8a7358');
+      m.tube([[0, 0, 0], [1, 0, 16], [-1, 1, 32], [0, 0, 45]], [4, 2.9, 2.2, 2], b);
+      for (const [x, y, z, h] of [[17, 6, 26, 36], [-16, 9, 22, 31], [4, -18, 30, 41], [-9, -11, 36, 46]] as const) {
+        m.tube([[0, 0, z - 6], [x * 0.6, y * 0.6, h - 5], [x, y, h]], [1.9, 1.4, 1], b);
+        m.limb([x - 5, y + 2, h], [x + 5, y - 2, h], 0.9, 0.7, b);
+      }
+      for (let i = 0; i < 7; i++) m.ball([(r() - 0.5) * 12, (r() - 0.5) * 12, 0.8], [3, 2, 1], flat('#7d9a42'));
+      return m;
+    }
+    case 'rope_perches': {
+      const post = bark('#a87444');
+      const rope = flat('#dcc794');
+      m.pair((s) => { m.limb([0, s * 18, 0], [0, s * 18, 46], 1.9, 1.6, post); m.limb([-6, s * 18, 0], [6, s * 18, 1], 1.6, 1.6, post); });
+      m.limb([0, -20, 45], [0, 20, 45], 1.5, 1.5, post);
+      for (const [y, z] of [[-9, 30], [9, 24]] as const) { m.pair((s) => m.limb([0, y + s * 4.5, 45], [0, y + s * 4.5, z], 0.55, 0.55, rope)); m.limb([0, y - 6, z], [0, y + 6, z], 1.1, 1.1, flat('#c2703a')); }
+      for (let i = 0; i < 20; i++) { const a = (i / 20) * 6.283; m.ball([0, Math.cos(a) * 4, 37 + Math.sin(a) * 4], 0.8, flat(i % 4 < 2 ? '#d0483a' : '#f0c43c')); }
+      return m;
+    }
+    case 'nest_box': {
+      m.limb([0, 0, 0], [0, 0, 40], 2, 1.7, bark('#7a5636'));
+      for (const [x, y, z, c] of [[7, 0, 24, '#c98f52'], [-7, 0, 21, '#b87f48'], [0, 7.5, 30, '#d39c5e'], [0, -7.5, 27, '#a9794a'], [6, 1, 36, '#c98f52'], [-6, 1, 34, '#b87f48']] as const) {
+        m.box([x - 4.5, y - 4.5, z - 4.5], [x + 4.5, y + 4.5, z + 4], planks(c, '#7a5230', 3));
+        m.slope(x - 5.5, x + 6, y - 5.5, y + 5.5, z + 7, z + 4, 1.4, flat('#5a3c22'));
+        m.ball([x + 4.5, y, z], [0.7, 1.9, 1.9], flat('#21160e'));
+        m.limb([x + 4.5, y, z - 3], [x + 7.4, y, z - 3], 0.5, 0.5, flat('#5a3c22'));
+      }
+      return m;
+    }
+    case 'giant_nest': {
+      const b = bark('#7d6244');
+      for (const [x, y] of [[-20, -20], [20, -20], [-20, 20], [20, 20]] as const) m.limb([x * 1.15, y * 1.15, 0], [x, y, 25], 3, 2.4, b);
+      m.box([-27, -27, 24], [27, 27, 27], planks('#a5835a', '#6a4f32', 5));
+      for (let i = 0; i < 90; i++) {
+        const a = (i / 90) * 6.283 * 3;
+        const R = 20 + (i % 5);
+        const p: [number, number, number] = [Math.cos(a) * R, Math.sin(a) * R, 29 + (i % 4) * 1.7];
+        m.limb(p, [p[0] - Math.sin(a + (r() - 0.5)) * 13, p[1] + Math.cos(a + (r() - 0.5)) * 13, p[2] + (r() - 0.5) * 4], 1, 0.6, flat(['#8d6f46', '#6b5132', '#a98b5c'][i % 3]));
+      }
+      m.ball([0, 0, 28], [19, 19, 2.4], (x, y, z) => mix(rgb('#c9ab6c'), rgb('#8d7040'), noise3(x * 0.7, y * 0.7, z)));
+      for (const [x, y] of [[-3, -4], [4, 1], [-3, 5]] as const) m.ball([x, y, 32], [3.2, 3, 4], (px, py, z) => (noise3(px, py, z) > 0.66 ? rgb('#8a7a64') : rgb('#ece4cf')));
+      return m;
+    }
+    case 'roost_cliff': {
+      const p = stone('#a39684');
+      crags(m, r, p, [[-12, -6, 24, 62], [-22, 18, 17, 44], [10, -22, 16, 46]]);
+      m.cut([-8, -10, 0], [30, 30, 50], [[[1, 0.3, 0.25], 30], [[0.3, 1, 0.25], 32], [[-1, 0.2, 0.1], 12]], p);
+      m.cut([6, 4, 0], [40, 40, 28], [[[1, 0.2, 0.4], 42], [[0.2, 1, 0.4], 40], [[-1, 0, 0.1], 2]], p);
+      boulders(m, r, p, [[30, -26, 10, 14], [-32, -26, 11, 16]]);
+      for (const [x, y, z] of [[6, 8, 51], [24, 24, 29], [-14, 20, 44]] as const) { m.ball([x, y, z], [9, 8, 1.3], flat('#b9a671')); m.ball([x - 2, y + 2, z + 1], [3, 2.4, 0.9], flat('#f2efe6')); }
+      return m;
+    }
+    case 'seed_feeder': {
+      m.tube([[0, 0, 0], [0, 0, 30], [4, 0, 40], [10, 0, 38]], [1.8, 1.5, 1.3, 1], bark('#7a5636'));
+      m.limb([10, 0, 38], [10, 0, 31], 0.5, 0.5, flat('#d9c794'));
+      m.column([10, 0, 17], 4, 12, (_x, _y, z) => (z % 4 < 1.3 ? rgb('#d9a23c') : rgb('#a9652e')), 10);
+      m.column([10, 0, 14.5], 8, 1.6, planks('#c08a52', '#7d5630', 3), 10);
+      m.column([10, 0, 29], 8.5, 6, shingles('#5f8a4a', '#3f6030'), 10, 1);
+      for (let i = 0; i < 12; i++) m.ball([10 + (r() - 0.5) * 11, (r() - 0.5) * 11, 16.6], 0.9, flat(['#e0b23c', '#c2402c', '#6b8a2c'][i % 3]));
+      m.column([0, 0, 0], 7, 2, flat('#8f8a7e'), 10);
+      return m;
+    }
+    case 'bird_bath': {
+      const p = stone('#c9c4b6');
+      m.column([0, 0, 0], 8, 3, p, 12);
+      m.column([0, 0, 3], 4.4, 13, p, 12, 3.2);
+      m.column([0, 0, 15], 8, 5, p, 16, 14);
+      m.column([0, 0, 19.6], 12, 0.8, (x, y) => (noise3(x * 0.5, y * 0.5, 4) > 0.58 ? rgb('#c9f0fa') : rgb('#4fa9cc')), 16);
+      for (const a of [0.6, 2.4, 4.4]) m.ball([Math.cos(a) * 12, Math.sin(a) * 12, 20.6], [2, 1.6, 1.1], flat('#8fa850'));
+      return m;
+    }
     default:
       return drawReefItem(id, m, r) ?? drawBiomeItem(id, m, r);
   }

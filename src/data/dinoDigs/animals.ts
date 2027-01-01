@@ -14,6 +14,8 @@ export interface UnifiedAnimalConfig {
   minFenceStrength: number;
   requiresElectricFence?: boolean;
   requiresTank?: boolean;
+  /** Flies, so it needs an enclosure with a roof. */
+  requiresAviary?: boolean;
   isHybrid?: boolean;
   minWaterDepth?: number;
   strictWaterCleanliness?: boolean;

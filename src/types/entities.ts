@@ -11,6 +11,8 @@ export type FenceId =
   | 'wooden_post'
   | 'concrete_wall'
   | 'viewing_glass'
+  | 'aviary_mesh'
+  | 'aviary_glass'
   | 'exhibit_gate'
   | 'electric_medium'
   | 'electric_reinforced'
@@ -123,6 +125,8 @@ export interface AnimalEntity {
   restless?: number;
   /** Seconds its exhibit has stood open. */
   looseFor?: number;
+  /** Seconds a flying animal has been without a roof. */
+  roofless?: number;
   /** Where it was before it got out. */
   homeX?: number;
   homeY?: number;
@@ -141,6 +145,13 @@ export interface AnimalEntity {
   /** Shelter it is on its way to for the night, and the one it is asleep in. */
   bedtimeIn?: string;
   insideOf?: string;
+  /** Height above the ground of an animal that flies, in world pixels, and the height it is making for. */
+  alt?: number;
+  soar?: number;
+  /** Turns left before it comes down. Undefined while it isn't flying. */
+  aloft?: number;
+  /** Height of the place it lands on. */
+  roost?: number;
   needsCleanCount: number;
 }
 
@@ -188,6 +199,11 @@ export interface GuestEntity {
   leaderId?: string;
   /** Where they have set out for: an attraction, or a good spot at an exhibit to spend some time. */
   plan?: { x: number; y: number; steps: number; exhibitId?: string; stay?: number };
+  /** Stations they mean to take the monorail from and to, and whether they have thought about it for this outing. */
+  ride?: { from: string; to: string };
+  weighed?: string;
+  /** On a platform, or in a train once it has a number. */
+  rail?: { at: string; to: string; train?: number; since: number };
   /** Exhibits they have spent time at. */
   been?: string[];
   /** Tour guide they are following. */
@@ -298,6 +314,13 @@ export interface ExhibitInfo {
   isElectrified: boolean;
   isPowered: boolean;
   isTank: boolean;
+  /** Walls of aviary panels all round, and so a roof on top. */
+  isAviary: boolean;
+  aviaryKind?: 'mesh' | 'glass';
+  /** Height of the eaves, in world pixels above sea level. */
+  roofPx: number;
+  /** Places to sit up high, for those that fly. */
+  perches: { x: number; y: number; up: number }[];
   isHybridTank: boolean;
   avgWaterDepth: number;
   waterCleanliness: number; // 0..100

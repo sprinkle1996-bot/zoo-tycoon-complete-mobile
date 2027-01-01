@@ -11,6 +11,8 @@ export interface FenceConfig {
   color: string;
   postColor: string;
   isGate?: boolean;
+  /** Comes with a see-through roof, once it closes. */
+  isAviary?: boolean;
   description: string;
 }
 
@@ -74,6 +76,32 @@ export const BASE_FENCES: readonly FenceConfig[] = [
     color: '#b6bbc0',
     postColor: '#5e646b',
     description: 'Maximum-strength reinforced barrier built for African Elephants.',
+  },
+  {
+    id: 'aviary_mesh',
+    name: 'Mesh Aviary',
+    shortName: 'Mesh Aviary',
+    cost: 75,
+    strength: 3,
+    visibility: 1.05,
+    heightPx: 66,
+    color: '#5f8f7a',
+    postColor: '#2f5a49',
+    isAviary: true,
+    description: 'Fine steel mesh on a green frame, with a domed roof over the top. For parrots, owls and other birds.',
+  },
+  {
+    id: 'aviary_glass',
+    name: 'Glass Aviary',
+    shortName: 'Glass Dome',
+    cost: 130,
+    strength: 5,
+    visibility: 1.3,
+    heightPx: 66,
+    color: '#c4e8f4',
+    postColor: '#6d7f88',
+    isAviary: true,
+    description: 'A see-through glasshouse with a domed roof, strong enough for eagles and pterosaurs.',
   },
   {
     id: 'exhibit_gate',

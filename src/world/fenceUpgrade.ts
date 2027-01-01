@@ -21,6 +21,8 @@ export interface FenceNeeds {
   px: number;
   jumper: string;
   electric: string;
+  /** Who would fly off without a roof. */
+  roof: string;
 }
 
 interface SectionChange {
@@ -92,7 +94,7 @@ export function sectionsJoined(map: TileMap, from: FenceSpot): CanonicalFenceEdg
 }
 
 export function fenceNeeds(speciesIds: Iterable<string>): FenceNeeds {
-  const needs: FenceNeeds = { strength: 0, strongest: '', px: 0, jumper: '', electric: '' };
+  const needs: FenceNeeds = { strength: 0, strongest: '', px: 0, jumper: '', electric: '', roof: '' };
   for (const id of speciesIds) {
     const cfg = ANIMAL_CATALOG[id];
     if (!cfg) continue;
@@ -106,6 +108,7 @@ export function fenceNeeds(speciesIds: Iterable<string>): FenceNeeds {
       needs.jumper = cfg.name;
     }
     if (cfg.requiresElectricFence) needs.electric = cfg.name;
+    if (cfg.requiresAviary) needs.roof = cfg.name;
   }
   return needs;
 }
@@ -115,6 +118,7 @@ export function fenceShortfall(id: FenceId, level: number, needs: FenceNeeds, ta
   const cfg = FENCE_CATALOG[id];
   if (cfg.strength < needs.strength) return 'Too weak';
   if (tank) return '';
+  if (needs.roof && !cfg.isAviary) return 'No roof';
   if (needs.electric && !cfg.isElectrified) return 'Not electric';
   return fenceHeightPx(cfg.heightPx, { h: level }) < needs.px ? 'Too low' : '';
 }

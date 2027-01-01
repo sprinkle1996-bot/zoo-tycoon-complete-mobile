@@ -167,12 +167,21 @@ export function planLandscape(
       if (!place(id, false)) break;
     }
   };
+  // Those that fly want perches, somewhere to nest and something to come down for
+  if (ex.isAviary && cfg.requiresAviary) {
+    const large = cfg.minSpacePerAnimal >= 7;
+    const wanted: SceneryId[] = large ? ['roost_cliff', 'giant_nest', 'perch_tree', 'perch_tree'] : ['perch_tree', 'nest_box', 'rope_perches', 'perch_tree'];
+    const most = Math.max(2, Math.min(wanted.length, Math.floor(ex.tiles.length / 16)));
+    for (const id of wanted.slice(0, Math.max(0, most - ex.perches.length))) if (area(SCENERY_CATALOG[id]) * 9 <= ex.tiles.length) place(id, false);
+    if (!ex.perks.feeder) place('seed_feeder', false);
+    if (!ex.perks.drinker) place('bird_bath', false);
+  }
   fill('foliage', cfg.preferredFoliage, raw.foliageCoverage.min, raw.foliageCoverage.max, ex.foliageCount);
   fill('rock', cfg.preferredRocks, raw.rockCoverage.min, raw.rockCoverage.max, ex.rockCount);
-  if (ex.toyCount === 0) {
+  if (ex.toyCount === 0 && !(ex.isAviary && cfg.requiresAviary)) {
     const themed = inKeeping('toy').filter((s) => area(s) <= 4 && area(s) * 9 <= ex.tiles.length);
     [...themed.sort((a, b) => a.cost - b.cost).map((s) => s.id), 'enrichment_ball'].some((id) => place(id, false));
   }
-  if (!ex.perks.drinker && ![...ground.values()].includes('fresh_water')) place('water_trough', false);
+  if (!ex.perks.drinker && !plan.items.some((i) => i.sceneryId === 'bird_bath') && ![...ground.values()].includes('fresh_water')) place('water_trough', false);
   return plan;
 }

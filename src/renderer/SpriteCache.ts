@@ -1,3 +1,4 @@
+import { drawAviaryWall } from '../render/AviaryArt';
 import { PERIOD, renderGroundTile } from '../render/groundTexture';
 import { modelSprites } from '../render/ModelSprites';
 import {
@@ -560,7 +561,36 @@ export class SpriteCache {
       ctx.closePath();
       ctx.fill();
 
-      if (cfg.id === 'exhibit_gate') {
+      if (cfg.isAviary) {
+        // A little aviary with its dome
+        const kind = cfg.id === 'aviary_glass' ? 'glass' : 'mesh';
+        const base = [{ x: 28, y: 26 }, { x: 50, y: 35 }, { x: 28, y: 44 }, { x: 6, y: 35 }];
+        const up = 19;
+        ctx.fillStyle = '#4f7a32';
+        ctx.beginPath();
+        for (const p of base) ctx.lineTo(p.x, p.y);
+        ctx.fill();
+        drawAviaryWall(ctx, base[0], base[1], up, kind, 0, false, false);
+        drawAviaryWall(ctx, base[3], base[0], up, kind, 0, false, false);
+        ctx.fillStyle = kind === 'glass' ? 'rgba(190, 230, 244, 0.5)' : 'rgba(110, 160, 138, 0.42)';
+        ctx.strokeStyle = kind === 'glass' ? '#6d7f88' : '#2f5a49';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(6, 35 - up);
+        ctx.bezierCurveTo(10, 0, 46, 0, 50, 35 - up);
+        ctx.lineTo(28, 44 - up);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        for (const [x, y] of [[17, 39.5], [28, 44], [39, 39.5]]) {
+          ctx.moveTo(x, y - up);
+          ctx.quadraticCurveTo(28 + (x - 28) * 0.9, 8, 28, 4);
+        }
+        ctx.stroke();
+        drawAviaryWall(ctx, base[3], base[2], up, kind, 0, false, true);
+        drawAviaryWall(ctx, base[2], base[1], up, kind, 0, false, true);
+      } else if (cfg.id === 'exhibit_gate') {
         const mx = (x1 + x2) * 0.5;
         const my = (y1 + y2) * 0.5;
         ctx.fillStyle = 'rgba(92, 114, 136, 0.45)';

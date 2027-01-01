@@ -1,6 +1,6 @@
 import type { TerrainType } from '../types/grid';
 
-export type AnimalPack = 'base' | 'bonus' | 'dino' | 'marine' | 'secret';
+export type AnimalPack = 'base' | 'bonus' | 'dino' | 'marine' | 'secret' | 'world' | 'sky';
 
 export type AnimalUnlockCondition =
   | 'beginning'
@@ -59,4 +59,8 @@ export interface AnimalConfig {
   attractiveness: number;
   unlockCondition: AnimalUnlockCondition;
   tank?: AnimalTankConfig;
+  /** Takes to the air: only an aviary with a roof holds it. */
+  flies?: true;
+  /** Prehistoric, but doesn't hatch from an egg. */
+  liveBorn?: true;
 }

@@ -4,6 +4,9 @@ import { covers, doorstep, plotOf, plotSize, plotTiles, type PlotRect, sceneryCo
 import { careCost, exhibitGoals, HABITATS, mainSpecies, speciesName } from '../world/exhibitCare';
 import { planLandscape, type LandscapePlan } from '../world/landscaper';
 import type { ShowKind } from '../world/marineShows';
+import { isAviaryFence } from '../world/aviary';
+import { ground } from '../world/flight';
+import type { Monorail } from '../world/monorail';
 import { DAYS_PER_SECOND, FIRST_BIRTH_GRANTS, laysEggs } from '../world/breeding';
 import { expandExhibit, planAllRound, planSide, sideOf, type ExpandPlan } from '../world/expandExhibit';
 import {
@@ -122,7 +125,7 @@ import {
   pickFenceFace,
 } from './IsoMath';
 import { markScenarioCompleted, type ZooSaveFile } from './SaveManager';
-import { SimulationEngine, sprawl, type SimCallbacks, createDefaultStaffDuties, findHomeExhibit, putInExhibit } from './Simulation';
+import { SimulationEngine, sprawl, type SimCallbacks, createDefaultStaffDuties, findHomeExhibit, putInExhibit, suitsKind } from './Simulation';
 import { TileMap, type MapLayoutType, type MapSnapshot } from './TileMap';
 
 type StateListener = (state: GameState) => void;
@@ -1317,6 +1320,12 @@ export class GameStore {
   }
 
   /** Time since the last fixed step, in simulation seconds, for movement that has to look smooth. */
+  /** The monorail as it runs now. Track shows as soon as the second station is down, also while the game is paused. */
+  rail(): Monorail {
+    this.sim.rail.refresh(this.map, this.exhibits, this.buildings);
+    return this.sim.rail;
+  }
+
   sinceLastStep(): number {
     return this.state.speed > 0 ? this.simAccumulator * this.state.speed : 0;
   }
@@ -2542,7 +2551,7 @@ export class GameStore {
     // 1. Animals (generous 30px hitbox centered on body)
     for (const a of this.animals) {
       if (a.insideOf) continue;
-      const dist = gapTo(a, -10);
+      const dist = gapTo(a, -10 - (a.alt ?? 0));
       if (dist <= Math.max(30, 26 * cam.zoom)) {
         scored.push({
           candidate: {
@@ -2642,7 +2651,7 @@ export class GameStore {
             candidate: {
               target: { kind: 'exhibit', exhibitId: ex.id },
               label: ex.name,
-              kindLabel: ex.isTank ? 'Tank' : 'Exhibit',
+              kindLabel: ex.isTank ? 'Tank' : ex.isAviary ? 'Aviary' : 'Exhibit',
             },
             score: 26, // behind direct animal/guest hits, selectable via cycle/quick-pick
           });
@@ -2724,7 +2733,7 @@ export class GameStore {
     if (!seg) return 0;
     const d = edge === 'n' ? [0, -1] : edge === 's' ? [0, 1] : edge === 'w' ? [-1, 0] : [1, 0];
     const level = Math.max(tile.tankLevel, this.map.getTile(tile.x + d[0], tile.y + d[1])?.tankLevel ?? 0);
-    return level > 0 ? level * ELEV_STEP + 5 : fenceHeightPx(FENCE_CATALOG[seg.fenceId as FenceId]?.heightPx ?? 20, seg);
+    return level > 0 ? level * ELEV_STEP + 5 : isAviaryFence(seg.fenceId) ? Math.min(34, fenceHeightPx(FENCE_CATALOG[seg.fenceId as FenceId].heightPx, seg)) : fenceHeightPx(FENCE_CATALOG[seg.fenceId as FenceId]?.heightPx ?? 20, seg);
   }
 
   /** What is known about the fence the player has tapped, and which sections a change would touch. */
@@ -2988,7 +2997,8 @@ export class GameStore {
     const home =
       chosen ??
       this.exhibits.find((e) => e.animalIds.some((id) => this.animals.find((a) => a.id === id)?.speciesId === tool.speciesId)) ??
-      this.exhibits.find((e) => e.animalIds.length === 0 && e.isTank === Boolean(cfg?.requiresTank));
+      this.exhibits.find((e) => e.animalIds.length === 0 && suitsKind(e, cfg) && e.isAviary === Boolean(cfg?.requiresAviary)) ??
+      this.exhibits.find((e) => e.animalIds.length === 0 && suitsKind(e, cfg));
     if (!home) return;
     const cx = home.tiles.reduce((n, t) => n + t.x, 0) / home.tiles.length;
     const cy = home.tiles.reduce((n, t) => n + t.y, 0) / home.tiles.length;
@@ -3072,7 +3082,9 @@ export class GameStore {
       if (!exhibit || tile.isLocked) {
         invalidReason = cfg.requiresTank
           ? 'Place marine animals inside a Salt Water Tank.'
-          : 'Place animals inside a fenced Exhibit.';
+          : cfg.requiresAviary
+            ? `${cfg.shortName} flies, so it needs an Aviary. Build one under Exhibits, Aviaries.`
+            : 'Place animals inside a fenced Exhibit.';
       } else if (cfg.requiresTank) {
         if (!exhibit.isTank) {
           invalidReason = `${cfg.shortName} needs a Salt Water Tank with Tank Walls.`;
@@ -3081,6 +3093,8 @@ export class GameStore {
         } else {
           valid = true;
         }
+      } else if (cfg.requiresAviary && !exhibit.isAviary) {
+        invalidReason = `${cfg.shortName} would fly away: it needs an Aviary, with a roof.`;
       } else if (isWater) {
         invalidReason = 'Tap dry land inside the exhibit.';
       } else {
@@ -3731,7 +3745,7 @@ export class GameStore {
         isTank: newlyCompletedExhibit.isTank,
       };
       this.notify(
-        `${newlyCompletedExhibit.isTank ? 'Marine Tank' : 'Exhibit'} completed (${newlyCompletedExhibit.tiles.length} tiles) with automatic ${newlyCompletedExhibit.isTank ? 'Ladder' : 'Exhibit Gate'}!`,
+        `${newlyCompletedExhibit.isTank ? 'Marine Tank' : newlyCompletedExhibit.isAviary ? 'Aviary' : 'Exhibit'} completed (${newlyCompletedExhibit.tiles.length} tiles) with automatic ${newlyCompletedExhibit.isTank ? 'Ladder' : 'Exhibit Gate'}!`,
         'success',
       );
     } else if (placed > 0 && removed > 0) {
@@ -3878,6 +3892,7 @@ export class GameStore {
       const speciesId = p.itemId as AnimalId;
       const cfg = ANIMAL_CATALOG[speciesId];
       const startsAsEgg = Boolean(cfg.hatchedFromEgg);
+      if (cfg.requiresTank) this.fillFor(cfg, tile?.exhibitId ?? null);
       this.spawnAnimal(
         speciesId,
         p.coord.x + 0.5,
@@ -4160,8 +4175,13 @@ export class GameStore {
       this.notify(`Move ${a.name} onto dry land.`, 'warning');
       return false;
     }
+    if (cfg.requiresAviary && !this.exhibits.find((e) => e.id === tile.exhibitId)?.isAviary) {
+      this.notify(`${a.name} would fly away there. Move it into an Aviary.`, 'warning');
+      return false;
+    }
     a.insideOf = undefined;
     a.bedtimeIn = undefined;
+    ground(a);
     a.x = coord.x + 0.5;
     a.y = coord.y + 0.5;
     a.targetX = a.x;
@@ -4315,6 +4335,22 @@ export class GameStore {
     this.state.hasUnsavedChanges = true;
     this.recomputeExhibitsWithFeedback();
     this.emit();
+  }
+
+  /** The first to move into a tank decides whether it holds fresh or salt water. */
+  private fillFor(cfg: (typeof ANIMAL_CATALOG)[string], exhibitId: string | null): void {
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    const wish = cfg.rawConfig.tank?.salinity;
+    if (!ex?.isTank || ex.animalIds.length > 0 || (wish !== 'fresh' && wish !== 'salt')) return;
+    const [from, to] = wish === 'fresh' ? (['salt_water', 'fresh_water'] as const) : (['fresh_water', 'salt_water'] as const);
+    let changed = 0;
+    for (const c of ex.tiles) {
+      const t = this.map.getTile(c.x, c.y);
+      if (t?.terrain !== from) continue;
+      t.terrain = to;
+      changed++;
+    }
+    if (changed > 0) this.notify(`Filled ${ex.name} with ${wish} water for ${cfg.shortName}.`, 'info');
   }
 
   manualRestorePower(exhibitId: string): void {
@@ -4611,7 +4647,7 @@ export class GameStore {
     const cfg = ANIMAL_CATALOG[a.speciesId];
     const targetEx =
       findHomeExhibit(a, this.exhibits, this.animals) ??
-      this.exhibits.find((e) => e.isTank === Boolean(cfg.requiresTank) && e.animalIds.length === 0);
+      this.exhibits.find((e) => suitsKind(e, cfg) && e.animalIds.length === 0);
     if (!targetEx || targetEx.tiles.length === 0) {
       this.notify(`${a.name} needs an empty exhibit, or one with other ${cfg.shortName}s.`, 'warning');
       return;

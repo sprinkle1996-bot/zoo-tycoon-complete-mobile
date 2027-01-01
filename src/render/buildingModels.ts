@@ -399,6 +399,40 @@ const BUILDERS: Record<string, (m: Model) => void> = {
     m.pair((s) => m.limb([18, 18 + s * 5, 9], [4, 18 + s * 5, 12], 0.9, 0.9, flat(WOOD)));
   },
 
+  monorail_station: (m) => {
+    const wall = plaster('#efe7d3');
+    const red = flat('#d8432f');
+    slab(m, 43, 65, '#c9c2b2');
+    // Hall under the platform
+    m.box([-4, -28, 1.5], [33, 62, 62], wall);
+    m.box([-4.5, -28.5, 1.5], [33.6, 62.5, 8], flat('#8d8577'));
+    m.box([33, -28, 48], [34.4, 62, 58], red);
+    for (const y of [-14, 8, 50]) { m.box([33, y - 6, 14], [34, y + 6, 40], flat('#8a8172')); m.box([33.2, y - 5, 15], [34.5, y + 5, 39], glass('#7fb4cc')); }
+    m.box([33, 20, 1.5], [34.6, 38, 40], flat('#5a6a74'));
+    m.box([33.4, 21.5, 1.5], [35.2, 28.6, 38], glass('#8fc4dc'));
+    m.box([33.4, 29.4, 1.5], [35.2, 36.5, 38], glass('#8fc4dc'));
+    m.slope(33, 44, 16, 42, 46, 42, 2, red);
+    // A round sign with a little train on it
+    m.ball([35, -3, 53], [1.4, 8.4, 8.4], flat('#ffffff'));
+    m.ball([35.8, -3, 53], [1.4, 7, 7], flat('#2f74c0'));
+    m.box([36.6, -7.5, 50], [38, 1.5, 55.5], flat('#ffffff'));
+    m.box([36.9, -6.6, 52.6], [38.3, 0.6, 54.4], flat('#243a4a'));
+    // Stairs up the side
+    for (let i = 0; i < 12; i++) m.box([40 - i * 3.9, -62, 1.5], [44 - i * 3.9, -34, 6 + i * 5.3], flat(i % 2 ? '#b9b2a2' : '#cbc4b4'));
+    m.pair((s) => m.limb([43, -48 + s * 13.4, 15], [-2, -48 + s * 13.4, 76], 0.9, 0.9, flat('#5a6a74')));
+    // Platform, with the track along its back edge
+    for (const y of [-56, 0, 56]) m.box([-30, y - 3, 0], [-15, y + 3, 56], flat('#b5afa2'));
+    m.box([-9, -33, 62], [40, 66, 70.5], flat('#a8a294'));
+    m.box([-9, -66, 62], [-3, 66, 70.5], flat('#a8a294'));
+    m.box([-8, -33, 70.5], [39, 65, 71], (x, y) => (((Math.floor(x / 7.5 + 50) + Math.floor(y / 7.5 + 50)) % 2) ? rgb('#ddd5c2') : rgb('#cfc6b1')));
+    m.box([-9.2, -66, 70.5], [-6, 66, 71.2], flat('#f2c83c'));
+    for (let y = -32; y <= 65; y += 9.7) m.limb([39, y, 70], [39, y, 82], 0.6, 0.6, flat('#5a6a74'));
+    m.limb([39, -33, 82], [39, 65, 82], 0.9, 0.9, red);
+    m.limb([39, 65, 82], [-2, 65, 82], 0.9, 0.9, red);
+    for (const y of [-12, 40]) { m.box([28, y - 9, 74.5], [34, y + 9, 76], boards('#a9764a', 2)); m.box([33, y - 9, 76], [34.4, y + 9, 82], boards('#a9764a', 2)); }
+    m.column([31, 15, 71], 4.6, 5, flat('#8a5a34'), 8);
+    m.ball([31, 15, 80], [5.4, 5.4, 4.6], leafy('#3a6a24', '#8fc04a'));
+  },
   reptile_house: (m) => {
     slab(m, 43, 65, '#c9b98f');
     m.box([-40, -60, 1.5], [14, 60, 32], plaster('#d2b178'));

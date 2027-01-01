@@ -12,11 +12,25 @@ const CHECK_SECONDS = ticksToSeconds(10);
 /** Checks that a faithful animal mourns before it takes another mate. */
 const MOURNING = 3;
 
-const FALLBACK: BreedingRow = [2, 1800, 1, 95, 0, 10, 70];
-export const breedingOf = (id: AnimalId): BreedingRow => BREEDING_VALUES[id] ?? FALLBACK;
+/** Kinds the 2001 game didn't have. Rare and costly ones are choosier and take longer, flocks have two young at a time. */
+const worked = new Map<AnimalId, BreedingRow>();
+function workOut(id: AnimalId): BreedingRow {
+  const cfg = ANIMAL_CATALOG[id];
+  if (!cfg) return [2, 1800, 1, 95, 0, 10, 70];
+  const herd = cfg.idealGroupMax;
+  const slow = cfg.minSpacePerAnimal >= 13;
+  return [cfg.cost >= 4500 ? 1 : 2, slow || cfg.requiresAviary || herd >= 20 ? 3240 : 1800, herd >= 10 ? 2 : 1, slow ? 96 : herd >= 10 ? 91 : 95, cfg.requiresAviary && herd <= 8 ? 1 : 0, Math.max(3, herd), cfg.guestAppeal >= 95 ? 80 : 70];
+}
+export function breedingOf(id: AnimalId): BreedingRow {
+  const known = BREEDING_VALUES[id] ?? worked.get(id);
+  if (known) return known;
+  const row = workOut(id);
+  worked.set(id, row);
+  return row;
+}
 
 /** Reptiles that lay eggs, besides the dinosaurs. Their eggs are a zookeeper's job. */
-const REPTILES: ReadonlySet<string> = new Set(['komodo_dragon', 'saltwater_crocodile']);
+const REPTILES: ReadonlySet<string> = new Set(['komodo_dragon', 'saltwater_crocodile', 'american_alligator', 'gharial', 'king_cobra', 'aldabra_giant_tortoise']);
 export const laysEggs = (id: AnimalId): boolean => Boolean(ANIMAL_CATALOG[id]?.hatchedFromEgg) || REPTILES.has(id);
 
 /** What the world pays for the first one ever born in the zoo. */
@@ -28,6 +42,11 @@ export const FIRST_BIRTH_GRANTS: Readonly<Partial<Record<AnimalId, number>>> = {
   black_leopard: 10000,
   great_white_shark: 25000,
   giant_panda: 50000,
+  ground_pangolin: 10000,
+  gharial: 10000,
+  hyacinth_macaw: 10000,
+  coelacanth: 25000,
+  blue_whale: 50000,
 };
 
 /**

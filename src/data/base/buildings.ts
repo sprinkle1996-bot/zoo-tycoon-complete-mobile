@@ -6,14 +6,14 @@ export interface BuildingConfig {
   shortName: string;
   cost: number;
   monthlyUpkeep: number;
-  serviceType: 'food' | 'drink' | 'gift' | 'restroom' | 'bench' | 'trash' | 'donation' | 'attraction' | 'compost' | 'decor';
+  serviceType: 'food' | 'drink' | 'gift' | 'restroom' | 'bench' | 'trash' | 'donation' | 'attraction' | 'compost' | 'decor' | 'transport';
   pricePerUse: number;
   needRestore: number;
   primaryColor: string;
   roofColor: string;
   description: string;
   /** Drawer it is listed in. */
-  category?: 'food' | 'services' | 'attractions' | 'decor';
+  category?: 'food' | 'services' | 'attractions' | 'transport' | 'decor';
   /** Tiles along the front, and tiles deep. One tile if left out. */
   footprint?: readonly [number, number];
   /** What a guest walks away with. */
