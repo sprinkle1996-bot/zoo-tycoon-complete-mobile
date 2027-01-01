@@ -8,6 +8,7 @@ import { isAviaryFence } from '../world/aviary';
 import { ground } from '../world/flight';
 import type { Monorail } from '../world/monorail';
 import { DAYS_PER_SECOND, FIRST_BIRTH_GRANTS, laysEggs } from '../world/breeding';
+import { herdsIn, offerFor, priceFor, saleOf, staysBecause } from '../world/trade';
 import { expandExhibit, planAllRound, planSide, sideOf, type ExpandPlan } from '../world/expandExhibit';
 import {
   carryOut,
@@ -191,6 +192,7 @@ function emptyLedger(): MonthlyLedger {
     admissions: 0,
     concessions: 0,
     gifts: 0,
+    sales: 0,
     animalUpkeep: 0,
     buildingUpkeep: 0,
     staffSalaries: 0,
@@ -1732,6 +1734,7 @@ export class GameStore {
       `Monthly report: net ${net >= 0 ? '+' : '-'}$${Math.abs(Math.round(net)).toLocaleString()} (Rating ${this.state.metrics.zooRating}%).`,
       'info',
     );
+    this.reportCrowds();
 
     const sc = this.state.scenario;
     if (sc.status === 'active' && sc.monthLimit !== null && sc.elapsedMonths >= sc.monthLimit) {
@@ -4659,18 +4662,57 @@ export class GameStore {
   }
 
   sellAnimal(animalId: string): void {
-    const idx = this.animals.findIndex((a) => a.id === animalId);
-    if (idx < 0) return;
-    const a = this.animals[idx];
-    const refund = Math.round((ANIMAL_CATALOG[a.speciesId]?.cost ?? 400) * 0.5);
-    this.animals.splice(idx, 1);
-    this.state.economy.cash += refund;
+    const a = this.animals.find((x) => x.id === animalId);
+    if (!a) return;
+    const sale = saleOf(a, this.exhibits.find((e) => e.id === a.exhibitId), this.animals, this.state.date);
+    this.letGo([a], sale.price);
     this.state.inspector = null;
     this.state.followTarget = null;
     this.state.overlapCandidates = [];
-    this.recomputeExhibits();
-    this.notify(`Sold ${a.name} (+$${refund.toLocaleString()})`, 'info');
+    this.notify(`Sold ${a.name}${sale.zoo ? ` to ${sale.zoo}` : ''} (+$${sale.price.toLocaleString()})`, 'info');
     this.emit();
+  }
+
+  /** Sells animals out of a crowded exhibit to the zoo that is buying their kind this month. */
+  sellToZoo(exhibitId: string, ids: readonly string[]): boolean {
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    const going = this.animals.filter((a) => a.exhibitId === exhibitId && ids.includes(a.id) && !a.isEscaped && !staysBecause(a));
+    if (!ex || going.length === 0) return false;
+    const species = going[0].speciesId;
+    if (going.some((a) => a.speciesId !== species) || !herdsIn(ex, this.animals).find((h) => h.speciesId === species)?.extra) return false;
+    const offer = offerFor(species, this.state.date);
+    const total = going.reduce((sum, a) => sum + priceFor(a, offer), 0);
+    this.letGo(going, total);
+    const who = going.length === 1 ? going[0].name : `${going.length} animals (${speciesName(species)})`;
+    const text = `${who} moved from ${ex.name} to ${offer.zoo}: +$${total.toLocaleString()}`;
+    this.pushMessage(text, 'info');
+    this.notify(text, 'success');
+    this.emit();
+    return true;
+  }
+
+  private letGo(going: readonly AnimalEntity[], price: number): void {
+    const gone = new Set(going.map((a) => a.id));
+    this.animals = this.animals.filter((a) => !gone.has(a.id));
+    const econ = this.state.economy;
+    econ.cash += price;
+    econ.currentMonthLedger.sales += price;
+    const { activeTool, followTarget } = this.state;
+    if (activeTool.kind === 'relocate_animal' && gone.has(activeTool.animalId)) this.state.activeTool = { kind: 'pan' };
+    if (followTarget?.kind === 'animal' && gone.has(followTarget.animalId)) this.state.followTarget = null;
+    this.state.hasUnsavedChanges = true;
+    this.recomputeExhibits();
+  }
+
+  /** At the start of a month, says where it has become too crowded. */
+  private reportCrowds(): void {
+    const crowded = this.exhibits
+      .map((ex) => ({ ex, herd: herdsIn(ex, this.animals)[0] }))
+      .filter((c) => c.herd?.extra)
+      .sort((a, b) => b.herd.extra - a.herd.extra);
+    for (const { ex, herd } of crowded.slice(0, 1)) {
+      this.pushMessage(`${ex.name} is crowded (${speciesName(herd.speciesId)}: ${herd.animals.length}, room for ${herd.room}). ${offerFor(herd.speciesId, this.state.date).zoo} is buying.`, 'info', { kind: 'exhibit', exhibitId: ex.id });
+    }
   }
 
   fireStaff(staffId: string): void {

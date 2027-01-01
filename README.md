@@ -36,6 +36,7 @@ This is an unofficial fan project. It is not made or endorsed by Microsoft, whic
 - **Exhibit goals** are worth a star each, alongside diet, play, breeding and keeper talks.
 - **Ten marine shows**, such as shark feeding, a diving bell, a cage dive, acrobatics and glowing jellies.
 - **Breeding** follows the chances, litter sizes and rests of the 2001 game, fitted to this game's calendar. Many prehistoric animals hatch from eggs.
+- **Selling to other zoos:** when a herd outgrows its exhibit, the exhibit's Animals page shows which zoo is buying that month, what it pays, and who can best be spared. Offers change monthly.
 - **Escapes** take long neglect, and you are warned first.
 
 ### Running the zoo
@@ -48,6 +49,7 @@ This is an unofficial fan project. It is not made or endorsed by Microsoft, whic
 - **Saves** stay on your device, with autosave and a file you can export and import. Zoos from older versions still load.
 
 ### Made for phones
+- **Search all menus** from the magnifying glass in any build menu. It finds animals, items, ground, paths, staff and buildings by name or kind, copes with small spelling mistakes, and knows everyday words such as toilet, big cat or tree.
 - Drag to move, pinch to zoom, and turn the map smoothly to any of four sides.
 - Plants, rocks and toys go down with one tap. Bigger jobs show a preview to confirm.
 - The layout follows the screen, including foldables that open and close mid-game.

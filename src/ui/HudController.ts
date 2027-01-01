@@ -64,11 +64,14 @@ import { BIOMES, biomeOfAnimal, biomesOf, type BiomeId } from '../data/biomes';
 import { BREEDING, careCost, DIETS, ENRICHMENT, exhibitGoals, HABITATS, mainSpecies, PERK_INFO, speciesName } from '../world/exhibitCare';
 import { ALL_ANIMALS as COMPLETE_ANIMALS } from '../data/animals';
 import { breedingNote } from '../world/breeding';
+import { herdsIn, offerFor, pickExtras, priceFor, saleOf, staysBecause, type Herd } from '../world/trade';
 import { SHOWS, showsFor, type ShowKind } from '../world/marineShows';
 import { REEF_GROUPS, reefGroup } from '../data/marineMania/reefScenery';
 import { ICONS, speedArrows } from './Icons';
+import { followKeyboard } from './keyboard';
 import { fenceShortfall, planHeight, planSwap, type FenceNeeds, type FencePlan } from '../world/fenceUpgrade';
 import { morphInto } from './morph';
+import { SEARCH_IDEAS, searchMenus, WALKING_BIRDS, type MenuKind } from './menuSearch';
 
 function escapeHtml(text: string): string {
   return text
@@ -90,8 +93,6 @@ function itemEffect(cfg: (typeof SCENERY_CATALOG)[string]): string {
   return cfg.biome;
 }
 
-/** Birds that keep to the ground, and so live in ordinary exhibits. */
-const WALKING_BIRDS: ReadonlySet<string> = new Set(['greater_flamingo', 'ostrich', 'emperor_penguin', 'african_penguin', 'emu', 'greater_rhea', 'southern_cassowary', 'secretary_bird', 'dodo', 'terror_bird']);
 const onRosterTab = (a: (typeof ALL_ANIMALS)[number], tab: string): boolean => (tab === 'sky' ? Boolean(a.requiresAviary) || WALKING_BIRDS.has(a.id) : a.sourcePack === tab);
 
 const SCENERY_KINDS = [
@@ -127,6 +128,7 @@ const DOCK_ITEMS: readonly { id: DockCategory; label: string; icon: string }[] =
 
 type StatIconKey = keyof typeof CLASSIC_STAT_ICONS;
 type InspectorTabId =
+  | 'herd'
   | 'items'
   | 'care'
   | 'status'
@@ -258,6 +260,12 @@ export class HudController {
   private showMessageList = false;
   private mapToolsOpen = false;
   private guideHidden = false;
+  /** The drawer that search was opened from, while it is open. */
+  private searchDock: DockCategory | null = null;
+  private searchQuery = '';
+  private searchShown = '';
+  /** Animals ticked for sale, by exhibit and kind, where the player has changed the suggestion. */
+  private salePicks = new Map<string, Set<string>>();
   private pressing = false;
   private renderQueued = false;
   private chosenTabs = '';
@@ -271,6 +279,8 @@ export class HudController {
   private modalTab: 'goals' | 'save' = 'goals';
   private dismissedResultModal = false;
   private inspectorTab: InspectorTabId = 'status';
+  /** Page to start on when the next exhibit panel opens. */
+  private openOnTab: InspectorTabId | null = null;
   private inspectorExpanded = false;
   private editingEntityName = false;
   private lastInspectorKey = '';
@@ -316,6 +326,7 @@ export class HudController {
       }, 2800);
     });
 
+    followKeyboard(this.root);
     this.root.addEventListener('click', this.onClick);
     this.root.addEventListener('input', this.onInput);
     this.root.addEventListener('keydown', this.onKeyDown);
@@ -357,6 +368,15 @@ export class HudController {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     const el = e.target as HTMLInputElement;
+    if (el?.id === 'menu-search-input' || el?.id === 'animal-search-input') {
+      if (e.key === 'Enter') el.blur();
+      else if (e.key === 'Escape' && el.id === 'menu-search-input') {
+        this.searchDock = null;
+        el.blur();
+        this.render(this.store.getState());
+      }
+      return;
+    }
     if (el && el.id === 'inspector-name-input') {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -416,6 +436,11 @@ export class HudController {
   private onInput = (e: Event): void => {
     const el = e.target as HTMLInputElement;
     if (!el) return;
+    if (el.id === 'menu-search-input') {
+      this.searchQuery = el.value;
+      this.render(this.store.getState());
+      return;
+    }
     if (el.id === 'animal-search-input') {
       this.suppressSliderRender = true;
       this.store.setAnimalSearchQuery(el.value);
@@ -507,6 +532,9 @@ export class HudController {
     if (html === this.lastHtml) return;
     morphInto(this.root, html);
     this.lastHtml = html;
+    const strip = document.getElementById('menu-search-strip');
+    if (strip && this.searchShown !== this.searchQuery) strip.scrollLeft = 0;
+    this.searchShown = this.searchQuery;
     // Bring a newly chosen tab or biome into view in its scrolling row
     const chosen = this.root.querySelectorAll<HTMLElement>('#scenery-biomes .active, #dock-drawer .zt-subtab.active');
     const now = [...chosen].map((el) => el.id).join();
@@ -545,10 +573,12 @@ export class HudController {
       if (state.inspector?.kind === 'animal') this.inspectorTab = 'status';
       else if (state.inspector?.kind === 'guest') this.inspectorTab = 'needs';
       else if (state.inspector?.kind === 'staff') this.inspectorTab = 'task';
-      else if (state.inspector?.kind === 'exhibit') this.inspectorTab = 'overview';
+      else if (state.inspector?.kind === 'exhibit') this.inspectorTab = this.openOnTab ?? 'overview';
       else this.inspectorTab = 'status';
+      this.openOnTab = null;
     }
 
+    if (this.searchDock && state.activeDock !== this.searchDock) this.searchDock = null;
     this.canvas.classList.toggle('tool-active', state.activeTool.kind !== 'pan');
     const autoShowModal = state.scenario.status !== 'active' && !this.dismissedResultModal;
 
@@ -839,6 +869,8 @@ export class HudController {
     if (state.metrics.guestCount >= 15 && !staff.some((s) => s.role === 'maintenance')) {
       return { text: 'Litter is piling up. Hire a maintenance worker.', button: 'Staff', step: 'staff' };
     }
+    const crowded = exhibits.find((e) => herdsIn(e, animals)[0]?.extra >= 2);
+    if (crowded) return { text: `${crowded.name} is too crowded. Other zoos would take some.`, button: 'Sell extras', step: 'herd', id: crowded.id };
     const poor = exhibits.filter((e) => e.animalIds.length > 0).sort((a, b) => a.overallSuitability - b.overallSuitability)[0];
     if (poor && poor.overallSuitability < 60) {
       return { text: `${poor.name} doesn't suit its animals yet.`, button: 'See why', step: 'exhibit', id: poor.id };
@@ -1076,23 +1108,10 @@ export class HudController {
 
   private renderSceneryGroup(label: string, items: (typeof ALL_SCENERY)[number][]): string {
     if (items.length === 0) return '';
-    const tool = this.store.getState().activeTool;
     const size = (s: (typeof items)[number]) => (s.footprint ? s.footprint[0] * s.footprint[1] : 1);
     const cards = [...items]
       .sort((a, b) => size(a) - size(b) || a.cost - b.cost)
-      .map((s) => {
-        const active = tool.kind === 'scenery' && tool.sceneryId === s.id;
-        const sub = s.kind === 'shelter' ? `Sleeps ${s.capacity ?? 2}` : s.perk ? PERK_SHORT[s.perk] : s.kind === 'toy' ? 'Fun +' : '';
-        return `
-          <button type="button" id="scenery-${s.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-scenery" data-scenery="${s.id}">
-            <span class="zt-sprite-frame"><img src="${this.sprites.getSceneryThumbUrl(s.id)}" alt="" class="zt-sprite-thumb" /></span>
-            <span class="zt-swatch-name">${s.shortName}</span>
-            ${sub ? `<span class="zt-swatch-sub">${sub}</span>` : ''}
-            ${s.footprint ? `<span class="zt-size-corner">${s.footprint[0]}×${s.footprint[1]}</span>` : ''}
-            <span class="zt-swatch-cost">$${s.cost}</span>
-          </button>
-        `;
-      })
+      .map((s) => this.sceneryCard(s))
       .join('');
     return `<div class="zt-strip-label" role="presentation"><span>${label}</span><b>${items.length}</b></div>${cards}`;
   }
@@ -1315,6 +1334,73 @@ export class HudController {
         }
       </div>
     `;
+  }
+
+  private renderCrowdRow(ex: ExhibitInfo): string {
+    const herd = herdsIn(ex, this.store.animals)[0];
+    if (!herd?.extra) return '';
+    return `
+      <div class="zt-height-row" id="crowd-row">
+        <div class="zt-height-text"><strong>Too many animals</strong><span class="zt-fence-bad">${escapeHtml(speciesName(herd.speciesId))}: ${herd.animals.length} here, room for ${herd.room}</span></div>
+        <button type="button" id="btn-open-herd" class="zt-action-btn zt-fence-open" data-action="set-inspector-tab" data-tab="herd">Sell extras</button>
+      </div>
+    `;
+  }
+
+  /** Ticked animals of a herd: the player's choice, or those that can best be spared. */
+  private salePick(ex: ExhibitInfo, herd: Herd): Set<string> {
+    return this.salePicks.get(`${ex.id}:${herd.speciesId}`) ?? new Set(pickExtras(herd));
+  }
+
+  /** Who lives here, and for a herd that has grown too big, which other zoo would like some of them. */
+  private renderHerds(state: GameState, ex: ExhibitInfo): string {
+    const herds = herdsIn(ex, this.store.animals);
+    if (herds.length === 0) return '<p class="zt-care-note">Nobody lives here yet.</p>';
+    return herds
+      .map((herd) => {
+        const cfg = ANIMAL_CATALOG[herd.speciesId];
+        const offer = herd.extra ? offerFor(herd.speciesId, state.date) : null;
+        const picks = offer ? this.salePick(ex, herd) : new Set<string>();
+        const going = herd.animals.filter((a) => picks.has(a.id) && !staysBecause(a));
+        const total = offer ? going.reduce((sum, a) => sum + priceFor(a, offer), 0) : 0;
+        const why =
+          herd.room < herd.herd ? 'A bigger exhibit would help too.' : `They like groups of up to ${herd.herd}.`;
+        const rows = [...herd.animals]
+          .sort((a, b) => Number(picks.has(b.id)) - Number(picks.has(a.id)) || Number(a.isBaby || a.isEgg) - Number(b.isBaby || b.isEgg) || a.name.localeCompare(b.name))
+          .map((a) => {
+            const stays = staysBecause(a);
+            const mate = a.mateId ? herd.animals.find((b) => b.id === a.mateId) : undefined;
+            const about = [a.sex === 'M' ? '♂ Male' : '♀ Female', a.isEgg ? 'egg' : a.isBaby ? 'young' : 'adult', mate ? `paired with ${escapeHtml(mate.name)}` : ''].filter(Boolean).join(' · ');
+            const on = picks.has(a.id) && !stays;
+            return `
+              <div class="zt-item-row" id="herd-${a.id}">
+                <button type="button" id="herd-see-${a.id}" class="zt-item-name" data-action="inspect-animal" data-id="${a.id}"><span>${escapeHtml(a.name)}<small>${about}${stays && offer ? ` · ${stays}` : ''}</small></span></button>
+                ${
+                  offer
+                    ? `<button type="button" id="herd-pick-${a.id}" class="zt-item-btn zt-sale-tick ${on ? 'on' : ''}" data-action="pick-for-sale" data-id="${a.id}" data-exhibit="${ex.id}" ${stays ? 'disabled' : ''} role="checkbox" aria-checked="${on}" aria-label="Sell ${escapeHtml(a.name)}"><i>${on ? '✓' : ''}</i>${stays ? '–' : `$${priceFor(a, offer).toLocaleString()}`}</button>`
+                    : ''
+                }
+              </div>
+            `;
+          })
+          .join('');
+        return `
+          <section class="zt-herd" id="herd-of-${herd.speciesId}">
+            <div class="zt-herd-head">
+              <img src="${this.sprites.getAnimalThumbUrl(herd.speciesId)}" alt="" />
+              <div><strong>${escapeHtml(cfg.name)}</strong><span class="${offer ? 'zt-fence-bad' : ''}">${herd.animals.length} here, room for ${herd.room}${offer ? ` · ${herd.extra} too many` : ''}</span></div>
+            </div>
+            ${
+              offer
+                ? `<button type="button" id="btn-sell-herd-${herd.speciesId}" class="zt-action-btn zt-sell-herd" data-action="sell-to-zoo" data-exhibit="${ex.id}" data-species="${herd.speciesId}" data-ids="${going.map((a) => a.id).join(',')}" ${going.length ? '' : 'disabled'}>${going.length ? `Sell ${going.length} to ${offer.zoo} · +$${total.toLocaleString()}` : 'Tick who should go'}</button>
+                  <p class="zt-care-note"><b>${offer.zoo}</b> is buying this month. Those ticked can best be spared; tap a price to change that. ${why}</p>`
+                : ''
+            }
+            <div class="zt-item-list">${rows}</div>
+          </section>
+        `;
+      })
+      .join('') + (herds.some((h) => h.extra) ? '' : '<p class="zt-care-note">There is room for everyone. When a herd outgrows its exhibit, other zoos make an offer here.</p>');
   }
 
   /** How an exhibit's size suits the animals in it. */
@@ -1694,6 +1780,7 @@ export class HudController {
             ? 'warn'
             : '';
 
+      const sale = saleOf(a, exhibit ?? undefined, this.store.animals, state.date);
       const compatibleNames = cfg.compatibleWith
         .filter((sid) => sid !== a.speciesId)
         .map((sid) => ANIMAL_CATALOG[sid]?.shortName)
@@ -1745,7 +1832,7 @@ export class HudController {
                 ${a.isEscaped ? `<button type="button" class="zt-action-btn" data-action="recapture-animal" data-id="${a.id}">Recapture</button>` : ''}
                 <button type="button" id="btn-move-animal" class="zt-action-btn secondary" data-action="relocate-animal" data-id="${a.id}">${ICONS.move} Pick Up / Move</button>
                 <button type="button" id="btn-release-wild" class="zt-action-btn secondary" data-action="release-animal" data-id="${a.id}">Release to Wild</button>
-                <button type="button" id="btn-sell-animal" class="zt-action-btn danger" data-action="sell-animal" data-id="${a.id}">Sell (+$${Math.round(cfg.cost * 0.5)})</button>
+                <button type="button" id="btn-sell-animal" class="zt-action-btn danger" data-action="sell-animal" data-id="${a.id}">${sale.zoo ? `Sell to ${sale.zoo}` : 'Sell'} (+$${sale.price.toLocaleString()})</button>
               </div>
             `
             : `
@@ -2063,7 +2150,7 @@ export class HudController {
             ];
 
       const tab =
-        this.inspectorTab === 'breakdown' || this.inspectorTab === 'items' || this.inspectorTab === 'care'
+        this.inspectorTab === 'breakdown' || this.inspectorTab === 'items' || this.inspectorTab === 'care' || this.inspectorTab === 'herd'
           ? this.inspectorTab
           : 'overview';
 
@@ -2217,6 +2304,8 @@ export class HudController {
             }
           </div>
         `;
+      } else if (tab === 'herd') {
+        bodyHtml = this.renderHerds(state, ex);
       } else if (tab === 'items') {
         bodyHtml = this.renderExhibitItems(ex);
       } else if (tab === 'care') {
@@ -2248,6 +2337,7 @@ export class HudController {
             ${ex.hasGrandstand ? `<span class="zt-badge" style="background:#dff0fa;color:#14567a;">Show Rating ${ex.showRating}%</span>` : ''}
           </div>
           ${fenceRow.good ? '' : fenceRow.html}
+          ${this.renderCrowdRow(ex)}
           ${ex.isTank ? this.renderExhibitHeightStepper(ex, primaryCfg?.minWaterDepth) : ''}
           ${this.renderShows(ex)}
           ${this.renderExhibitStars(ex)}
@@ -2287,6 +2377,7 @@ export class HudController {
           </div>
           <div class="zt-inspector-tabs" role="tablist">
             <button type="button" class="zt-inspector-tab ${tab === 'overview' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="overview">Overview</button>
+            <button type="button" id="extab-herd" class="zt-inspector-tab ${tab === 'herd' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="herd">Animals</button>
             <button type="button" id="extab-items" class="zt-inspector-tab ${tab === 'items' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="items">Items</button>
             <button type="button" id="extab-care" class="zt-inspector-tab ${tab === 'care' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="care">Care</button>
             <button type="button" class="zt-inspector-tab ${tab === 'breakdown' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="breakdown">Details</button>
@@ -2483,9 +2574,92 @@ export class HudController {
     `;
   }
 
+  private searchButton(): string {
+    return `<button type="button" id="btn-menu-search" class="zt-drawer-search" data-action="open-menu-search" aria-label="Search all menus">${ICONS.search}<span>Search</span></button>`;
+  }
+
+  private drawerButtons(): string {
+    return `<div class="zt-drawer-header-right">${this.searchButton()}<button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button></div>`;
+  }
+
+  private menuCard(state: GameState, kind: MenuKind, id: string): string {
+    switch (kind) {
+      case 'animal':
+        return this.animalCard(state, ANIMAL_CATALOG[id as AnimalId]);
+      case 'terrain':
+        return this.terrainCard(state, TERRAIN_MAP[id as keyof typeof TERRAIN_MAP]);
+      case 'path':
+        return this.pathCard(state, PATH_MAP[id as keyof typeof PATH_MAP]);
+      case 'elevation':
+        return this.elevationCard(state, ELEVATION_TOOLS.find((t) => t.id === id)!);
+      case 'fence':
+        return this.fenceCard(state, FENCE_CATALOG[id as FenceId]);
+      case 'scenery':
+        return this.sceneryCard(SCENERY_CATALOG[id as SceneryId]);
+      case 'staff':
+        return this.staffCard(state, STAFF_CATALOG[id as StaffRole]);
+      case 'building':
+        return this.buildingCard(state, BUILDING_CATALOG[id as BuildingId]);
+      case 'land':
+        return `
+          <button type="button" id="search-land" class="zt-swatch-card" data-action="set-construction-tab" data-tab="land">
+            <span class="zt-swatch-icon">${ICONS.raise}</span>
+            <span class="zt-swatch-name">Buy Land</span>
+            <span class="zt-swatch-sub">Opens page</span>
+          </button>
+        `;
+    }
+  }
+
+  /** One box that finds anything on the build menus, whichever tab it is kept on. */
+  private renderSearchDrawer(state: GameState): string {
+    const q = this.searchQuery.trim();
+    const found = searchMenus(q, state.enabledPacks);
+    const body = !q
+      ? `<div class="zt-search-ideas" id="menu-search-ideas">
+          <p class="zt-biome-note">Type a name or a kind, or try one of these:</p>
+          <div class="zt-biome-pills">${SEARCH_IDEAS.map((w) => `<button type="button" id="idea-${w.replace(' ', '-')}" class="zt-biome-pill" data-action="menu-search-for" data-word="${w}">${w}</button>`).join('')}</div>
+        </div>`
+      : found.count === 0
+        ? `<div class="zt-phase-banner" id="menu-search-none">Nothing matches “${escapeHtml(q)}”. Try a shorter word, or a kind such as tree, fence or bird.</div>`
+        : `${found.guessed ? `<p class="zt-biome-note" id="menu-search-guess">Nothing matches “${escapeHtml(q)}”. Did you mean:</p>` : ''}
+          <div class="zt-palette-strip" id="menu-search-strip" role="listbox" aria-label="Search results">
+            ${found.groups
+              .map(
+                (g, i) =>
+                  `<div class="zt-strip-label" id="found-${i}" role="presentation"><span>${g.label.replace('&', '&amp;')}</span><b>${g.items.length}</b></div>${g.items.map((item) => this.menuCard(state, item.kind, item.id)).join('')}`,
+              )
+              .join('')}
+          </div>`;
+    return `
+      <div class="zt-drawer zt-search-drawer" id="dock-drawer">
+        <div class="zt-drawer-header" id="menu-search-bar">
+          <div class="zt-menu-search">
+            ${ICONS.search}
+            <input type="search" id="menu-search-input" placeholder="Search all menus" value="${escapeHtml(this.searchQuery)}" maxlength="40"
+              autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search all menus" />
+            <span class="sr-only" role="status">${q ? `${found.count} found` : ''}</span>
+            ${this.searchQuery ? `<button type="button" id="btn-menu-search-clear" class="zt-menu-search-clear" data-action="clear-menu-search" aria-label="Clear search">${ICONS.close}</button>` : ''}
+          </div>
+          <button type="button" id="btn-menu-search-cancel" class="zt-subtab" data-action="close-menu-search">Cancel</button>
+        </div>
+        ${body}
+      </div>
+    `;
+  }
+
+  private openSearch(query: string): void {
+    this.searchDock = this.store.getState().activeDock;
+    this.searchQuery = query;
+    this.render(this.store.getState());
+    // Phones only bring the keyboard up if this happens during the tap itself
+    document.getElementById('menu-search-input')?.focus();
+  }
+
   private renderDockDrawer(state: GameState): string {
     const dock = state.activeDock;
     if (!dock) return '';
+    if (this.searchDock) return this.renderSearchDrawer(state);
 
     if (dock === 'construction') {
       const sub = state.constructionTab;
@@ -2518,19 +2692,7 @@ export class HudController {
           <div class="zt-palette-strip" role="listbox" aria-label="Terrain Brushes">
             ${TERRAIN_GROUPS.map((g) => {
               const list = TERRAIN_LIST.filter((t) => t.category === g.id);
-              return `<div class="zt-strip-label" role="presentation"><span>${g.label}</span><b>${list.length}</b></div>${list.map((t) => {
-              const active =
-                state.activeTool.kind === 'terrain' && state.activeTool.terrain === t.id;
-              const thumb = this.sprites.getTerrainThumbUrl(t.id);
-              return `
-                <button type="button" id="terrain-${t.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-terrain" data-terrain="${t.id}">
-                  <span class="zt-sprite-frame tile"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
-                  <span class="zt-swatch-name">${t.shortName}</span>
-                  ${t.countsAs ? `<span class="zt-swatch-sub">Like ${TERRAIN_MAP[t.countsAs].shortName.replace('H2O', 'water')}</span>` : ''}
-                  <span class="zt-swatch-cost">$${t.cost}</span>
-                </button>
-              `;
-            }).join('')}`;
+              return `<div class="zt-strip-label" role="presentation"><span>${g.label}</span><b>${list.length}</b></div>${list.map((t) => this.terrainCard(state, t)).join('')}`;
             }).join('')}
           </div>
         `;
@@ -2539,17 +2701,7 @@ export class HudController {
           <div class="zt-palette-strip" role="listbox" aria-label="Path Styles">
             ${PATH_GROUPS.map((g) => {
               const list = PATH_LIST.filter((p) => p.group === g.id);
-              return `<div class="zt-strip-label" role="presentation"><span>${g.label}</span><b>${list.length}</b></div>${list.map((p) => {
-              const active = state.activeTool.kind === 'path' && state.activeTool.path === p.id;
-              const thumb = this.sprites.getPathThumbUrl(p.id);
-              return `
-                <button type="button" id="path-${p.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-path" data-path="${p.id}">
-                  <span class="zt-sprite-frame tile"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
-                  <span class="zt-swatch-name">${p.shortName}</span>
-                  <span class="zt-swatch-cost">$${p.cost}</span>
-                </button>
-              `;
-            }).join('')}`;
+              return `<div class="zt-strip-label" role="presentation"><span>${g.label}</span><b>${list.length}</b></div>${list.map((p) => this.pathCard(state, p)).join('')}`;
             }).join('')}
           </div>
         `;
@@ -2566,19 +2718,7 @@ export class HudController {
         content = `
           ${brushBar}
           <div class="zt-palette-strip" role="listbox" aria-label="Elevation Tools">
-            ${ELEVATION_TOOLS
-              .map((a) => {
-                const active =
-                  state.activeTool.kind === 'elevation' && state.activeTool.action === a.id;
-                return `
-                  <button type="button" id="elev-${a.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-elevation" data-elev="${a.id}">
-                    <span class="zt-swatch-icon">${a.icon}</span>
-                    <span class="zt-swatch-name">${a.name}</span>
-                    <span class="zt-swatch-cost">$15</span>
-                  </button>
-                `;
-              })
-              .join('')}
+            ${ELEVATION_TOOLS.map((a) => this.elevationCard(state, a)).join('')}
           </div>
         `;
       }
@@ -2592,7 +2732,7 @@ export class HudController {
               <button type="button" id="subtab-elevation" class="zt-subtab ${sub === 'elevation' ? 'active' : ''}" data-action="set-construction-tab" data-tab="elevation">Elevation</button>
               <button type="button" id="subtab-land" class="zt-subtab ${sub === 'land' ? 'active' : ''}" data-action="set-construction-tab" data-tab="land">Land</button>
             </div>
-            <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
+            ${this.drawerButtons()}
           </div>
           ${content}
         </div>
@@ -2670,6 +2810,7 @@ export class HudController {
                 <button type="button" id="btn-adopt-male" class="zt-sex-btn male ${state.adoptSex === 'M' ? 'active' : ''}" data-action="set-adopt-sex" data-sex="M" title="Adopt Male">♂</button>
                 <button type="button" id="btn-adopt-female" class="zt-sex-btn female ${state.adoptSex === 'F' ? 'active' : ''}" data-action="set-adopt-sex" data-sex="F" title="Adopt Female">♀</button>
               </div>
+              ${this.searchButton()}
               <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
             </div>
           </div>
@@ -2737,20 +2878,7 @@ export class HudController {
         content = `
           ${presetBar}
           <div class="zt-palette-strip" role="listbox" aria-label="Land & Electrified Fences">
-            ${landFences
-              .map((f) => {
-                const active = state.activeTool.kind === 'fence' && state.activeTool.fenceId === f.id;
-                const thumb = this.sprites.getFenceThumbUrl(f.id);
-                return `
-                  <button type="button" id="fence-${f.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-fence" data-fence="${f.id}">
-                    <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
-                    <span class="zt-swatch-name">${f.shortName}</span>
-                    ${f.isGate ? `<span class="zt-swatch-sub">Move / Place</span>` : ''}
-                    <span class="zt-swatch-cost">$${f.cost}</span>
-                  </button>
-                `;
-              })
-              .join('')}
+            ${landFences.map((f) => this.fenceCard(state, f)).join('')}
           </div>
         `;
       } else if (sub === 'tanks') {
@@ -2759,20 +2887,7 @@ export class HudController {
         content = `
           ${presetBar}
           <div class="zt-palette-strip" role="listbox" aria-label="Marine Mania Tanks & Props">
-            ${tankWalls
-              .map((f) => {
-                const active = state.activeTool.kind === 'fence' && state.activeTool.fenceId === f.id;
-                const thumb = this.sprites.getFenceThumbUrl(f.id);
-                return `
-                  <button type="button" id="fence-${f.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-fence" data-fence="${f.id}">
-                    <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
-                    <span class="zt-swatch-name">${f.shortName}</span>
-                    ${f.isGate ? `<span class="zt-swatch-sub">Move / Place</span>` : ''}
-                    <span class="zt-swatch-cost">$${f.cost}</span>
-                  </button>
-                `;
-              })
-              .join('')}
+            ${tankWalls.map((f) => this.fenceCard(state, f)).join('')}
             ${this.reefGroups(marineItems).map((g) => this.renderSceneryGroup(g.label, g.items)).join('')}
           </div>
         `;
@@ -2782,16 +2897,7 @@ export class HudController {
           ${presetBar}
           <p class="zt-biome-note">Birds and pterosaurs live in here. Pick a wall, tap the map, and the see-through roof goes on by itself.</p>
           <div class="zt-palette-strip" role="listbox" aria-label="Aviaries and things to put in them">
-            ${walls
-              .map((f) => `
-                  <button type="button" id="fence-${f.id}" class="zt-swatch-card ${state.activeTool.kind === 'fence' && state.activeTool.fenceId === f.id ? 'active' : ''}" data-action="select-fence" data-fence="${f.id}">
-                    <span class="zt-sprite-frame"><img src="${this.sprites.getFenceThumbUrl(f.id)}" alt="" class="zt-sprite-thumb" /></span>
-                    <span class="zt-swatch-name">${f.shortName}</span>
-                    <span class="zt-swatch-sub">Strength ${f.strength}</span>
-                    <span class="zt-swatch-cost">$${f.cost}</span>
-                  </button>
-                `)
-              .join('')}
+            ${walls.map((f) => this.fenceCard(state, f)).join('')}
             ${this.renderSceneryGroup('Perches, nests and feeders', [...AVIARY_SCENERY])}
           </div>
         `;
@@ -2852,7 +2958,7 @@ export class HudController {
               <button type="button" id="exsub-toys" class="zt-subtab ${sub === 'toys' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="toys">Toys</button>
               <button type="button" id="exsub-care" class="zt-subtab ${sub === 'care' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="care">Care</button>
             </div>
-            <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
+            ${this.drawerButtons()}
           </div>
           ${content}
         </div>
@@ -2867,26 +2973,10 @@ export class HudController {
             <strong style="font-family:var(--zt-font-display);font-size:15px;color:var(--zt-text-gold);">
               Zoo Staff (${state.metrics.staffCount} active)
             </strong>
-            <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
+            ${this.drawerButtons()}
           </div>
           <div class="zt-palette-strip" role="listbox" aria-label="Zoo Staff">
-            ${staffList
-              .map((s) => {
-                const active = state.activeTool.kind === 'staff' && state.activeTool.role === s.role;
-                const hired = this.store.staff.filter((m) => m.role === s.role).length;
-                const thumb = this.sprites.getStaffThumbUrl(s.role);
-                return `
-                  <button type="button" id="staff-${s.role}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-staff" data-role="${s.role}">
-                    <span class="zt-sprite-frame">
-                      <img src="${thumb}" alt="" class="zt-sprite-thumb" />
-                      ${hired > 0 ? `<span class="zt-count-pip">${hired}</span>` : ''}
-                    </span>
-                    <span class="zt-swatch-name">${s.shortName}</span>
-                    <span class="zt-swatch-cost">$${s.hireCost} ($${s.monthlySalary}/m)</span>
-                  </button>
-                `;
-              })
-              .join('')}
+            ${staffList.map((s) => this.staffCard(state, s)).join('')}
           </div>
         </div>
       `;
@@ -2904,28 +2994,11 @@ export class HudController {
                   `<button type="button" id="bldtab-${t.id}" class="zt-subtab ${tab === t.id ? 'active' : ''}" data-action="set-building-tab" data-tab="${t.id}">${t.label}</button>`,
               ).join('')}
             </div>
-            <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
+            ${this.drawerButtons()}
           </div>
           ${tab === 'transport' ? `<p class="zt-biome-note">${this.railNote()}</p>` : ''}
           <div class="zt-palette-strip" role="listbox" aria-label="Guest Buildings">
-            ${buildingList
-              .map((b) => {
-                const active =
-                  state.activeTool.kind === 'building' && state.activeTool.buildingId === b.id;
-                const thumb = this.sprites.getBuildingThumbUrl(b.id);
-                const open = this.store.isBuildingUnlocked(b.id);
-                const size = b.footprint ? `${b.footprint[0]}×${b.footprint[1]}` : '';
-                const note = !open ? 'Needs research' : tab === 'decor' && b.beauty ? `Beauty +${b.beauty}${size ? ` · ${size}` : ''}` : size;
-                return `
-                  <button type="button" id="bldg-${b.id}" class="zt-swatch-card ${active ? 'active' : ''} ${open ? '' : 'locked'}" ${open ? '' : 'aria-disabled="true"'} data-action="select-building" data-building="${b.id}">
-                    <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
-                    <span class="zt-swatch-name">${b.shortName}</span>
-                    ${note ? `<span class="zt-swatch-sub">${note}</span>` : ''}
-                    <span class="zt-swatch-cost">${open ? '' : `${ICONS.lock} `}$${b.cost.toLocaleString()}</span>
-                  </button>
-                `;
-              })
-              .join('')}
+            ${buildingList.map((b) => this.buildingCard(state, b)).join('')}
           </div>
         </div>
       `;
@@ -3002,8 +3075,8 @@ export class HudController {
     if (this.overviewTab === 'finances') {
       const cur = e.currentMonthLedger;
       const prev = e.lastMonthLedger;
-      const curInc = cur.admissions + cur.concessions + cur.gifts;
-      const prevInc = prev.admissions + prev.concessions + prev.gifts;
+      const curInc = cur.admissions + cur.concessions + cur.gifts + cur.sales;
+      const prevInc = prev.admissions + prev.concessions + prev.gifts + prev.sales;
 
       const curAnimUpkeep = this.store.animals.reduce(
         (acc, a) => acc + (ANIMAL_CATALOG[a.speciesId]?.monthlyUpkeep ?? 80),
@@ -3075,6 +3148,7 @@ export class HudController {
               <tr><td>Admissions</td><td class="pos">${fmt(cur.admissions)}</td><td class="pos">${fmt(prev.admissions)}</td></tr>
               <tr><td>Food &amp; Drinks</td><td class="pos">${fmt(cur.concessions)}</td><td class="pos">${fmt(prev.concessions)}</td></tr>
               <tr><td>Souvenirs &amp; Gifts</td><td class="pos">${fmt(cur.gifts)}</td><td class="pos">${fmt(prev.gifts)}</td></tr>
+              <tr><td>Animals Sold</td><td class="pos">${fmt(cur.sales)}</td><td class="pos">${fmt(prev.sales)}</td></tr>
               <tr class="subtotal"><td>Total Income</td><td class="pos">${fmt(curInc)}</td><td class="pos">${fmt(prevInc)}</td></tr>
               <tr><td>Animal Upkeep (est.)</td><td class="neg">-${fmt(curAnimUpkeep)}</td><td class="neg">-${fmt(prev.animalUpkeep)}</td></tr>
               <tr><td>Building Upkeep (est.)</td><td class="neg">-${fmt(curBldgUpkeep)}</td><td class="neg">-${fmt(prev.buildingUpkeep)}</td></tr>
@@ -3717,6 +3791,8 @@ export class HudController {
 
     const action = target.dataset.action;
     if (!action) return;
+    // Picking something puts the keyboard away
+    if (action.startsWith('select-') && document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
 
     if (action === 'close-objectives-backdrop') {
       if (e.target === target) {
@@ -4020,7 +4096,10 @@ export class HudController {
       case 'guide-go': {
         const step = target.dataset.step;
         if (step === 'fences') this.store.setExhibitTab('fences');
-        else if (step === 'exhibit') this.store.setInspector({ kind: 'exhibit', exhibitId: target.dataset.id ?? '' });
+        else if (step === 'herd') {
+          this.openOnTab = 'herd';
+          this.store.setInspector({ kind: 'exhibit', exhibitId: target.dataset.id ?? '' });
+        } else if (step === 'exhibit') this.store.setInspector({ kind: 'exhibit', exhibitId: target.dataset.id ?? '' });
         else this.store.setActiveDock(step as DockCategory);
         break;
       }
@@ -4064,13 +4143,38 @@ export class HudController {
       case 'center-home':
         this.store.centerOnEntrance();
         break;
+      case 'open-menu-search':
+        this.openSearch('');
+        break;
+      case 'search-everywhere':
+        this.openSearch(this.store.getState().animalSearchQuery);
+        break;
+      case 'menu-search-for':
+        this.searchQuery = target.dataset.word ?? '';
+        (document.activeElement as HTMLElement | null)?.blur();
+        this.render(this.store.getState());
+        break;
+      case 'clear-menu-search': {
+        this.searchQuery = '';
+        const box = document.getElementById('menu-search-input') as HTMLInputElement | null;
+        if (box) box.value = '';
+        this.render(this.store.getState());
+        box?.focus();
+        break;
+      }
+      case 'close-menu-search':
+        this.searchDock = null;
+        this.render(this.store.getState());
+        break;
       case 'select-dock':
+        this.searchDock = null;
         this.store.setActiveDock(target.dataset.dock as DockCategory);
         break;
       case 'collapse-dock':
         this.store.setActiveDock(null);
         break;
       case 'set-construction-tab':
+        this.searchDock = null;
         this.store.setConstructionTab(target.dataset.tab as 'terrain' | 'paths' | 'elevation');
         break;
       case 'set-building-tab':
@@ -4340,6 +4444,24 @@ export class HudController {
       case 'recapture-animal':
         this.store.recaptureAnimal(target.dataset.id!);
         break;
+      case 'pick-for-sale': {
+        const ex = this.store.exhibits.find((e) => e.id === target.dataset.exhibit);
+        const id = target.dataset.id!;
+        const herd = ex && herdsIn(ex, this.store.animals).find((h) => h.animals.some((a) => a.id === id));
+        if (!ex || !herd) break;
+        const picks = new Set(this.salePick(ex, herd));
+        if (!picks.delete(id)) picks.add(id);
+        this.salePicks.set(`${ex.id}:${herd.speciesId}`, picks);
+        this.render(this.store.getState());
+        break;
+      }
+      case 'sell-to-zoo':
+        if (this.store.sellToZoo(target.dataset.exhibit!, (target.dataset.ids ?? '').split(','))) {
+          this.salePicks.delete(`${target.dataset.exhibit}:${target.dataset.species}`);
+          this.sound.playPlace();
+          this.render(this.store.getState());
+        }
+        break;
       case 'sell-animal':
         this.store.sellAnimal(target.dataset.id!);
         break;
@@ -4370,6 +4492,170 @@ export class HudController {
         break;
     }
   };
+
+  private terrainCard(state: GameState, t: (typeof TERRAIN_LIST)[number]): string {
+    const active =
+      state.activeTool.kind === 'terrain' && state.activeTool.terrain === t.id;
+    const thumb = this.sprites.getTerrainThumbUrl(t.id);
+    return `
+      <button type="button" id="terrain-${t.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-terrain" data-terrain="${t.id}">
+        <span class="zt-sprite-frame tile"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
+        <span class="zt-swatch-name">${t.shortName}</span>
+        ${t.countsAs ? `<span class="zt-swatch-sub">Like ${TERRAIN_MAP[t.countsAs].shortName.replace('H2O', 'water')}</span>` : ''}
+        <span class="zt-swatch-cost">$${t.cost}</span>
+      </button>
+    `;
+  }
+
+  private pathCard(state: GameState, p: (typeof PATH_LIST)[number]): string {
+    const active = state.activeTool.kind === 'path' && state.activeTool.path === p.id;
+    const thumb = this.sprites.getPathThumbUrl(p.id);
+    return `
+      <button type="button" id="path-${p.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-path" data-path="${p.id}">
+        <span class="zt-sprite-frame tile"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
+        <span class="zt-swatch-name">${p.shortName}</span>
+        <span class="zt-swatch-cost">$${p.cost}</span>
+      </button>
+    `;
+  }
+
+  private elevationCard(state: GameState, a: (typeof ELEVATION_TOOLS)[number]): string {
+    const active =
+      state.activeTool.kind === 'elevation' && state.activeTool.action === a.id;
+    return `
+      <button type="button" id="elev-${a.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-elevation" data-elev="${a.id}">
+        <span class="zt-swatch-icon">${a.icon}</span>
+        <span class="zt-swatch-name">${a.name}</span>
+        <span class="zt-swatch-cost">$15</span>
+      </button>
+    `;
+  }
+
+  private fenceCard(state: GameState, f: (typeof ALL_FENCES)[number]): string {
+    const active = state.activeTool.kind === 'fence' && state.activeTool.fenceId === f.id;
+    const thumb = this.sprites.getFenceThumbUrl(f.id);
+    return `
+      <button type="button" id="fence-${f.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-fence" data-fence="${f.id}">
+        <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
+        <span class="zt-swatch-name">${f.shortName}</span>
+        ${f.isGate || f.isAviary ? `<span class="zt-swatch-sub">${f.isGate ? 'Move / Place' : `Strength ${f.strength}`}</span>` : ''}
+        <span class="zt-swatch-cost">$${f.cost}</span>
+      </button>
+    `;
+  }
+
+  private staffCard(state: GameState, s: (typeof ALL_STAFF)[number]): string {
+    const active = state.activeTool.kind === 'staff' && state.activeTool.role === s.role;
+    const hired = this.store.staff.filter((m) => m.role === s.role).length;
+    const thumb = this.sprites.getStaffThumbUrl(s.role);
+    return `
+      <button type="button" id="staff-${s.role}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-staff" data-role="${s.role}">
+        <span class="zt-sprite-frame">
+          <img src="${thumb}" alt="" class="zt-sprite-thumb" />
+          ${hired > 0 ? `<span class="zt-count-pip">${hired}</span>` : ''}
+        </span>
+        <span class="zt-swatch-name">${s.shortName}</span>
+        <span class="zt-swatch-cost">$${s.hireCost} ($${s.monthlySalary}/m)</span>
+      </button>
+    `;
+  }
+
+  private buildingCard(state: GameState, b: (typeof ALL_BUILDINGS)[number]): string {
+    const active =
+      state.activeTool.kind === 'building' && state.activeTool.buildingId === b.id;
+    const thumb = this.sprites.getBuildingThumbUrl(b.id);
+    const open = this.store.isBuildingUnlocked(b.id);
+    const size = b.footprint ? `${b.footprint[0]}×${b.footprint[1]}` : '';
+    const note = !open ? 'Needs research' : b.category === 'decor' && b.beauty ? `Beauty +${b.beauty}${size ? ` · ${size}` : ''}` : size;
+    return `
+      <button type="button" id="bldg-${b.id}" class="zt-swatch-card ${active ? 'active' : ''} ${open ? '' : 'locked'}" ${open ? '' : 'aria-disabled="true"'} data-action="select-building" data-building="${b.id}">
+        <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
+        <span class="zt-swatch-name">${b.shortName}</span>
+        ${note ? `<span class="zt-swatch-sub">${note}</span>` : ''}
+        <span class="zt-swatch-cost">${open ? '' : `${ICONS.lock} `}$${b.cost.toLocaleString()}</span>
+      </button>
+    `;
+  }
+
+  private sceneryCard(s: (typeof ALL_SCENERY)[number]): string {
+    const tool = this.store.getState().activeTool;
+    const active = tool.kind === 'scenery' && tool.sceneryId === s.id;
+    const sub = s.kind === 'shelter' ? `Sleeps ${s.capacity ?? 2}` : s.perk ? PERK_SHORT[s.perk] : s.kind === 'toy' ? 'Fun +' : '';
+    return `
+      <button type="button" id="scenery-${s.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-scenery" data-scenery="${s.id}">
+        <span class="zt-sprite-frame"><img src="${this.sprites.getSceneryThumbUrl(s.id)}" alt="" class="zt-sprite-thumb" /></span>
+        <span class="zt-swatch-name">${s.shortName}</span>
+        ${sub ? `<span class="zt-swatch-sub">${sub}</span>` : ''}
+        ${s.footprint ? `<span class="zt-size-corner">${s.footprint[0]}×${s.footprint[1]}</span>` : ''}
+        <span class="zt-swatch-cost">$${s.cost}</span>
+      </button>
+    `;
+  }
+
+  private animalCard(state: GameState, a: (typeof ALL_ANIMALS)[number]): string {
+    const active =
+      state.activeTool.kind === 'animal' && state.activeTool.speciesId === a.id;
+    const unlock = this.store.getAnimalUnlock(a.id);
+    const lockShort =
+      a.unlockCondition === 'secret'
+        ? 'Secret'
+        : a.unlockCondition === 'research'
+          ? 'Research'
+          : a.unlockCondition === '3_months'
+            ? 'M4'
+            : a.unlockCondition === '6_months'
+              ? 'M7'
+              : a.unlockCondition === '9_months'
+                ? 'M10'
+                : 'Yr 2';
+    const biomeLabel = a.requiresTank
+      ? `${a.rawConfig.tank?.salinity === 'fresh' ? 'Fresh' : 'Salt'} D${a.minWaterDepth}+`
+      : a.biome.split('/')[0].trim();
+    const primaryTerrainKey = (Object.keys(a.terrainMix)[0] ??
+      (a.requiresTank ? 'salt_water' : 'grass')) as keyof typeof TERRAIN_MAP;
+    const biomeColor = TERRAIN_MAP[primaryTerrainKey]?.baseColor ?? '#6d984c';
+    const favFolId = a.preferredFoliage[0];
+    const favFolCfg = favFolId ? SCENERY_CATALOG[favFolId] : null;
+    const favFolUrl = favFolId ? this.sprites.getSceneryThumbUrl(favFolId) : '';
+    const thumb = this.sprites.getAnimalThumbUrl(a.id);
+    return `
+      <button
+        type="button"
+        id="animal-${a.id}"
+        class="zt-swatch-card zt-animal-card ${active ? 'active' : ''} ${unlock.unlocked ? '' : 'locked'}"
+        data-action="select-animal"
+        data-animal="${a.id}"
+        title="${escapeHtml(unlock.unlocked ? a.name : `${a.name} — ${unlock.reason}`)}"
+      >
+        ${
+          !unlock.unlocked
+            ? `<span class="zt-lock-corner">${ICONS.lock} ${lockShort}</span>`
+            : a.requiresAviary
+              ? '<span class="zt-show-corner zt-fly-corner">Aviary</span>'
+              : a.trainableForShows
+              ? `<span class="zt-show-corner">★ Show</span>`
+              : ''
+        }
+        <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
+        <span class="zt-swatch-name">${a.shortName}</span>
+        <span class="zt-animal-prefs">
+          <span class="zt-pref-chip" title="Preferred Biome: ${a.biome}">
+            <span class="zt-pref-dot" style="background:${biomeColor};"></span>
+            <span>${biomeLabel}</span>
+          </span>
+          ${
+            favFolCfg
+              ? `<span class="zt-pref-chip" title="Favorite Foliage: ${favFolCfg.name}">
+                   <img src="${favFolUrl}" alt="" class="zt-pref-foliage-img" />
+                   <span>${favFolCfg.shortName}</span>
+                 </span>`
+              : ''
+          }
+        </span>
+        <span class="zt-swatch-cost">$${a.cost.toLocaleString()}</span>
+      </button>
+    `;
+  }
 
   private renderAnimalCardsHtml(state: GameState): string {
     const packs = state.enabledPacks;
@@ -4420,17 +4706,12 @@ export class HudController {
     }
 
     if (q) {
-      list = list.filter(
-        (a) =>
-          a.name.toLowerCase().includes(q) ||
-          a.shortName.toLowerCase().includes(q) ||
-          a.biome.toLowerCase().includes(q) ||
-          a.sourcePack.toLowerCase().includes(q),
-      );
+      const rank = new Map(searchMenus(q, packs, 'animal').groups.flatMap((g) => g.items).map((item, i) => [item.id, i]));
+      list = list.filter((a) => rank.has(a.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
     }
 
     if (list.length === 0) {
-      return `<div class="zt-phase-banner">No species match "${escapeHtml(q || biomeFilter)}"${filterEx ? ` in ${escapeHtml(filterEx.name)}` : ''}.</div>`;
+      return `<div class="zt-phase-banner">No species match "${escapeHtml(q || biomeFilter)}"${filterEx ? ` in ${escapeHtml(filterEx.name)}` : ''}. ${q ? '<button type="button" class="zt-mini-btn" data-action="search-everywhere">Search all menus</button>' : ''}</div>`;
     }
 
     // What can be adopted now comes first
@@ -4438,71 +4719,6 @@ export class HudController {
     const sky = !filterEx && !q && tab === 'sky';
     list = [...list].sort((a, b) => Number(open.get(b.id)) - Number(open.get(a.id)) || (sky ? Number(Boolean(b.requiresAviary)) - Number(Boolean(a.requiresAviary)) : 0));
 
-    return list
-      .map((a) => {
-        const active =
-          state.activeTool.kind === 'animal' && state.activeTool.speciesId === a.id;
-        const unlock = this.store.getAnimalUnlock(a.id);
-        const lockShort =
-          a.unlockCondition === 'secret'
-            ? 'Secret'
-            : a.unlockCondition === 'research'
-              ? 'Research'
-              : a.unlockCondition === '3_months'
-                ? 'M4'
-                : a.unlockCondition === '6_months'
-                  ? 'M7'
-                  : a.unlockCondition === '9_months'
-                    ? 'M10'
-                    : 'Yr 2';
-        const biomeLabel = a.requiresTank
-          ? `${a.rawConfig.tank?.salinity === 'fresh' ? 'Fresh' : 'Salt'} D${a.minWaterDepth}+`
-          : a.biome.split('/')[0].trim();
-        const primaryTerrainKey = (Object.keys(a.terrainMix)[0] ??
-          (a.requiresTank ? 'salt_water' : 'grass')) as keyof typeof TERRAIN_MAP;
-        const biomeColor = TERRAIN_MAP[primaryTerrainKey]?.baseColor ?? '#6d984c';
-        const favFolId = a.preferredFoliage[0];
-        const favFolCfg = favFolId ? SCENERY_CATALOG[favFolId] : null;
-        const favFolUrl = favFolId ? this.sprites.getSceneryThumbUrl(favFolId) : '';
-        const thumb = this.sprites.getAnimalThumbUrl(a.id);
-        return `
-          <button
-            type="button"
-            id="animal-${a.id}"
-            class="zt-swatch-card zt-animal-card ${active ? 'active' : ''} ${unlock.unlocked ? '' : 'locked'}"
-            data-action="select-animal"
-            data-animal="${a.id}"
-            title="${escapeHtml(unlock.unlocked ? a.name : `${a.name} — ${unlock.reason}`)}"
-          >
-            ${
-              !unlock.unlocked
-                ? `<span class="zt-lock-corner">${ICONS.lock} ${lockShort}</span>`
-                : a.requiresAviary
-                  ? '<span class="zt-show-corner zt-fly-corner">Aviary</span>'
-                  : a.trainableForShows
-                  ? `<span class="zt-show-corner">★ Show</span>`
-                  : ''
-            }
-            <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
-            <span class="zt-swatch-name">${a.shortName}</span>
-            <span class="zt-animal-prefs">
-              <span class="zt-pref-chip" title="Preferred Biome: ${a.biome}">
-                <span class="zt-pref-dot" style="background:${biomeColor};"></span>
-                <span>${biomeLabel}</span>
-              </span>
-              ${
-                favFolCfg
-                  ? `<span class="zt-pref-chip" title="Favorite Foliage: ${favFolCfg.name}">
-                       <img src="${favFolUrl}" alt="" class="zt-pref-foliage-img" />
-                       <span>${favFolCfg.shortName}</span>
-                     </span>`
-                  : ''
-              }
-            </span>
-            <span class="zt-swatch-cost">$${a.cost.toLocaleString()}</span>
-          </button>
-        `;
-      })
-      .join('');
+    return list.map((a) => this.animalCard(state, a)).join('');
   }
 }

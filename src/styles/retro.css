@@ -433,3 +433,39 @@
 .zt-funding-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .zt-funding-row .zt-action-btn { min-width: 0; padding-left: 4px; padding-right: 4px; white-space: nowrap; }
 #dock-drawer .zt-funding { margin: 6px 0 8px; }
+
+/* ---------- search all menus ---------- */
+.zt-drawer-header-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.zt-drawer-search { min-width: 44px; min-height: 40px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0; background: var(--rt-btn); border-radius: 3px; box-shadow: var(--rt-out); color: var(--zt-text-gold); font-size: 13px; font-weight: 800; }
+.zt-menu-search { position: relative; flex: 1 1 auto; max-width: 520px; display: flex; align-items: center; color: var(--zt-text-gold); }
+.zt-menu-search > svg { position: absolute; left: 12px; pointer-events: none; }
+#menu-search-input { width: 100%; height: 44px; padding: 0 44px 0 38px; border: 1px solid var(--rt-edge); border-radius: 3px; background: var(--zt-well-bg); box-shadow: var(--rt-in); color: #fff6dc; font: 600 16px var(--zt-font-ui); outline: none; -webkit-appearance: none; appearance: none; user-select: text; -webkit-user-select: text; }
+#menu-search-input::-webkit-search-cancel-button, #animal-search-input::-webkit-search-cancel-button { display: none; }
+#menu-search-input::placeholder { color: rgba(255, 240, 205, 0.62); }
+#menu-search-input:focus { border-color: #e6c35c; box-shadow: 0 0 0 2px rgba(230, 195, 92, 0.35); }
+.zt-menu-search-clear { position: absolute; right: 0; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; background: none; color: #fff6dc; }
+#btn-menu-search-cancel { min-height: 44px; flex-shrink: 0; }
+/* The keyboard is up: only the menu itself stays above it */
+.zt-typing .zt-bottom-zone > :not(.zt-dock-shell), .zt-typing .zt-dock-bar { display: none !important; }
+.zt-typing .zt-dock-shell { padding-bottom: 0; }
+@media (max-width: 700px) { .zt-drawer-search span { display: none; } .zt-drawer-search { padding: 0; } }
+@media (max-height: 500px) and (orientation: landscape) { #menu-search-input, .zt-menu-search-clear, #btn-menu-search-cancel { height: 38px; min-height: 38px; } }
+.zt-search-drawer .zt-drawer-header { justify-content: flex-start; }
+.zt-typing > :not(.zt-bottom-zone) { visibility: hidden; }
+@media (max-height: 560px) { .zt-typing > :not(.zt-bottom-zone) { display: none !important; } .zt-typing > .zt-bottom-zone { margin-top: auto; } }
+
+/* ---------- who lives here, and sales to other zoos ---------- */
+.zt-inspector-tabs .zt-inspector-tab { padding: 0 4px; }
+.zt-herd { display: grid; gap: 7px; padding-bottom: 8px; }
+.zt-herd + .zt-herd { border-top: 1px solid rgba(0, 0, 0, 0.3); padding-top: 9px; }
+.zt-herd-head { display: flex; align-items: center; gap: 10px; }
+.zt-herd-head img { width: 52px; height: 44px; object-fit: contain; flex: none; }
+.zt-herd-head strong, .zt-herd-head span { display: block; }
+.zt-herd-head strong { font-size: 14px; }
+.zt-herd-head span { font-size: 12.5px; }
+.zt-sell-herd { width: 100%; min-height: 46px; }
+.zt-sale-tick { min-width: 104px; justify-content: flex-start !important; gap: 8px; padding: 0 10px; font-variant-numeric: tabular-nums; }
+.zt-sale-tick i { width: 22px; height: 22px; flex: none; display: grid; place-items: center; font-style: normal; font-size: 15px; line-height: 1; background: var(--zt-well-bg); border: 1px solid var(--rt-edge); box-shadow: var(--rt-in); border-radius: 3px; }
+.zt-sale-tick.on { background: var(--rt-btn-on); color: #2b1d0e; }
+.zt-sale-tick.on i { background: #2f6b2a; color: #fff; }
+.zt-sale-tick:disabled { opacity: 0.55; }

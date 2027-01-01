@@ -386,6 +386,8 @@ export interface MonthlyLedger {
   admissions: number;
   concessions: number;
   gifts: number;
+  /** Animals sold. */
+  sales: number;
   animalUpkeep: number;
   buildingUpkeep: number;
   staffSalaries: number;
