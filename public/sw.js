@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ztcc-mobile-v16';
+const CACHE_NAME = 'ztcc-mobile-v17';
 const CORE_ASSETS = [
   './',
   './index.html',

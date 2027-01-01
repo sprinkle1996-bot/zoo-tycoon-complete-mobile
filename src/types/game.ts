@@ -347,6 +347,8 @@ export interface GameState {
   awards: ZooAward[];
   research: ResearchState;
   triggeredEasterEggs: string[];
+  /** Species whose first birth here has been rewarded. */
+  birthGrants: string[];
   animalFilterExhibitId: string | null;
   activeDock: DockCategory | null;
   constructionTab: ConstructionSubTab;

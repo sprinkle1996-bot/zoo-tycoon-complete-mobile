@@ -127,7 +127,16 @@ export interface AnimalEntity {
   homeX?: number;
   homeY?: number;
   isSick: boolean;
+  /** Rest before the next litter, in seconds. Counts for males. */
   breedCooldown: number;
+  /** Seconds to the next look at mates and young, and looks left to mourn a lost mate. */
+  breedCheck?: number;
+  mourning?: number;
+  mateId?: string;
+  fatherId?: string;
+  motherId?: string;
+  /** An egg that staff have seen to. Without that, or an incubator, it never hatches. */
+  tended?: boolean;
   wanderTimer: number;
   /** Shelter it is on its way to for the night, and the one it is asleep in. */
   bedtimeIn?: string;
@@ -177,8 +186,12 @@ export interface GuestEntity {
   decisionTimer: number;
   /** Set on family members: the guest they walk with. */
   leaderId?: string;
-  /** An attraction they have set out for. */
-  plan?: { x: number; y: number; steps: number };
+  /** Where they have set out for: an attraction, or a good spot at an exhibit to spend some time. */
+  plan?: { x: number; y: number; steps: number; exhibitId?: string; stay?: number };
+  /** Exhibits they have spent time at. */
+  been?: string[];
+  /** Tour guide they are following. */
+  guideId?: string;
 }
 
 export interface StaffDuties {
@@ -207,11 +220,18 @@ export interface StaffEntity {
   assignedExhibitId: string | null;
   assignedExhibitIds: string[];
   duties: StaffDuties;
+  /** Corners still to walk to on the way to the target, and what that way was worked out for. */
+  way?: { x: number; y: number }[];
+  wayFor?: { x: number; y: number; stamp: number };
+  /** The target can't be reached on foot. */
+  stranded?: boolean;
+  /** A guide's tour: exhibits still to visit, and where to stand at the next one. */
+  tour?: { stops: string[]; spot: { x: number; y: number }; led: number; talk?: number; next?: string };
   /** Rounds done on the present dive. */
   dives?: number;
   /** Climbing into or out of a tank. */
   entry?: TankEntry;
-  /** Tank a specialist is looking after or going to, and the one left last. */
+  /** Exhibit a keeper, scientist or specialist is looking after or going to, and the one left last. */
   boundFor?: string;
   doneAt?: string;
   /** Tank the player sent them to. */

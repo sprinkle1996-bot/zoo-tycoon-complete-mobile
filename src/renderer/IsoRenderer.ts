@@ -86,6 +86,9 @@ export class IsoRenderer {
   private readonly acts = new TankActs();
   /** Glass beside the ladder is like the rest of its wall. */
   private ladderGlass: 'plain' | 'armored' = 'armored';
+  /** Somebody is on their way through the gate being drawn. */
+  private gateAjar = false;
+  private goers: readonly StaffEntity[] = [];
   /** How dark the water behind the wall being drawn is. */
   private glassDark = 0;
   private readonly atmosphere = new ParkAtmosphere();
@@ -326,6 +329,7 @@ export class IsoRenderer {
     const density = this.groundDensity;
     // While turning, sheets that are already there do for every angle
     const project = turn ? turn.project : this.straight(map, rot);
+    this.goers = store.staff.filter((m) => m.role !== 'tour_guide' && m.way && m.way.length > 0);
     this.acts.prepare(map, store.exhibits, store.animals, store.staff, rot, project, store.sinceLastStep(), this.characterRenderer, timeMs);
     const isLaid = this.ground.draw(ctx, map, inView, rot, density, turn ? this.strained : density === scale, turn ? 1 : 2, project, (g, t, gx, gy, grot) => {
       const q = tileQuad(gx, gy, viewCorners(t.corners, grot));
@@ -1303,6 +1307,11 @@ export class IsoRenderer {
       const beside = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].flatMap(([dx, dy]) => Object.values(map.getTile((inside?.x ?? 0) + dx, (inside?.y ?? 0) + dy)?.edges ?? {}));
       this.ladderGlass = beside.some((e) => e?.fenceId === 'tank_plexiglass') ? 'plain' : 'armored';
     }
+    this.gateAjar = false;
+    if (seg.isGate && !cfg.isTankWall) {
+      const d = { n: [0.5, 0], e: [1, 0.5], s: [0.5, 1], w: [0, 0.5] }[edge];
+      this.gateAjar = this.goers.some((m) => Math.hypot(m.x - tile.x - d[0], m.y - tile.y - d[1]) < 0.85);
+    }
     this.glassDark = front ? this.acts.darkness(neighbor!.exhibitId) : 0;
     // On sloping ground a tank keeps a level rim: build from the lower end and let the ground hide the rest
     const flat = tileQuad(vx, vy, [0, 0, 0, 0]);
@@ -1454,14 +1463,16 @@ export class IsoRenderer {
       // Classic Zoo Tycoon arched blue-steel Zookeeper Gate (just like photo-2.png!)
       const mx = (x1 + x2) * 0.5;
       const my = (y1 + y2) * 0.5;
-      ctx.fillStyle = 'rgba(92, 114, 136, 0.42)';
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.lineTo(x2, y2 - h);
-      ctx.quadraticCurveTo(mx, my - h - 10, x1, y1 - h);
-      ctx.closePath();
-      ctx.fill();
+      if (!this.gateAjar) {
+        ctx.fillStyle = 'rgba(92, 114, 136, 0.42)';
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.lineTo(x2, y2 - h);
+        ctx.quadraticCurveTo(mx, my - h - 10, x1, y1 - h);
+        ctx.closePath();
+        ctx.fill();
+      }
       ctx.strokeStyle = '#364b61';
       ctx.lineWidth = 2.6;
       ctx.beginPath();
@@ -1470,10 +1481,29 @@ export class IsoRenderer {
       ctx.quadraticCurveTo(mx, my - h - 10, x2, y2 - h);
       ctx.lineTo(x2, y2);
       ctx.stroke();
+      if (this.gateAjar) {
+        // Two leaves, swung open away from each other
+        const away = { x: (y2 - y1) * 0.42, y: -Math.abs(x2 - x1) * 0.24 };
+        for (const [px, py, k] of [[x1, y1, 1], [x2, y2, -1]] as const) {
+          const ex = px + Math.abs(away.x) * (x2 > x1 ? k : -k) * 0.5 - away.x * 0.2;
+          const ey = py + away.y;
+          ctx.fillStyle = 'rgba(92, 114, 136, 0.42)';
+          ctx.strokeStyle = '#4e6782';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(ex, ey);
+          ctx.lineTo(ex, ey - h * 0.96);
+          ctx.lineTo(px, py - h);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
       // Vertical gate bars
       ctx.strokeStyle = '#4e6782';
       ctx.lineWidth = 1.2;
-      for (const f of [0.25, 0.5, 0.75]) {
+      for (const f of this.gateAjar ? [] : [0.25, 0.5, 0.75]) {
         const bx = x1 + (x2 - x1) * f;
         const by = y1 + (y2 - y1) * f;
         ctx.beginPath();

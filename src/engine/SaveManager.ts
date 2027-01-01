@@ -56,6 +56,7 @@ export interface ZooSaveFile {
   awards?: import('../types/game').ZooAward[];
   research?: import('../types/game').ResearchState;
   triggeredEasterEggs?: string[];
+  birthGrants?: string[];
   unlockAllSpecies?: boolean;
   unlockedSecretIds?: string[];
   customExhibitNames?: { tileKey: string; name: string }[];
@@ -158,6 +159,7 @@ export function serializeZoo(store: GameStore): ZooSaveFile {
       categoryPoints: { ...state.research.categoryPoints },
     },
     triggeredEasterEggs: [...state.triggeredEasterEggs],
+    birthGrants: [...state.birthGrants],
     unlockAllSpecies: state.unlockAllSpecies,
     unlockedSecretIds: [...state.unlockedSecretIds],
     customExhibitNames,

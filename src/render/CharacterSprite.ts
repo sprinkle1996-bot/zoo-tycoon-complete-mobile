@@ -208,8 +208,9 @@ export class CharacterSpriteRenderer {
     }
 
     const h = hashString(staff.id);
-    const dx = staff.targetX - staff.x;
-    const dy = staff.targetY - staff.y;
+    const next = staff.way?.[0] ?? { x: staff.targetX, y: staff.targetY };
+    const dx = staff.stranded && !staff.way?.length ? 0 : next.x - staff.x;
+    const dy = staff.stranded && !staff.way?.length ? 0 : next.y - staff.y;
     const moving = Math.hypot(dx, dy) > 0.04;
     const dir = resolveIsoFacing4(dx, dy, rot, staff.facingDir ?? 'SE');
     const frame = moving ? Math.floor(modelSprites.time * 0.011 + (h % 5)) % PERSON_FRAMES : -1;

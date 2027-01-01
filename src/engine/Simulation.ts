@@ -1,7 +1,9 @@
 import { DIETS, ENRICHMENT, starGiving, starThrill } from '../world/exhibitCare';
 import { distanceTo, frontDoor } from '../world/footprints';
 import { castFor, performance, SHOW_REST, showClock, SHOWS, showsFor, type ShowKind } from '../world/marineShows';
-import { entryDone, entryPose, ladderOf, startEntry, wayRound } from '../world/tankLadder';
+import { breed } from '../world/breeding';
+import { entryDone, entryPose, ladderOf, startEntry } from '../world/tankLadder';
+import { gateFront, Walkways, type Walker } from '../world/walkways';
 import { fenceHeightNeeded, maxCliffStep } from '../world/enclosureHeights';
 import { evaluateGuestLowNeedThought, rollDonationBoxAmount } from '../core/GuestAI';
 import { findDrtCaptureTarget, getTourGuideDonationMultiplier } from '../core/StaffSystem';
@@ -9,7 +11,6 @@ import { ALL_ANIMALS, ANIMAL_CATALOG, BUILDING_CATALOG, FENCE_CATALOG } from '..
 import { TERRAIN_MAP } from '../data/terrain';
 import type {
   AnimalEntity,
-  AnimalId,
   ExhibitInfo,
   FenceId,
   GuestEntity,
@@ -46,7 +47,7 @@ function rollPartySize(): number {
 export interface SimCallbacks {
   onRevenue: (kind: 'admissions' | 'concessions' | 'gifts', amount: number) => void;
   onNotify: (text: string, tone: 'info' | 'success' | 'warning' | 'error') => void;
-  onBirth: (speciesId: AnimalId, x: number, y: number, exhibitId: string | null) => void;
+  onBirth: (father: AnimalEntity, young: number, exhibit: ExhibitInfo) => void;
   onExhibitsDirty: () => void;
 }
 
@@ -224,7 +225,14 @@ export class SimulationEngine {
   private litterIdSeq = 1;
   /** Walking distance over paths to each goal tile, rebuilt every couple of seconds as paths change. */
   private routeCache = new Map<number, Int16Array>();
-  private routeCacheAge = 0;
+  /** Where people can walk, kept until exhibits change. */
+  private ground: Walkways | null = null;
+  private groundFor: readonly ExhibitInfo[] | null = null;
+  private groundAge = 0;
+  private stamp = 0;
+  private clock = 0;
+  /** Exhibits a member of staff found no way into, and until when not to try again. */
+  private noWay = new Map<string, number>();
 
   step(
     dt: number,
@@ -240,6 +248,16 @@ export class SimulationEngine {
     dateLabel: string,
     callbacks: SimCallbacks,
   ): void {
+    this.clock += dt;
+    this.groundAge += dt;
+    const changed = this.groundFor !== exhibits;
+    if (!this.ground || changed || this.groundAge > 4 || this.ground.width !== map.width || this.ground.height !== map.height) {
+      this.ground = new Walkways(map, exhibits, buildings);
+      this.groundFor = exhibits;
+      this.groundAge = 0;
+      if (changed) this.stamp++;
+      this.routeCache.clear();
+    }
     this.updateExhibitsAndShows(dt, map, exhibits, animals, guests, buildings, dateLabel, callbacks);
     this.updateAnimals(dt, map, exhibits, animals, guests, litter, callbacks);
     this.updateGuestSpawning(
@@ -413,7 +431,7 @@ export class SimulationEngine {
       // Dinosaur Digs Egg Incubation State
       if (animal.isEgg) {
         animal.aiState = 'Incubating';
-        const passiveRate = exhibit && exhibit.incubatorCount > 0 ? 2.4 : 0.45;
+        const passiveRate = exhibit && exhibit.incubatorCount > 0 ? 2.4 : animal.tended ? 0.45 : 0;
         animal.eggProgress = clamp(animal.eggProgress + dt * passiveRate, 0, 100);
         if (animal.eggProgress >= 100) {
           animal.isEgg = false;
@@ -582,43 +600,18 @@ export class SimulationEngine {
         if (animal.looseFor > OPEN_GRACE_SECONDS) this.breakOut(animal, `${animal.name} (${cfg.name}) wandered out of its open exhibit!`, callbacks);
       }
 
-      // 8. Pregnancy & Breeding cycle
-      if (animal.breedCooldown > 0) {
-        animal.breedCooldown = Math.max(0, animal.breedCooldown - dt);
-      }
+      // 8. Mates and young
       if (animal.isPregnant) {
-        animal.pregnancyProgress = clamp(animal.pregnancyProgress + dt * 4.5, 0, 100);
-        if (animal.pregnancyProgress >= 100) {
+        // From a save made when there still was a pregnancy to sit out
+        animal.pregnancyProgress += dt * 4.5;
+        if (animal.pregnancyProgress >= 100 && exhibit) {
           animal.isPregnant = false;
           animal.pregnancyProgress = 0;
-          animal.breedCooldown = 95;
-          callbacks.onBirth(animal.speciesId, animal.x, animal.y, exhibit?.id ?? null);
+          callbacks.onBirth(animals.find((a) => a.exhibitId === exhibit.id && a.speciesId === animal.speciesId && a.sex === 'M' && !a.isBaby) ?? animal, 1, exhibit);
         }
-      } else if (
-        exhibit &&
-        exhibit.care.breeding > 0 &&
-        animal.sex === 'F' &&
-        !animal.isBaby &&
-        !animal.isEscaped &&
-        animal.breedCooldown <= 0 &&
-        animal.suitability >= (exhibit.care.breeding === 2 ? 62 : 70) &&
-        animal.happiness >= (exhibit.care.breeding === 2 ? 66 : 75) &&
-        Math.random() < dt * (exhibit.care.breeding === 2 ? 0.04 : 0.014)
-      ) {
-        const peers = animals.filter(
-          (a) =>
-            a.exhibitId === exhibit.id &&
-            a.speciesId === animal.speciesId &&
-            !a.isEscaped &&
-            !a.isEgg,
-        );
-        const hasAdultMale = peers.some((a) => !a.isBaby && a.sex === 'M');
-        const maxRoom = Math.floor(exhibit.tiles.length / Math.max(4, cfg.minSpacePerAnimal));
-        if (hasAdultMale && peers.length < Math.min(cfg.idealGroupMax + 1, maxRoom)) {
-          animal.isPregnant = true;
-          animal.pregnancyProgress = 5;
-          callbacks.onNotify(`${animal.name} (${cfg.shortName}) is expecting offspring!`, 'info');
-        }
+      } else if (exhibit && !animal.isEscaped) {
+        const young = breed(animal, exhibit, animals, dt);
+        if (young > 0) callbacks.onBirth(animal, young, exhibit);
       }
 
       // 9. Movement & swimming (pauses while Sleeping)
@@ -953,11 +946,10 @@ export class SimulationEngine {
     const escapedAnimals = animals.filter((a) => a.isEscaped);
     const walkwayLitterCount = litter.filter((l) => !l.isAnimalWaste).length;
 
-    this.routeCacheAge += dt;
-    if (this.routeCacheAge > 2) {
-      this.routeCacheAge = 0;
-      this.routeCache.clear();
-    }
+    const guides = new Map(staff.filter((s) => s.role === 'tour_guide').map((s) => [s.id, s]));
+    // How many are at or on their way to each exhibit, so that the next guest can pick a quieter one
+    const crowd = new Map<string, number>();
+    for (const g of guests) if (g.plan?.exhibitId) crowd.set(g.plan.exhibitId, (crowd.get(g.plan.exhibitId) ?? 0) + 1);
     const byId = new Map(guests.map((g) => [g.id, g]));
 
     for (let i = guests.length - 1; i >= 0; i--) {
@@ -1024,11 +1016,11 @@ export class SimulationEngine {
         }
       }
 
-      if (g.timeInPark > 180 || (g.happiness < 20 && g.timeInPark > 28)) {
+      if (g.timeInPark > 225 || (g.happiness < 20 && g.timeInPark > 28)) {
         g.leaving = true;
       }
 
-      const speed = g.leaving ? 1.8 : 1.35;
+      const speed = g.leaving ? 1.8 : g.guideId ? 1.7 : 1.35;
       const arrived = moveToward(g, speed, dt);
 
       if (arrived) {
@@ -1055,7 +1047,10 @@ export class SimulationEngine {
         if (g.moveTimer <= 0) {
           g.moveTimer = 0.22 + Math.random() * 0.4;
           this.enjoySurroundings(g, buildings, dateLabel);
-          const next = this.pickNextGuestStep(g, map, exhibits, buildings, leader);
+          const guide = this.follows(g, guides);
+          const next = this.pickNextGuestStep(g, map, exhibits, buildings, crowd, leader, guide);
+          // On the way somewhere they walk on; once there they take their time
+          if (next.brisk) g.moveTimer = Math.random() * 0.08;
           g.targetX = next.x + 0.25 + Math.random() * 0.5;
           g.targetY = next.y + 0.25 + Math.random() * 0.5;
         }
@@ -1327,19 +1322,84 @@ export class SimulationEngine {
     }
   }
 
+  /** The guide a guest walks after, as long as both are up to it. */
+  private follows(g: GuestEntity, guides: ReadonlyMap<string, StaffEntity>): StaffEntity | undefined {
+    if (!g.guideId) return undefined;
+    const guide = guides.get(g.guideId);
+    const pressing = Math.min(g.hunger, g.thirst, g.restroom, g.energy) < 28;
+    if (guide?.tour && !g.leaving && !pressing && Math.hypot(guide.x - g.x, guide.y - g.y) < 16) return guide;
+    g.guideId = undefined;
+    return undefined;
+  }
+
+  /** Somewhere new to go: the favorite animal, something not seen yet, and rather where it's quiet. */
+  private chooseVisit(g: GuestEntity, map: TileMap, exhibits: readonly ExhibitInfo[], crowd: Map<string, number>): GuestEntity['plan'] {
+    const ground = this.ground!;
+    const gate = this.routeTo(map, map.entranceCenter);
+    const been = (g.been ??= []);
+    let best: GuestEntity['plan'];
+    let most = -Infinity;
+    for (const ex of exhibits) {
+      if (ex.animalIds.length === 0) continue;
+      const views = (ground.views.get(ex.id) ?? []).filter((v) => (gate[v.y * map.width + v.x] ?? -1) >= 0);
+      if (views.length === 0) continue;
+      const spot = views[Math.floor(Math.random() * views.length)];
+      const score =
+        Math.random() * 1.2 -
+        (been.includes(ex.id) ? 1.6 : 0) +
+        (ex.suitabilityBySpecies[g.favoriteAnimal] ? 0.5 : 0) -
+        (crowd.get(ex.id) ?? 0) * 0.09 -
+        Math.hypot(spot.x - g.x, spot.y - g.y) * 0.012;
+      if (score > most) {
+        most = score;
+        best = { ...spot, steps: 160, exhibitId: ex.id };
+      }
+    }
+    if (best && been.includes(best.exhibitId!) && Math.random() < 0.55) best = undefined;
+    if (best) {
+      crowd.set(best.exhibitId!, (crowd.get(best.exhibitId!) ?? 0) + 1);
+      return best;
+    }
+    // Seen it all, or nothing to see: a walk to another part of the park
+    let far = 0;
+    for (let k = 0; k < 24; k++) {
+      const x = Math.floor(Math.random() * map.width);
+      const y = Math.floor(Math.random() * map.height);
+      const d = gate[y * map.width + x];
+      if (d > far) {
+        far = d;
+        best = { x, y, steps: 120 };
+      }
+    }
+    return best;
+  }
+
   private pickNextGuestStep(
     g: GuestEntity,
     map: TileMap,
     exhibits: readonly ExhibitInfo[],
     buildings: readonly PlacedBuilding[],
+    crowd: Map<string, number>,
     leader?: GuestEntity,
-  ): TileCoord {
+    guide?: StaffEntity,
+  ): TileCoord & { brisk?: boolean } {
     const cx = Math.floor(g.x);
     const cy = Math.floor(g.y);
+    const ground = this.ground!;
 
     let goal: TileCoord | null = null;
+    let brisk = false;
     if (g.leaving) {
       goal = map.entranceCenter;
+      brisk = true;
+    } else if (guide) {
+      const gx = Math.floor(guide.x);
+      const gy = Math.floor(guide.y);
+      g.plan = undefined;
+      if (Math.abs(gx - cx) + Math.abs(gy - cy) > 1) {
+        goal = { x: gx, y: gy };
+        brisk = true;
+      }
     } else {
       // Pick the guest's lowest urgent need first!
       const urgentNeeds: Array<{ value: number; service: string }> = [
@@ -1358,26 +1418,30 @@ export class SimulationEngine {
           const bld = this.findNearestBuilding(g, affordable, need.service);
           if (bld) {
             goal = bld;
+            brisk = true;
             break;
           }
         }
       }
 
-      if (!goal && !leader && g.happiness >= 72 && g.seenSpecies.length > 0 && Math.random() < 0.3) {
-        goal = this.findNearestBuilding(g, buildings, 'gift');
+      if (!goal && !leader && g.happiness >= 72 && g.seenSpecies.length > 0 && Math.random() < 0.05) {
+        const shop = this.findNearestBuilding(g, buildings, 'gift');
+        if (shop) g.plan = { ...shop, steps: 60 };
       }
 
       // Now and then a guest sets out for an attraction and sticks with it
       if (!goal && !leader) {
-        if (!g.plan && Math.random() < (g.fun < 60 ? 0.16 : 0.07)) {
+        if (!g.plan && Math.random() < (g.fun < 60 ? 0.4 : 0.2)) {
           const wanted = buildings.filter((b) => {
             const cfg = BUILDING_CATALOG[b.buildingId];
             return cfg?.serviceType === 'attraction' && !g.inventory.includes(`${cfg.name} Ticket`) && g.cash >= (b.itemPrice ?? cfg.pricePerUse);
           });
-          if (wanted.length > 0) g.plan = { ...frontDoor(wanted[Math.floor(Math.random() * wanted.length)]), steps: 45 };
+          if (wanted.length > 0) g.plan = { ...frontDoor(wanted[Math.floor(Math.random() * wanted.length)]), steps: 120 };
         }
+        g.plan ??= this.chooseVisit(g, map, exhibits, crowd);
         if (g.plan) {
           goal = { x: g.plan.x, y: g.plan.y };
+          brisk = true;
           g.plan.steps--;
           if (g.plan.steps <= 0) g.plan = undefined;
         }
@@ -1385,19 +1449,12 @@ export class SimulationEngine {
     }
 
     // Family members wander off for their own needs, then catch up with whoever they came with
-    if (!goal && leader) {
+    if (!goal && leader && !guide) {
       const lx = Math.floor(leader.targetX);
       const ly = Math.floor(leader.targetY);
-      if (Math.abs(lx - cx) + Math.abs(ly - cy) <= 1) return { x: lx, y: ly };
+      if (Math.abs(lx - cx) + Math.abs(ly - cy) <= 1 && (lx === cx && ly === cy || ground.canStep(cx, cy, lx, ly))) return { x: lx, y: ly };
       goal = { x: lx, y: ly };
-    }
-
-    if (!goal && exhibits.length > 0) {
-      const occupied = exhibits.filter((e) => e.animalIds.length > 0);
-      if (occupied.length > 0) {
-        const pick = occupied[Math.floor(Math.random() * occupied.length)];
-        goal = pick.gateCoord ?? pick.tiles[0];
-      }
+      brisk = true;
     }
 
     const dirs = [
@@ -1412,14 +1469,13 @@ export class SimulationEngine {
       const ny = cy + d.dy;
       const tile = map.getTile(nx, ny);
       if (!tile || tile.exhibitId) continue;
-      if (tile.path && map.stepBetween(cx, cy, nx, ny) <= 1) walkable.push({ x: nx, y: ny });
+      if (tile.path && map.stepBetween(cx, cy, nx, ny) <= 1 && ground.canStep(cx, cy, nx, ny)) walkable.push({ x: nx, y: ny });
     }
 
     if (walkable.length === 0) {
-      return {
-        x: cx + Math.sign(map.entranceCenter.x - cx),
-        y: cy + Math.sign(map.entranceCenter.y - cy),
-      };
+      // The path has gone from under them: back to the entrance, round the fences
+      const way = ground.route(g, { x: map.entranceCenter.x + 0.5, y: map.entranceCenter.y + 0.5 }, 'guide').tiles;
+      return way[0] ? { ...way[0], brisk: true } : { x: cx, y: cy };
     }
 
     if (goal) {
@@ -1429,11 +1485,21 @@ export class SimulationEngine {
         return d < 0 ? 9999 : d;
       };
       const here = map.inBounds(cx, cy) ? cost({ x: cx, y: cy }) : 9999;
+      if (here >= 9999) g.plan = undefined;
       walkable.sort((a, b) => cost(a) - cost(b));
-      // Arrived: mill about instead of pacing between the same two tiles
-      if (here > 1 && Math.random() < 0.9) return walkable[0];
+      const visit = g.plan;
+      if (here > (visit ? 0 : 1) && Math.random() < 0.96) return { ...walkable[0], brisk };
+      if (visit && here === 0) {
+        // Arrived: stand and watch for a while, then on to the next thing
+        visit.stay ??= 5 + Math.floor(Math.random() * 8);
+        if (visit.stay-- > 0) return { x: cx, y: cy };
+        if (visit.exhibitId) (g.been ??= []).push(visit.exhibitId);
+        g.plan = undefined;
+        return { x: cx, y: cy, brisk: true };
+      }
     }
-
+    // Mill about instead of pacing between the same two tiles
+    if (guide) return Math.random() < 0.8 ? { x: cx, y: cy } : walkable[Math.floor(Math.random() * walkable.length)];
     return walkable[Math.floor(Math.random() * walkable.length)];
   }
 
@@ -1464,7 +1530,7 @@ export class SimulationEngine {
       for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]] as const) {
         const t = map.getTile(nx, ny);
         const ni = ny * map.width + nx;
-        if (!t?.path || t.exhibitId || dist[ni] >= 0 || map.stepBetween(x, y, nx, ny) > 1) continue;
+        if (!t?.path || t.exhibitId || dist[ni] >= 0 || map.stepBetween(x, y, nx, ny) > 1 || !this.ground!.canStep(x, y, nx, ny)) continue;
         dist[ni] = dist[i] + 1;
         queue.push(ni);
       }
@@ -1537,9 +1603,18 @@ export class SimulationEngine {
       }
       const afloat = map.getTile(Math.floor(member.x), Math.floor(member.y));
       const swims = Boolean(afloat && afloat.tankLevel > 0 && TERRAIN_MAP[afloat.terrain].isWater);
-      const arrived = moveToward(member, swims ? 1.35 : 1.95, dt);
+      const arrived = swims ? moveToward(member, 1.35, dt) : this.walk(member, dt, guests);
       member.actionTimer -= dt;
       if (!arrived || member.actionTimer > 0) continue;
+      if (member.stranded && member.boundFor) {
+        // No gate that leads there: see to the others, and try again later
+        this.noWay.set(`${member.id}|${member.boundFor}`, this.clock + 25);
+        member.boundFor = undefined;
+      }
+      /** The exhibit it is standing in. Nobody works through a fence. */
+      const hereId = map.getTile(Math.floor(member.x), Math.floor(member.y))?.exhibitId ?? null;
+      const canGo = (id: string | null): boolean => id !== null && (this.noWay.get(`${member.id}|${id}`) ?? 0) < this.clock;
+      const taken = (id: string): boolean => staff.some((o) => o !== member && o.role === member.role && o.boundFor === id);
 
       const isAllowedExhibit = (exhibitId: string | null): boolean => {
         if (!exhibitId) return false;
@@ -1571,6 +1646,7 @@ export class SimulationEngine {
             !a.isEscaped &&
             !a.isEgg &&
             ANIMAL_CATALOG[a.speciesId]?.pack === 'base' &&
+            a.exhibitId === hereId &&
             isAllowedExhibit(a.exhibitId) &&
             Math.hypot(a.x - member.x, a.y - member.y) <= 2.8 &&
             ((duties.feedAnimals && (a.hunger < 85 || a.thirst < 85)) ||
@@ -1589,18 +1665,41 @@ export class SimulationEngine {
             }
           }
           if (duties.cleanExhibits) {
-            this.clearNearbyWaste(litter, member.x, member.y);
+            this.clearNearbyWaste(litter, map, member.x, member.y);
           }
           member.status = `Feeding ${needyHere[0].name}`;
           member.actionTimer = 1.5;
           continue;
         }
 
+        // Reptile eggs need somebody to look after them
+        const egg = duties.feedAnimals
+          ? animals.find((a) => a.isEgg && !a.tended && ANIMAL_CATALOG[a.speciesId]?.pack === 'base' && isAllowedExhibit(a.exhibitId) && canGo(a.exhibitId))
+          : undefined;
+        if (egg) {
+          if (egg.exhibitId === hereId && Math.hypot(egg.x - member.x, egg.y - member.y) <= 1.6) {
+            egg.tended = true;
+            member.status = `Looking after a ${ANIMAL_CATALOG[egg.speciesId].shortName} egg`;
+            member.actionTimer = 2;
+          } else {
+            member.targetX = egg.x;
+            member.targetY = egg.y;
+            member.boundFor = egg.exhibitId ?? undefined;
+            member.status = `On the way to a ${ANIMAL_CATALOG[egg.speciesId].shortName} egg`;
+          }
+          continue;
+        }
+
         const gatedIds = new Set(
           exhibits
-            .filter((e) => e.hasGate && !e.isTank && (!assignedSet || assignedSet.has(e.id)))
+            .filter((e) => e.hasGate && !e.isTank && canGo(e.id) && (!assignedSet || assignedSet.has(e.id)))
             .map((e) => e.id),
         );
+        // Finish the exhibit first, and leave the ones a colleague is seeing to
+        const urgency = (a: AnimalEntity) => {
+          const low = Math.min(a.hunger, a.thirst, a.health);
+          return low - (a.exhibitId === hereId && low < 85 ? 30 : 0) + (taken(a.exhibitId!) && low > 30 ? 40 : 0);
+        };
         const candidates = animals
           .filter(
             (a) =>
@@ -1610,16 +1709,14 @@ export class SimulationEngine {
               a.exhibitId &&
               gatedIds.has(a.exhibitId),
           )
-          .sort(
-            (a, b) =>
-              Math.min(a.hunger, a.thirst, a.health) - Math.min(b.hunger, b.thirst, b.health),
-          );
+          .sort((a, b) => urgency(a) - urgency(b));
 
         if (
           candidates.length > 0 &&
           ((duties.feedAnimals && Math.min(candidates[0].hunger, candidates[0].thirst) < 85) ||
             (duties.healAnimals && (candidates[0].isSick || candidates[0].health < 90)))
         ) {
+          member.boundFor = candidates[0].exhibitId ?? undefined;
           member.targetX = candidates[0].x;
           member.targetY = candidates[0].y;
           member.status =
@@ -1632,15 +1729,18 @@ export class SimulationEngine {
         if (duties.cleanExhibits) {
           const waste = litter.find((l) => {
             if (!l.isAnimalWaste) return false;
-            const tile = map.getTile(l.x, l.y);
-            return !assignedSet || (tile?.exhibitId ? assignedSet.has(tile.exhibitId) : false);
+            const pen = map.getTile(l.x, l.y)?.exhibitId ?? null;
+            if (pen && !gatedIds.has(pen)) return false;
+            return !assignedSet || (pen ? assignedSet.has(pen) : false);
           });
           if (waste) {
-            if (Math.hypot(waste.x + 0.5 - member.x, waste.y + 0.5 - member.y) <= 2.4) {
-              this.clearNearbyWaste(litter, member.x, member.y);
+            const pen = map.getTile(waste.x, waste.y)?.exhibitId ?? null;
+            if (pen === hereId && Math.hypot(waste.x + 0.5 - member.x, waste.y + 0.5 - member.y) <= 2.4) {
+              this.clearNearbyWaste(litter, map, member.x, member.y);
               member.status = 'Cleaning Exhibit';
               member.actionTimer = 1.2;
             } else {
+              member.boundFor = pen ?? undefined;
               member.targetX = waste.x + 0.5;
               member.targetY = waste.y + 0.5;
               member.status = 'Heading to clean Exhibit';
@@ -1649,6 +1749,7 @@ export class SimulationEngine {
           }
         }
 
+        member.boundFor = undefined;
         member.status = assignedSet ? 'Patrolling assigned exhibits' : 'Idle — patrolling exhibits';
         member.actionTimer = 2.0;
         const pool = exhibits.filter((e) => !e.isTank && (!assignedSet || assignedSet.has(e.id)));
@@ -1720,12 +1821,15 @@ export class SimulationEngine {
           const eggHere = animals.find(
             (a) =>
               a.isEgg &&
+              ANIMAL_CATALOG[a.speciesId]?.pack !== 'base' &&
+              a.exhibitId === hereId &&
               isAllowedExhibit(a.exhibitId) &&
               Math.hypot(a.x - member.x, a.y - member.y) <= 2.8,
           );
           if (eggHere) {
             const ex = exhibits.find((e) => e.id === eggHere.exhibitId);
             const boost = ex && ex.incubatorCount > 0 ? 52 : 36;
+            eggHere.tended = true;
             eggHere.eggProgress = clamp(eggHere.eggProgress + boost, 0, 100);
             member.status = `Hatching ${ANIMAL_CATALOG[eggHere.speciesId].shortName} Egg (${Math.round(eggHere.eggProgress)}%)`;
             member.actionTimer = 1.3;
@@ -1750,6 +1854,7 @@ export class SimulationEngine {
             !a.isEscaped &&
             !a.isEgg &&
             ANIMAL_CATALOG[a.speciesId]?.pack === 'dinoDigs' &&
+            a.exhibitId === hereId &&
             isAllowedExhibit(a.exhibitId) &&
             Math.hypot(a.x - member.x, a.y - member.y) <= 2.8 &&
             ((duties.feedAnimals && (a.hunger < 86 || a.thirst < 86)) ||
@@ -1767,7 +1872,7 @@ export class SimulationEngine {
               d.isSick = false;
             }
           }
-          if (duties.cleanExhibits) this.clearNearbyWaste(litter, member.x, member.y);
+          if (duties.cleanExhibits) this.clearNearbyWaste(litter, map, member.x, member.y);
           member.status = `Caring for ${dinoHere[0].name}`;
           member.actionTimer = 1.5;
           continue;
@@ -1782,16 +1887,19 @@ export class SimulationEngine {
               (!assignedSet || assignedSet.has(e.id)),
           );
           if (unpowered && unpowered.gateCoord) {
-            member.targetX = unpowered.gateCoord.x + 0.5;
-            member.targetY = unpowered.gateCoord.y + 0.5;
+            const front = gateFront(map, unpowered) ?? unpowered.gateCoord;
+            member.boundFor = undefined;
+            member.targetX = front.x;
+            member.targetY = front.y;
             member.status = `Restoring power (${unpowered.name})`;
             continue;
           }
         }
 
         if (duties.hatchEggs) {
-          const nextEgg = animals.find((a) => a.isEgg && isAllowedExhibit(a.exhibitId));
+          const nextEgg = animals.find((a) => a.isEgg && ANIMAL_CATALOG[a.speciesId]?.pack !== 'base' && isAllowedExhibit(a.exhibitId) && canGo(a.exhibitId));
           if (nextEgg) {
+            member.boundFor = nextEgg.exhibitId ?? undefined;
             member.targetX = nextEgg.x;
             member.targetY = nextEgg.y;
             member.status = `Hatching ${ANIMAL_CATALOG[nextEgg.speciesId].shortName} Egg`;
@@ -1805,20 +1913,24 @@ export class SimulationEngine {
               !a.isEscaped &&
               !a.isEgg &&
               ANIMAL_CATALOG[a.speciesId]?.pack === 'dinoDigs' &&
-              isAllowedExhibit(a.exhibitId),
+              isAllowedExhibit(a.exhibitId) &&
+              canGo(a.exhibitId),
           )
-          .sort(
-            (a, b) =>
-              Math.min(a.hunger, a.thirst, a.health) - Math.min(b.hunger, b.thirst, b.health),
-          )[0];
+          .sort((a, b) => {
+            const low = (d: AnimalEntity) => Math.min(d.hunger, d.thirst, d.health) - (d.exhibitId === hereId ? 25 : 0) + (taken(d.exhibitId!) ? 30 : 0);
+            return low(a) - low(b);
+          })
+          .find((d) => Math.min(d.hunger, d.thirst, d.health) < 86);
 
-        if (needyDino && Math.min(needyDino.hunger, needyDino.thirst, needyDino.health) < 86) {
+        if (needyDino) {
+          member.boundFor = needyDino.exhibitId ?? undefined;
           member.targetX = needyDino.x;
           member.targetY = needyDino.y;
           member.status = `Caring for ${needyDino.name}`;
           continue;
         }
 
+        member.boundFor = undefined;
         member.status = 'Idle — monitoring Dinosaur exhibits';
         member.actionTimer = 2.0;
         const dinoPool = exhibits.filter((e) => e.isElectrified && (!assignedSet || assignedSet.has(e.id)));
@@ -1903,9 +2015,8 @@ export class SimulationEngine {
             continue;
           }
           const goal = ladder?.foot ?? { x: pick.tiles[0].x + 0.5, y: pick.tiles[0].y + 0.5 };
-          const next = ladder ? wayRound(map, exhibits, member, goal) : goal;
-          member.targetX = next.x;
-          member.targetY = next.y;
+          member.targetX = goal.x;
+          member.targetY = goal.y;
           member.status = `Heading to ${pick.name}`;
           continue;
         }
@@ -1938,16 +2049,21 @@ export class SimulationEngine {
 
           const damagedTile = this.findDamagedOrUnpoweredFenceTile(map, member);
           if (damagedTile) {
-            member.targetX = damagedTile.x + 0.5;
-            member.targetY = damagedTile.y + 0.5;
+            const side = this.outerSide(map, damagedTile);
+            member.targetX = side.x + 0.5;
+            member.targetY = side.y + 0.5;
             member.status = 'Heading to repair fence';
             continue;
           }
         }
 
         if (duties.sweepTrash) {
-          const nextTrash = litter.find((l) => !l.isAnimalWaste);
+          // The nearest first, and not one a colleague is already heading for
+          const nextTrash = litter
+            .filter((l) => !l.isAnimalWaste && canGo(`trash${l.x},${l.y}`) && !staff.some((o) => o !== member && o.role === 'maintenance' && o.targetX === l.x + 0.5 && o.targetY === l.y + 0.5))
+            .sort((a, b) => Math.hypot(a.x - member.x, a.y - member.y) - Math.hypot(b.x - member.x, b.y - member.y))[0];
           if (nextTrash) {
+            member.boundFor = `trash${nextTrash.x},${nextTrash.y}`;
             member.targetX = nextTrash.x + 0.5;
             member.targetY = nextTrash.y + 0.5;
             member.status = 'Heading to sweep trash';
@@ -1969,27 +2085,212 @@ export class SimulationEngine {
 
         member.status = 'Idle — patrolling paths';
         member.actionTimer = 2.2;
-        member.targetX = clamp(map.entranceCenter.x + (Math.random() * 14 - 7), 3, map.width - 4);
-        member.targetY = clamp(map.entranceCenter.y - 4 - Math.random() * 12, 3, map.height - 4);
-      } else if (member.role === 'tour_guide') {
-        if (duties.leadTours) {
-          let boosted = 0;
-          for (const g of guests) {
-            if (Math.hypot(g.x - member.x, g.y - member.y) <= 5.8) {
-              g.happiness = clamp(g.happiness + 5, 0, 100);
-              g.fun = clamp(g.fun + 10, 0, 100);
-              pushGuestThought(g, `${member.name} shared awesome animal facts!`, dateLabel, 'good');
-              boosted++;
-            }
-          }
-          member.status = boosted > 0 ? `Hosting tour (${boosted} guests)` : 'Leading park tour';
-        } else {
-          member.status = 'Idle';
+        member.boundFor = undefined;
+        // Over the paths, wherever guests may have dropped something
+        const gate = this.routeTo(map, map.entranceCenter);
+        for (let k = 0; k < 40; k++) {
+          const x = Math.floor(Math.random() * map.width);
+          const y = Math.floor(Math.random() * map.height);
+          if (gate[y * map.width + x] < 0) continue;
+          member.targetX = x + 0.5;
+          member.targetY = y + 0.5;
+          break;
         }
-        member.actionTimer = 2.2;
-        this.wanderStaffNearExhibits(member, map, exhibits.filter((e) => e.animalIds.length > 0));
+      } else if (member.role === 'tour_guide') {
+        this.guide(member, map, exhibits.filter((e) => e.animalIds.length > 0 && (!assignedSet || assignedSet.has(e.id))), guests, dateLabel, duties.leadTours);
       }
     }
+  }
+
+  /** One step along the way to a member's target, round fences and through gates. True once there. */
+  private walk(member: StaffEntity, dt: number, guests: readonly GuestEntity[]): boolean {
+    const ground = this.ground!;
+    const was = member.wayFor;
+    if (!member.way || !was || was.x !== member.targetX || was.y !== member.targetY || was.stamp !== this.stamp) {
+      const who: Walker = member.role === 'tour_guide' ? 'guide' : member.role === 'maintenance' ? 'worker' : 'keeper';
+      const to = { x: member.targetX, y: member.targetY };
+      const way = ground.route(member, to, who);
+      const pen = ground.penAt(member.x, member.y);
+      const last = way.points[way.points.length - 1] ?? member;
+      if (!way.reached && pen !== 0 && ground.penAt(last.x, last.y) === pen) {
+        // Shut in with no gate to leave by: somebody lifts them out
+        const out = ground.outside(member.x, member.y);
+        if (out) {
+          member.x = out.x;
+          member.y = out.y;
+        }
+        way.points = [];
+      }
+      member.way = way.points;
+      member.stranded = !way.reached;
+      member.wayFor = { ...to, stamp: this.stamp };
+    }
+    if (member.way.length === 0) return true;
+    if (member.tour?.talk) {
+      member.tour.talk = Math.max(0, member.tour.talk - dt);
+      if (member.tour.talk > 0) return false;
+      member.status = `Leading ${member.tour.led} guest${member.tour.led === 1 ? '' : 's'} to ${member.tour.next}`;
+    }
+    // A guide waits for stragglers
+    if (member.tour && member.tour.led > 0) {
+      const group = guests.filter((g) => g.guideId === member.id);
+      const close = group.filter((g) => Math.hypot(g.x - member.x, g.y - member.y) < 3.2).length;
+      if (group.length > 0 && close < group.length * 0.5) return false;
+    }
+    const next = { x: member.x, y: member.y, targetX: member.way[0].x, targetY: member.way[0].y, facingDir: member.facingDir };
+    const there = moveToward(next, member.tour && member.tour.led > 0 ? 1.45 : 1.95, dt);
+    member.x = next.x;
+    member.y = next.y;
+    member.facingDir = next.facingDir;
+    if (there) member.way.shift();
+    return member.way.length === 0;
+  }
+
+  /**
+   * Tours: the guide goes to where guests stand about, gathers a group and takes it from exhibit to exhibit, each
+   * further into the zoo, with a talk at every stop. The group is let go at the far end.
+   */
+  private guide(member: StaffEntity, map: TileMap, exhibits: readonly ExhibitInfo[], guests: GuestEntity[], dateLabel: string, onDuty: boolean): void {
+    const ground = this.ground!;
+    const group = guests.filter((g) => g.guideId === member.id);
+    const done = () => {
+      for (const g of group) g.guideId = undefined;
+      member.tour = undefined;
+    };
+    const gate = this.routeTo(map, map.entranceCenter);
+    const depth = (c: TileCoord) => gate[Math.floor(c.y) * map.width + Math.floor(c.x)] ?? -1;
+    const tour = member.tour;
+    if (!onDuty) {
+      done();
+      member.status = 'Idle';
+      member.actionTimer = 2.2;
+      return;
+    }
+
+    if (tour && tour.stops.length > 0) {
+      const ex = exhibits.find((e) => e.id === tour.stops[0]);
+      if (ex && group.length > 0 && !member.stranded) {
+        // At the stop: the talk
+        for (const g of group) {
+          if (Math.hypot(g.x - member.x, g.y - member.y) > 6) continue;
+          g.happiness = clamp(g.happiness + 9, 0, 100);
+          g.fun = clamp(g.fun + 20, 0, 100);
+          (g.been ??= []).push(ex.id);
+          pushGuestThought(g, `${member.name} told us all about ${ex.name}!`, dateLabel, 'good');
+        }
+        member.status = `Telling ${group.length} guest${group.length === 1 ? '' : 's'} about ${ex.name}`;
+        tour.talk = 5;
+      }
+      tour.stops.shift();
+      tour.led = group.length;
+      const next = exhibits.find((e) => e.id === tour.stops[0]);
+      const spot = next && group.length > 0 ? this.lookout(next, map, member) : null;
+      if (next && spot) {
+        // Some more may join on the way, if there is room
+        this.gather(member, guests, 12 - group.length, 2.6);
+        tour.spot = spot;
+        tour.next = next.name;
+        member.targetX = spot.x + 0.5;
+        member.targetY = spot.y + 0.5;
+        member.status = ex && group.length > 0 ? member.status : `Leading a tour to ${next.name}`;
+        return;
+      }
+      // The last talk, then everybody is free to look round
+      if (tour.talk) member.actionTimer = tour.talk;
+      done();
+      return;
+    }
+
+    // Gather a group here
+    const joined = tour ? this.gather(member, guests, 12, 4.5) : 0;
+    if (tour && joined > 0) {
+      const visitors = (e: ExhibitInfo) => guests.filter((g) => g.plan?.exhibitId === e.id || Math.hypot((g.plan?.x ?? g.x) - e.tiles[0].x, (g.plan?.y ?? g.y) - e.tiles[0].y) < 4).length;
+      const from = Math.max(0, depth(member));
+      const stops = exhibits
+        .map((e) => ({ e, spot: this.lookout(e, map, member) }))
+        .filter((c): c is { e: ExhibitInfo; spot: TileCoord } => c.spot !== null)
+        .map((c) => ({ id: c.e.id, spot: c.spot, name: c.e.name, far: depth(c.spot), worth: depth(c.spot) * 0.06 - visitors(c.e) * 0.35 + Math.random() * 1.5 }))
+        .sort((a, b) => b.worth - a.worth)
+        .slice(0, 4)
+        // Nearest to the entrance first, so that every stop leads deeper into the zoo
+        .sort((a, b) => (a.far < from - 6 ? 1000 : 0) + a.far - (b.far < from - 6 ? 1000 : 0) - b.far);
+      if (stops.length > 0) {
+        member.tour = { stops: stops.map((c) => c.id), spot: stops[0].spot, led: joined };
+        member.targetX = stops[0].spot.x + 0.5;
+        member.targetY = stops[0].spot.y + 0.5;
+        member.status = `Leading ${joined} guest${joined === 1 ? '' : 's'} to ${stops[0].name}`;
+        member.actionTimer = 1.2;
+        return;
+      }
+      for (const g of guests) if (g.guideId === member.id) g.guideId = undefined;
+    }
+
+    // Look for a knot of guests, rather near the entrance than deep in the zoo
+    let crowdAt: GuestEntity | null = null;
+    let most = 0;
+    for (const g of guests) {
+      if (g.leaving || g.guideId || g.leaderId || g.timeInPark > 165) continue;
+      let n = 0;
+      for (const o of guests) if (!o.leaving && !o.guideId && Math.abs(o.x - g.x) < 3.5 && Math.abs(o.y - g.y) < 3.5) n++;
+      const score = n * (1 + 12 / (12 + Math.max(0, depth(g)))) * (0.8 + Math.random() * 0.4);
+      if (score > most && ground.penAt(g.x, g.y) === 0) {
+        most = score;
+        crowdAt = g;
+      }
+    }
+    member.actionTimer = 1.5;
+    if (crowdAt) {
+      member.tour = { stops: [], spot: { x: Math.floor(crowdAt.x), y: Math.floor(crowdAt.y) }, led: 0 };
+      member.targetX = Math.floor(crowdAt.x) + 0.5;
+      member.targetY = Math.floor(crowdAt.y) + 0.5;
+      member.status = 'Gathering guests for a tour';
+    } else {
+      member.tour = undefined;
+      member.targetX = map.entranceCenter.x + 0.5 + Math.round(Math.random() * 2 - 1);
+      member.targetY = map.entranceCenter.y - 3.5 - Math.random() * 3;
+      member.status = 'Waiting for guests at the entrance';
+    }
+  }
+
+  /** Asks guests nearby along, families together. Returns how many come. */
+  private gather(member: StaffEntity, guests: GuestEntity[], room: number, radius: number): number {
+    let joined = 0;
+    const along = new Set<string>();
+    for (const g of guests) {
+      if (joined >= room) break;
+      if (g.leaving || g.guideId || g.leaderId || g.timeInPark > 185) continue;
+      if (Math.min(g.hunger, g.thirst, g.restroom, g.energy) < 40 || Math.hypot(g.x - member.x, g.y - member.y) > radius) continue;
+      if (Math.random() > 0.8) continue;
+      const family = guests.reduce((n, o) => n + (o.leaderId === g.id ? 1 : 0), 1);
+      if (joined > 0 && joined + family > room) continue;
+      g.guideId = member.id;
+      g.plan = undefined;
+      along.add(g.id);
+      joined += family;
+    }
+    for (const g of guests) if (g.leaderId && along.has(g.leaderId) && !g.leaving) g.guideId = member.id;
+    return joined;
+  }
+
+  /** A spot on a path to see an exhibit from, that can be walked to from the entrance. */
+  private lookout(ex: ExhibitInfo, map: TileMap, from: { x: number; y: number }): TileCoord | null {
+    const gate = this.routeTo(map, map.entranceCenter);
+    const views = (this.ground!.views.get(ex.id) ?? []).filter((v) => gate[v.y * map.width + v.x] >= 0);
+    if (views.length === 0) return null;
+    return views[0] && Math.random() < 0.5
+      ? views[Math.floor(Math.random() * views.length)]
+      : views.reduce((a, b) => (Math.hypot(a.x - from.x, a.y - from.y) <= Math.hypot(b.x - from.x, b.y - from.y) ? a : b));
+  }
+
+  /** Of the two sides of a fence, the one that is not in an exhibit. */
+  private outerSide(map: TileMap, c: TileCoord): TileCoord {
+    if (!map.getTile(c.x, c.y)?.exhibitId) return c;
+    const near = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1], [0, -2], [2, 0], [0, 2], [-2, 0]];
+    for (const [dx, dy] of near) {
+      const t = map.getTile(c.x + dx, c.y + dy);
+      if (t && !t.exhibitId && !t.isExterior && !TERRAIN_MAP[t.terrain].isWater) return { x: t.x, y: t.y };
+    }
+    return c;
   }
 
   /** Sends a diver to the next thing to see to in a tank. */
@@ -2019,9 +2320,10 @@ export class SimulationEngine {
     member.status = tank.show ? 'Watching over the show' : Math.random() < 0.5 ? `Scrubbing the glass of ${tank.name}` : `Checking the reef in ${tank.name}`;
   }
 
-  private clearNearbyWaste(litter: LitterItem[], x: number, y: number): void {
+  private clearNearbyWaste(litter: LitterItem[], map: TileMap, x: number, y: number): void {
+    const pen = map.getTile(Math.floor(x), Math.floor(y))?.exhibitId;
     for (let li = litter.length - 1; li >= 0; li--) {
-      if (litter[li].isAnimalWaste && Math.hypot(litter[li].x - x, litter[li].y - y) <= 4.5) {
+      if (litter[li].isAnimalWaste && map.getTile(litter[li].x, litter[li].y)?.exhibitId === pen && Math.hypot(litter[li].x - x, litter[li].y - y) <= 4.5) {
         litter.splice(li, 1);
       }
     }
@@ -2033,14 +2335,11 @@ export class SimulationEngine {
     exhibits: readonly ExhibitInfo[],
   ): void {
     const ex = exhibits[Math.floor(Math.random() * exhibits.length)];
-    const ladder = ex && ladderOf(map, ex);
-    if (ladder) {
-      const next = wayRound(map, exhibits, member, ladder.foot);
-      member.targetX = next.x;
-      member.targetY = next.y;
-    } else if (ex && ex.gateCoord) {
-      member.targetX = ex.gateCoord.x + 0.5;
-      member.targetY = ex.gateCoord.y + 0.5;
+    // In front of the gate or the ladder, not inside
+    const front = ex && (ladderOf(map, ex)?.foot ?? gateFront(map, ex));
+    if (front) {
+      member.targetX = front.x;
+      member.targetY = front.y;
     } else {
       member.targetX = clamp(map.entranceCenter.x + (Math.random() * 10 - 5), 3, map.width - 4);
       member.targetY = clamp(map.entranceCenter.y - 8 + (Math.random() * 6 - 3), 3, map.height - 4);

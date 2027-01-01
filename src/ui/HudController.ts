@@ -60,6 +60,7 @@ import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS, ZOOKEEPER_PORTRAIT_SVG } from '
 import { BIOMES, biomeOfAnimal, biomesOf, type BiomeId } from '../data/biomes';
 import { BREEDING, careCost, DIETS, ENRICHMENT, exhibitGoals, HABITATS, mainSpecies, PERK_INFO, speciesName } from '../world/exhibitCare';
 import { ALL_ANIMALS as COMPLETE_ANIMALS } from '../data/animals';
+import { breedingNote } from '../world/breeding';
 import { SHOWS, showsFor, type ShowKind } from '../world/marineShows';
 import { REEF_GROUPS, reefGroup } from '../data/marineMania/reefScenery';
 import { ICONS, speedArrows } from './Icons';
@@ -1612,7 +1613,9 @@ export class HudController {
       const breakdown = exhibit?.suitabilityBySpecies[a.speciesId];
       const tips = a.isEgg
         ? [
-            'Dinosaur Egg incubating! Hire a Dino Scientist or place an Egg Incubator nearby to hatch it rapidly.',
+            cfg.pack === 'dinoDigs'
+              ? 'An egg only hatches once a Dino Scientist has looked after it, or next to an Egg Incubator.'
+              : 'This egg only hatches once a zookeeper has looked after it.',
           ]
         : a.isEscaped
           ? ['This animal got out! Staff will bring it home, or tap Recapture. Then see to its mood and the fence.']
@@ -1678,11 +1681,10 @@ export class HudController {
                 ${
                   a.isEgg
                     ? `<span class="zt-badge">Egg ${Math.round(a.eggProgress)}%</span>`
-                    : a.isPregnant
-                      ? `<span class="zt-badge" style="background:#dff5e1;color:#1b6327;">Expecting (${Math.round(a.pregnancyProgress)}%)</span>`
-                      : `<span class="zt-badge">${a.isBaby ? 'Too young to breed' : 'Ready to breed'}</span>`
+                    : ''
                 }
               </div>
+              ${a.isEgg || a.isEscaped ? '' : `<div class="zt-inspector-tip" id="breeding-note"><strong>Family:</strong> ${escapeHtml(breedingNote(a, exhibit ?? null, this.store.animals))}</div>`}
               <div class="zt-inspector-tip">
                 <strong>Compatible Species:</strong> ${compatibleNames.length > 0 ? compatibleNames.join(', ') : 'Same species only'}
               </div>

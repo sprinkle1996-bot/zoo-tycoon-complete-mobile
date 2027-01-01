@@ -31,8 +31,8 @@ const ENRICHMENT_COST = [0, 60, 160] as const;
 
 export const BREEDING = [
   { name: 'Off', note: 'No babies' },
-  { name: 'Natural', note: 'Babies when they’re content' },
-  { name: 'Encourage', note: 'Quiet nest boxes: babies come sooner' },
+  { name: 'Natural', note: 'A contented pair has babies now and then' },
+  { name: 'Encourage', note: 'Quiet nest boxes: twice the chance of babies' },
 ] as const;
 const BREEDING_COST = [0, 0, 90] as const;
 const TALK_COST = 110;

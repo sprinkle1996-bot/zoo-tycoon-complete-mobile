@@ -4,7 +4,7 @@ import { covers, doorstep, plotOf, plotSize, plotTiles, type PlotRect, sceneryCo
 import { careCost, exhibitGoals, HABITATS, mainSpecies, speciesName } from '../world/exhibitCare';
 import { planLandscape, type LandscapePlan } from '../world/landscaper';
 import type { ShowKind } from '../world/marineShows';
-import { ladderOf, wayRound } from '../world/tankLadder';
+import { DAYS_PER_SECOND, FIRST_BIRTH_GRANTS, laysEggs } from '../world/breeding';
 import { expandExhibit, planAllRound, planSide, sideOf, type ExpandPlan } from '../world/expandExhibit';
 import {
   carryOut,
@@ -151,7 +151,6 @@ export interface SandboxOptions {
 }
 
 const SIM_TICK_SECONDS = 1 / 20;
-const DAYS_PER_SECOND_1X = 0.55;
 
 const STAFF_NAMES: Record<StaffRole, string[]> = {
   zookeeper: ['Keeper Alex', 'Keeper Jordan', 'Keeper Priya', 'Keeper Mateo'],
@@ -764,6 +763,7 @@ export class GameStore {
       awards: createDefaultAwards(),
       research: createDefaultResearchState(),
       triggeredEasterEggs: [],
+      birthGrants: [],
       animalFilterExhibitId: null,
       activeDock: null,
       constructionTab: 'terrain',
@@ -1042,6 +1042,7 @@ export class GameStore {
     } else {
       this.state.research = createDefaultResearchState();
     }
+    this.state.birthGrants = Array.isArray(save.birthGrants) ? [...save.birthGrants] : [];
     this.state.triggeredEasterEggs = Array.isArray(save.triggeredEasterEggs)
       ? [...save.triggeredEasterEggs]
       : [];
@@ -1321,24 +1322,44 @@ export class GameStore {
         this.pushMessage(text, 'success');
       }
     },
-    onBirth: (speciesId, x, y, exhibitId) => {
-      const cfg = ANIMAL_CATALOG[speciesId];
-      const isEgg = Boolean(cfg?.hatchedFromEgg);
-      const babySex: 'M' | 'F' = Math.random() < 0.5 ? 'M' : 'F';
-      const baby = this.spawnAnimal(speciesId, x, y, exhibitId, !isEgg, isEgg, babySex);
+    onBirth: (father, young, exhibit) => {
+      const cfg = ANIMAL_CATALOG[father.speciesId];
+      const isEgg = laysEggs(father.speciesId);
+      const mother = this.animals.find((a) => a.id === father.mateId);
+      const free = exhibit.tiles.filter((c) => {
+        const t = this.map.getTile(c.x, c.y);
+        return t && !exhibit.solid.has(`${c.x},${c.y}`) && TERRAIN_MAP[t.terrain].isWater === Boolean(cfg.requiresTank);
+      });
+      let first: AnimalEntity | null = null;
+      for (let i = 0; i < young; i++) {
+        const spot = free[Math.floor(Math.random() * free.length)];
+        const baby = this.spawnAnimal(father.speciesId, spot ? spot.x + 0.5 : father.x, spot ? spot.y + 0.5 : father.y, exhibit.id, !isEgg, isEgg, Math.random() < 0.5 ? 'M' : 'F');
+        baby.fatherId = father.id;
+        baby.motherId = mother?.id;
+        first ??= baby;
+      }
+      // Everybody of their kind is pleased
+      for (const a of this.animals) if (a.exhibitId === exhibit.id && a.speciesId === father.speciesId) a.happiness = Math.min(100, a.happiness + 12);
+      const who = mother?.name ?? `A ${cfg.name}`;
       let birthMsg = isEgg
-        ? `A new ${cfg.name} egg was laid!`
-        : `A baby ${cfg.name} was born!`;
+        ? `${who} laid ${young === 1 ? 'an egg' : `${young} eggs`}! ${cfg.pack === 'dinoDigs' ? 'A Dino Scientist' : 'A zookeeper'} has to look after ${young === 1 ? 'it' : 'them'}.`
+        : `${who} gave birth to ${young === 1 ? 'a baby' : `${young} babies`}!`;
+      const grant = FIRST_BIRTH_GRANTS[father.speciesId];
+      if (grant && !this.state.birthGrants.includes(father.speciesId)) {
+        this.state.birthGrants.push(father.speciesId);
+        this.state.economy.cash += grant;
+        birthMsg += ` The first one born here earns a $${grant.toLocaleString()} grant!`;
+      }
       if (
         this.state.research.unlockedIds.includes('cons_endangered_animals') ||
         this.state.research.unlockedIds.includes('conservation_breeding')
       ) {
-        this.state.economy.cash += 500;
-        birthMsg += ' (+$500 Conservation Grant!)';
+        this.state.economy.cash += 500 * young;
+        birthMsg += ` (+$${500 * young} Conservation Grant!)`;
       }
       const births = this.state.scenario.objectives.find((o) => o.id === 'births');
-      if (births && this.state.scenario.status === 'active') births.current += 1;
-      this.showBanner(birthMsg, 'success', { kind: 'animal', animalId: baby.id });
+      if (births && this.state.scenario.status === 'active') births.current += young;
+      if (first) this.showBanner(birthMsg, 'success', { kind: 'animal', animalId: first.id });
       this.notify(birthMsg, 'success');
       this.exhibitsDirty = true;
     },
@@ -1455,7 +1476,7 @@ export class GameStore {
     advanceGroup('research', research.researchFunding, RESEARCH_CATEGORIES);
     advanceGroup('conservation', research.conservationFunding, CONSERVATION_CATEGORIES);
 
-    date.dayProgress += simDt * DAYS_PER_SECOND_1X;
+    date.dayProgress += simDt * DAYS_PER_SECOND;
     let shouldEmit = false;
 
     while (date.dayProgress >= 1) {
@@ -3932,7 +3953,7 @@ export class GameStore {
       trainingLevel: cfg?.trainableForShows ? 25 : 0,
       isEscaped: !exhibitId,
       isSick: false,
-      breedCooldown: 30,
+      breedCooldown: 0,
       wanderTimer: 0.8,
       needsCleanCount: 0,
     };
@@ -4081,6 +4102,9 @@ export class GameStore {
     s.y = coord.y + 0.5;
     s.targetX = s.x;
     s.targetY = s.y;
+    s.way = undefined;
+    s.tour = undefined;
+    s.boundFor = undefined;
     s.actionTimer = 0.2;
     this.state.activeTool = { kind: 'pan' };
     this.state.inspector = { kind: 'staff', staffId: s.id };
@@ -4248,9 +4272,8 @@ export class GameStore {
         : 'zookeeper';
 
     const gate = ex.gateCoord ?? ex.tiles[0];
-    const ladder = ladderOf(this.map, ex);
-    const gx = ladder?.foot.x ?? gate.x + 0.5;
-    const gy = ladder?.foot.y ?? gate.y + 0.5;
+    const gx = gate.x + 0.5;
+    const gy = gate.y + 0.5;
 
     let candidates = this.staff.filter((s) => s.role === desiredRole);
     if (candidates.length === 0 && desiredRole !== 'zookeeper') {
@@ -4272,12 +4295,13 @@ export class GameStore {
     candidates.sort((a, b) => Math.hypot(a.x - gx, a.y - gy) - Math.hypot(b.x - gx, b.y - gy));
     const chosen = candidates[0];
     if (chosen.role === 'marine_specialist') {
-      // Goes round other tanks, and climbs out of one first if need be
+      // Climbs out of another tank first if need be
       chosen.calledTo = exhibitId;
     } else {
-      const next = ladder ? wayRound(this.map, this.exhibits, chosen, ladder.foot) : { x: gx, y: gy };
-      chosen.targetX = next.x;
-      chosen.targetY = next.y;
+      // In by the gate
+      chosen.targetX = gx;
+      chosen.targetY = gy;
+      chosen.boundFor = exhibitId;
     }
     chosen.actionTimer = 0.25;
     chosen.status = `Responding to ${ex.name}`;
