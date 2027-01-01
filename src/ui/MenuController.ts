@@ -1,6 +1,6 @@
 import type { SoundManager } from '../audio/SoundManager';
 import { isScenarioUnlocked, SCENARIOS } from '../data/scenarios';
-import type { GameStore, SandboxOptions } from '../engine/GameStore';
+import { MAP_SIZES, type GameStore, type SandboxOptions } from '../engine/GameStore';
 import {
   deleteZooSlot,
   getCompletedScenarios,
@@ -397,15 +397,8 @@ export class MenuController {
 
             <div class="zt-setup-panel">
               <span class="zt-setup-label">Map Size</span>
-              <div class="zt-segmented" role="radiogroup" aria-label="Map Size">
-                ${(
-                  [
-                    { size: 40, name: 'Small', dim: '40×40' },
-                    { size: 60, name: 'Medium', dim: '60×60' },
-                    { size: 80, name: 'Large', dim: '80×80' },
-                    { size: 100, name: 'Huge', dim: '100×100' },
-                  ] as const
-                )
+              <div class="zt-segmented zt-size-grid" role="radiogroup" aria-label="Map Size">
+                ${MAP_SIZES.map((o) => ({ ...o, dim: `${o.size}×${o.size}` }))
                   .map(
                     (opt) => `
                   <button

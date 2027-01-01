@@ -1,3 +1,4 @@
+import { packTiles, unpackTiles, type PackedTiles } from '../world/tilePack';
 import type {
   AnimalEntity,
   LitterItem,
@@ -100,6 +101,11 @@ export interface SavedZooEntry {
 
 function formatGameDate(date: GameDate): string {
   return `Year ${date.year}, Month ${date.month}`;
+}
+
+/** What goes into storage or a file: the same save with its tiles packed. */
+export function toText(save: ZooSaveFile): string {
+  return JSON.stringify({ ...save, tiles: undefined, packed: packTiles(save.tiles) });
 }
 
 export function serializeZoo(store: GameStore): ZooSaveFile {
@@ -272,7 +278,7 @@ export function saveZooSlot(
     slotId = `zoo_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
   }
 
-  const serialized = JSON.stringify(payload);
+  const serialized = toText(payload);
   localStorage.setItem(`${SAVE_SLOT_PREFIX}${slotId}`, serialized);
 
   const entry = makeEntryFromSave(slotId, payload, Boolean(options.isAutosave));
@@ -336,7 +342,7 @@ export function saveImportedZoo(payload: ZooSaveFile): SavedZooEntry {
     ...payload,
     savedAt: payload.savedAt || new Date().toISOString(),
   };
-  localStorage.setItem(`${SAVE_SLOT_PREFIX}${slotId}`, JSON.stringify(normalized));
+  localStorage.setItem(`${SAVE_SLOT_PREFIX}${slotId}`, toText(normalized));
   const entry = makeEntryFromSave(slotId, normalized, false);
   const list = readSavesIndex();
   list.unshift(entry);
@@ -402,7 +408,11 @@ export function loadFromLocalStorage(): ZooSaveFile | null {
 }
 
 export function parseSaveJson(rawJson: string): ZooSaveFile {
-  const data = JSON.parse(rawJson) as Partial<ZooSaveFile>;
+  const data = JSON.parse(rawJson) as Partial<ZooSaveFile> & { packed?: PackedTiles };
+  if (data?.packed && Array.isArray(data.packed.runs) && Array.isArray(data.packed.kinds)) {
+    data.tiles = unpackTiles(data.packed, Number(data.mapWidth) * Number(data.mapHeight));
+    delete data.packed;
+  }
   if (
     !data ||
     data.version !== 1 ||
@@ -427,7 +437,7 @@ export async function exportZooJson(store: GameStore): Promise<string | null> {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
   const filename = `${slug || 'zoo-tycoon-save'}.json`;
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const blob = new Blob([toText(payload)], { type: 'application/json' });
   const file = new File([blob], filename, { type: 'application/json' });
   if (window.matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     try {

@@ -421,3 +421,15 @@
 .zt-show-card .zt-star-head span { font-size: 12px; opacity: 0.85; white-space: nowrap; }
 .zt-show-card .zt-item-name { padding: 6px 10px; }
 .zt-show-card .zt-item-name:disabled { opacity: 0.5; }
+
+/* ---------- land ---------- */
+.zt-land-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; }
+.zt-land-card > div { flex: 1 1 200px; }
+.zt-land-card p { margin: 3px 0 0; font-size: 13px; line-height: 1.35; }
+.zt-size-grid { display: grid !important; grid-template-columns: repeat(auto-fit, minmax(74px, 1fr)); gap: 4px; }
+
+/* ---------- funding in free play ---------- */
+.zt-funding { display: grid; gap: 8px; }
+.zt-funding-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.zt-funding-row .zt-action-btn { min-width: 0; padding-left: 4px; padding-right: 4px; white-space: nowrap; }
+#dock-drawer .zt-funding { margin: 6px 0 8px; }

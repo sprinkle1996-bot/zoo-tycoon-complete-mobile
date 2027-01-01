@@ -3,7 +3,7 @@ import { distanceTo, frontDoor } from '../world/footprints';
 import { castFor, performance, SHOW_REST, showClock, SHOWS, showsFor, type ShowKind } from '../world/marineShows';
 import { breed } from '../world/breeding';
 import { entryDone, entryPose, ladderOf, startEntry } from '../world/tankLadder';
-import { gateFront, Walkways, type Walker } from '../world/walkways';
+import { gateFront, groundSignature, Walkways, type Walker } from '../world/walkways';
 import { fenceHeightNeeded, maxCliffStep } from '../world/enclosureHeights';
 import { evaluateGuestLowNeedThought, rollDonationBoxAmount } from '../core/GuestAI';
 import { findDrtCaptureTarget, getTourGuideDonationMultiplier } from '../core/StaffSystem';
@@ -29,6 +29,11 @@ const SHIRT_COLORS = ['#d9534f', '#3b82c4', '#e6a23c', '#53a653', '#c96bb8', '#3
 const HAT_COLORS = ['#f3e2b8', '#425870', '#8c5332', '#2f633c', '#d4823b'];
 
 const MAX_ACTIVE_GUESTS = 96;
+/** Bigger grounds and more to see bring more people at once. */
+const guestLimit = (map: TileMap, exhibits: number): number =>
+  Math.round(Math.min(Math.max(MAX_ACTIVE_GUESTS, Math.max(map.width, map.height) * 1.1 - 14), Math.max(MAX_ACTIVE_GUESTS, 50 + exhibits * 3)));
+/** How much more than an ordinary zoo there is of the grounds, and so of everything lying about. */
+export const sprawl = (map: TileMap): number => Math.max(1, (map.width * map.height) / 10000);
 
 const FIRST_NAMES_F = ['Ada', 'Bea', 'Carmen', 'Dina', 'Esther', 'Farah', 'Greta', 'Hana', 'Ines', 'June', 'Keiko', 'Lena', 'Maya', 'Nora', 'Opal', 'Priya', 'Rosa', 'Tess'];
 const FIRST_NAMES_M = ['Abel', 'Boris', 'Cal', 'Dev', 'Emil', 'Felix', 'Gus', 'Hugo', 'Ivan', 'Jonah', 'Kofi', 'Leo', 'Milo', 'Nate', 'Omar', 'Pete', 'Ravi', 'Theo'];
@@ -231,6 +236,9 @@ export class SimulationEngine {
   private groundAge = 0;
   private stamp = 0;
   private clock = 0;
+  /** Steps along paths to the furthest corner of the zoo. */
+  private reach = 0;
+  private nearby = new Map<string, { guests: number; dung: number; until: number }>();
   /** Exhibits a member of staff found no way into, and until when not to try again. */
   private noWay = new Map<string, number>();
 
@@ -250,13 +258,16 @@ export class SimulationEngine {
   ): void {
     this.clock += dt;
     this.groundAge += dt;
-    const changed = this.groundFor !== exhibits;
-    if (!this.ground || changed || this.groundAge > 4 || this.ground.width !== map.width || this.ground.height !== map.height) {
-      this.ground = new Walkways(map, exhibits, buildings);
+    if (!this.ground || this.groundFor !== exhibits || this.groundAge > 2) {
       this.groundFor = exhibits;
       this.groundAge = 0;
-      if (changed) this.stamp++;
-      this.routeCache.clear();
+      const signature = groundSignature(map, exhibits, buildings);
+      if (!this.ground || signature !== this.stamp) {
+        this.ground = new Walkways(map, exhibits, buildings);
+        this.stamp = signature;
+        this.routeCache.clear();
+        this.reach = this.routeTo(map, map.entranceCenter).reduce((m, d) => (d > m ? d : m), 0);
+      }
     }
     this.updateExhibitsAndShows(dt, map, exhibits, animals, guests, buildings, dateLabel, callbacks);
     this.updateAnimals(dt, map, exhibits, animals, guests, litter, callbacks);
@@ -420,13 +431,13 @@ export class SimulationEngine {
     litter: LitterItem[],
     callbacks: SimCallbacks,
   ): void {
+    const exhibitById = new Map(exhibits.map((e) => [e.id, e]));
+    const dung = litter.filter((l) => l.isAnimalWaste);
     for (const animal of animals) {
       const cfg = ANIMAL_CATALOG[animal.speciesId];
       if (!cfg) continue;
 
-      const exhibit = animal.exhibitId
-        ? exhibits.find((e) => e.id === animal.exhibitId) ?? null
-        : null;
+      const exhibit = animal.exhibitId ? exhibitById.get(animal.exhibitId) ?? null : null;
 
       // Dinosaur Digs Egg Incubation State
       if (animal.isEgg) {
@@ -467,10 +478,15 @@ export class SimulationEngine {
           ? exhibit.filterCount > 0
           : exhibit.shelters.length > 0
         : false;
-      let nearbyGuests = 0;
-      for (const g of guests) {
-        if (Math.hypot(g.x - animal.x, g.y - animal.y) <= 5.2) nearbyGuests++;
+      // Who and what is close by is looked at a few times a second, not at every step
+      let near = this.nearby.get(animal.id);
+      if (!near || near.until <= this.clock) {
+        near = { guests: 0, dung: 0, until: this.clock + 0.35 + Math.random() * 0.15 };
+        for (const g of guests) if (Math.abs(g.x - animal.x) <= 5.2 && Math.hypot(g.x - animal.x, g.y - animal.y) <= 5.2) near.guests++;
+        for (const l of dung) if (Math.abs(l.x - animal.x) < 5 && Math.hypot(l.x - animal.x, l.y - animal.y) < 5) near.dung++;
+        this.nearby.set(animal.id, near);
       }
+      const nearbyGuests = near.guests;
       const crowdStress = !hasShelter && nearbyGuests >= 2 ? nearbyGuests * (perks.shade ? 0.15 : 0.35) : 0;
       const privacyDelta = hasShelter ? 0.45 - Math.max(0, nearbyGuests - 5) * 0.08 : -0.18 - crowdStress;
       animal.privacy = clamp(animal.privacy + privacyDelta * dt, 10, 100);
@@ -518,9 +534,7 @@ export class SimulationEngine {
       animal.fun = clamp((typeof animal.fun === 'number' ? animal.fun : 76) + (toyRecovery + play.fun + (perks.wallow ? 0.3 : 0)) * dt, 10, 100);
 
       // 4. Health logic (starving, dehydrated, dirty waste, or murky water)
-      const wasteNearby = litter.filter(
-        (l) => l.isAnimalWaste && Math.hypot(l.x - animal.x, l.y - animal.y) < 5,
-      ).length;
+      const wasteNearby = near.dung;
       const murkyTank = Boolean(cfg.requiresTank && exhibit && exhibit.waterCleanliness < 40);
       if (animal.hunger < 20 || animal.thirst < 20 || wasteNearby >= 4 || murkyTank) {
         animal.health = clamp(animal.health - dt * 0.55, 10, 100);
@@ -577,7 +591,7 @@ export class SimulationEngine {
         !cfg.requiresTank &&
         !animal.isEscaped &&
         Math.random() < dt * (perks.clinic ? 0.007 : 0.014) &&
-        litter.length < 44
+        litter.length < 44 * sprawl(map)
       ) {
         litter.push({
           id: `waste_${this.litterIdSeq++}`,
@@ -742,8 +756,7 @@ export class SimulationEngine {
       ? Math.min(100, before + dt * RESTLESS_PER_SECOND * (0.6 + cfg.escapeRisk * 0.6))
       : Math.max(0, before - dt * RESTLESS_PER_SECOND * 2);
     animal.restless = now;
-    const others = animals.some((a) => a !== animal && a.exhibitId === exhibit.id && (a.restless ?? 0) >= 40);
-    if (reason && before < 40 && now >= 40 && !others) {
+    if (reason && before < 40 && now >= 40 && !animals.some((a) => a !== animal && a.exhibitId === exhibit.id && (a.restless ?? 0) >= 40)) {
       callbacks.onNotify(`${animal.name} (${cfg.shortName}) is getting restless: ${reason}.`, 'warning');
     }
     if (now < 100) return;
@@ -760,6 +773,23 @@ export class SimulationEngine {
     } else return;
     // The excitement is over for the others
     for (const other of animals) if (other.exhibitId === exhibit.id) other.restless = Math.min(other.restless ?? 0, 20);
+  }
+
+  /** The loose animal a keeper should go after: the one it is after already, or the nearest that nobody else is. */
+  private pickChase(member: StaffEntity, staff: readonly StaffEntity[], loose: readonly AnimalEntity[]): AnimalEntity | null {
+    const mine = loose.find((a) => a.id === member.chasing);
+    if (mine) return mine;
+    member.chasing = undefined;
+    if (loose.length === 0) return null;
+    const team = staff.filter((o) => o.role === member.role);
+    const taken = new Set(team.filter((o) => o !== member && o.chasing).map((o) => o.chasing));
+    if (taken.size >= Math.ceil(team.length / 3)) return null;
+    let best: AnimalEntity | null = null;
+    for (const a of loose) {
+      if (taken.has(a.id)) continue;
+      if (!best || Math.hypot(a.x - member.x, a.y - member.y) < Math.hypot(best.x - member.x, best.y - member.y)) best = a;
+    }
+    return best;
   }
 
   /** Where a caught animal belongs: its old exhibit, or another with its own kind. */
@@ -841,7 +871,8 @@ export class SimulationEngine {
     dateLabel: string,
     callbacks: SimCallbacks,
   ): void {
-    if (guests.length >= MAX_ACTIVE_GUESTS) return;
+    const limit = guestLimit(map, new Set(animals.map((a) => a.exhibitId)).size);
+    if (guests.length >= limit) return;
 
     const speciesList = Array.from(
       new Set(animals.filter((a) => !a.isEscaped && !a.isEgg).map((a) => a.speciesId)),
@@ -862,7 +893,7 @@ export class SimulationEngine {
 
     const ex = map.entranceCenter.x;
     const ey = map.entranceCenter.y;
-    const partySize = Math.min(rollPartySize(), MAX_ACTIVE_GUESTS - guests.length);
+    const partySize = Math.min(rollPartySize(), limit - guests.length);
     // A party of three uses up three arrivals, so groups never change the overall guest flow
     this.guestSpawnTimer = -interval * (partySize - 1);
     const surname = pickOne(SURNAMES);
@@ -950,6 +981,8 @@ export class SimulationEngine {
     // How many are at or on their way to each exhibit, so that the next guest can pick a quieter one
     const crowd = new Map<string, number>();
     for (const g of guests) if (g.plan?.exhibitId) crowd.set(g.plan.exhibitId, (crowd.get(g.plan.exhibitId) ?? 0) + 1);
+    // It takes longer to see a large zoo
+    const stretch = Math.max(1, Math.min(1.8, this.reach / 75));
     const byId = new Map(guests.map((g) => [g.id, g]));
 
     for (let i = guests.length - 1; i >= 0; i--) {
@@ -1016,7 +1049,7 @@ export class SimulationEngine {
         }
       }
 
-      if (g.timeInPark > 225 || (g.happiness < 20 && g.timeInPark > 28)) {
+      if (g.timeInPark > 225 * stretch || (g.happiness < 20 && g.timeInPark > 28)) {
         g.leaving = true;
       }
 
@@ -1067,12 +1100,22 @@ export class SimulationEngine {
     dateLabel: string,
     callbacks: SimCallbacks,
   ): void {
+    let resident: AnimalEntity | null = null;
+    let gap = 4.8;
+    for (const a of animals) {
+      const dx = a.x - g.x;
+      const dy = a.y - g.y;
+      if (dx > gap || dx < -gap || dy > gap || dy < -gap || !a.exhibitId || a.isEgg) continue;
+      const d = Math.hypot(dx, dy);
+      if (d <= gap) {
+        gap = d;
+        resident = a;
+      }
+    }
+    if (!resident) return;
     for (const ex of exhibits) {
       if (ex.animalIds.length === 0) continue;
-      const resident = animals.find(
-        (a) => a.exhibitId === ex.id && !a.isEgg && Math.hypot(a.x - g.x, a.y - g.y) <= 4.8,
-      );
-      if (!resident) continue;
+      if (ex.id !== resident.exhibitId) continue;
       const cfg = ANIMAL_CATALOG[resident.speciesId];
       if (!cfg) continue;
 
@@ -1240,7 +1283,7 @@ export class SimulationEngine {
           'good',
         );
         this.sell(g, b, price, 'concessions', callbacks);
-        this.maybeDropLitter(g, buildings, litter);
+        this.maybeDropLitter(g, map, buildings, litter);
         return;
       }
 
@@ -1305,10 +1348,11 @@ export class SimulationEngine {
 
   private maybeDropLitter(
     g: GuestEntity,
+    map: TileMap,
     buildings: readonly PlacedBuilding[],
     litter: LitterItem[],
   ): void {
-    if (litter.length >= 44) return;
+    if (litter.length >= 44 * sprawl(map)) return;
     const hasTrashBin = buildings.some(
       (b) => b.buildingId === 'trash_can' && Math.hypot(b.x - g.x, b.y - g.y) <= 5.5,
     );
@@ -1535,6 +1579,7 @@ export class SimulationEngine {
         queue.push(ni);
       }
     }
+    if (this.routeCache.size > 260) this.routeCache.clear();
     this.routeCache.set(key, dist);
     return dist;
   }
@@ -1603,9 +1648,26 @@ export class SimulationEngine {
       }
       const afloat = map.getTile(Math.floor(member.x), Math.floor(member.y));
       const swims = Boolean(afloat && afloat.tankLevel > 0 && TERRAIN_MAP[afloat.terrain].isWater);
+      if (member.chasing) {
+        // It doesn't wait where it was first seen
+        const prey = animals.find((a) => a.id === member.chasing);
+        if (!prey?.isEscaped) member.chasing = undefined;
+        else if (Math.hypot(prey.x - member.targetX, prey.y - member.targetY) > 2.5) {
+          member.targetX = prey.x;
+          member.targetY = prey.y;
+        } else if (Math.hypot(prey.x - member.x, prey.y - member.y) < 2.5) member.way = [];
+      }
       const arrived = swims ? moveToward(member, 1.35, dt) : this.walk(member, dt, guests);
       member.actionTimer -= dt;
       if (!arrived || member.actionTimer > 0) continue;
+      if (member.stranded && member.chasing) {
+        // Out of reach for now: across water, say
+        const prey = animals.find((a) => a.id === member.chasing);
+        if (prey && Math.hypot(prey.x - member.x, prey.y - member.y) > 3) {
+          this.noWay.set(`${member.id}|${prey.id}`, this.clock + 20);
+          member.chasing = undefined;
+        }
+      }
       if (member.stranded && member.boundFor) {
         // No gate that leads there: see to the others, and try again later
         this.noWay.set(`${member.id}|${member.boundFor}`, this.clock + 25);
@@ -1623,18 +1685,21 @@ export class SimulationEngine {
       };
 
       if (member.role === 'zookeeper') {
-        let loose: AnimalEntity | null = null;
-        for (const a of animals) {
-          if (!a.isEscaped || a.isEgg || ANIMAL_CATALOG[a.speciesId]?.pack !== 'base' || ANIMAL_CATALOG[a.speciesId]?.requiresTank) continue;
-          if (!loose || Math.hypot(a.x - member.x, a.y - member.y) < Math.hypot(loose.x - member.x, loose.y - member.y)) loose = a;
-        }
+        // One keeper to each loose animal, and most of them stay with the feeding
+        const loose = this.pickChase(
+          member,
+          staff,
+          animals.filter((a) => a.isEscaped && !a.isEgg && ANIMAL_CATALOG[a.speciesId]?.pack === 'base' && !ANIMAL_CATALOG[a.speciesId]?.requiresTank && canGo(a.id)),
+        );
         if (loose && findHomeExhibit(loose, exhibits, animals)) {
           if (Math.hypot(loose.x - member.x, loose.y - member.y) <= 3 && this.returnHome(loose, exhibits, animals)) {
             callbacks.onNotify(`${member.name} brought ${loose.name} home.`, 'success');
             callbacks.onExhibitsDirty();
+            member.chasing = undefined;
             member.status = `Returned ${loose.name}`;
             member.actionTimer = 1.2;
           } else {
+            member.chasing = loose.id;
             member.targetX = loose.x;
             member.targetY = loose.y;
             member.status = `Catching ${loose.name}`;
@@ -1648,7 +1713,7 @@ export class SimulationEngine {
             ANIMAL_CATALOG[a.speciesId]?.pack === 'base' &&
             a.exhibitId === hereId &&
             isAllowedExhibit(a.exhibitId) &&
-            Math.hypot(a.x - member.x, a.y - member.y) <= 2.8 &&
+            Math.hypot(a.x - member.x, a.y - member.y) <= 5 &&
             ((duties.feedAnimals && (a.hunger < 85 || a.thirst < 85)) ||
               (duties.healAnimals && (a.isSick || a.health < 90))),
         );
@@ -1696,9 +1761,11 @@ export class SimulationEngine {
             .map((e) => e.id),
         );
         // Finish the exhibit first, and leave the ones a colleague is seeing to
+        const busy = new Set(staff.filter((o) => o !== member && o.role === member.role && !o.chasing).map((o) => o.boundFor));
         const urgency = (a: AnimalEntity) => {
           const low = Math.min(a.hunger, a.thirst, a.health);
-          return low - (a.exhibitId === hereId && low < 85 ? 30 : 0) + (taken(a.exhibitId!) && low > 30 ? 40 : 0);
+          const needy = (duties.feedAnimals && Math.min(a.hunger, a.thirst) < 85) || (duties.healAnimals && (a.isSick || a.health < 90));
+          return (needy ? 0 : 1000) + low * 0.7 + Math.hypot(a.x - member.x, a.y - member.y) * 0.5 - (a.exhibitId === hereId ? 60 : 0) + (busy.has(a.exhibitId!) ? 150 : 0);
         };
         const candidates = animals
           .filter(
@@ -1727,12 +1794,20 @@ export class SimulationEngine {
         }
 
         if (duties.cleanExhibits) {
-          const waste = litter.find((l) => {
-            if (!l.isAnimalWaste) return false;
+          // The nearest pile, where no colleague is at work already
+          let waste: LitterItem | undefined;
+          let gap = Infinity;
+          for (const l of litter) {
+            if (!l.isAnimalWaste) continue;
             const pen = map.getTile(l.x, l.y)?.exhibitId ?? null;
-            if (pen && !gatedIds.has(pen)) return false;
-            return !assignedSet || (pen ? assignedSet.has(pen) : false);
-          });
+            if (pen && (!gatedIds.has(pen) || (pen !== hereId && taken(pen)))) continue;
+            if (assignedSet && !(pen && assignedSet.has(pen))) continue;
+            const d = Math.hypot(l.x - member.x, l.y - member.y);
+            if (d < gap) {
+              gap = d;
+              waste = l;
+            }
+          }
           if (waste) {
             const pen = map.getTile(waste.x, waste.y)?.exhibitId ?? null;
             if (pen === hereId && Math.hypot(waste.x + 0.5 - member.x, waste.y + 0.5 - member.y) <= 2.4) {
@@ -1758,7 +1833,7 @@ export class SimulationEngine {
         // 0. DRT (Dinosaur Recovery Team) tranquilizer response on escaped dinosaurs
         const drtTarget = findDrtCaptureTarget(
           member,
-          animals,
+          animals.filter((a) => a.isEscaped && canGo(a.id) && !staff.some((o) => o !== member && o.role === 'scientist' && o.chasing === a.id)),
           (sid) => ANIMAL_CATALOG[sid]?.pack === 'dinoDigs',
         );
         if (drtTarget) {
@@ -1782,10 +1857,12 @@ export class SimulationEngine {
               'success',
             );
             callbacks.onExhibitsDirty();
+            member.chasing = undefined;
             member.status = `DRT recaptured ${drtTarget.name}`;
             member.actionTimer = 1.6;
             continue;
           } else {
+            member.chasing = drtTarget.id;
             member.targetX = drtTarget.x;
             member.targetY = drtTarget.y;
             member.status = `DRT pursuing ${drtTarget.name}!`;
@@ -1856,7 +1933,7 @@ export class SimulationEngine {
             ANIMAL_CATALOG[a.speciesId]?.pack === 'dinoDigs' &&
             a.exhibitId === hereId &&
             isAllowedExhibit(a.exhibitId) &&
-            Math.hypot(a.x - member.x, a.y - member.y) <= 2.8 &&
+            Math.hypot(a.x - member.x, a.y - member.y) <= 5 &&
             ((duties.feedAnimals && (a.hunger < 86 || a.thirst < 86)) ||
               (duties.healAnimals && (a.health < 92 || a.isSick))),
         );
@@ -1917,7 +1994,7 @@ export class SimulationEngine {
               canGo(a.exhibitId),
           )
           .sort((a, b) => {
-            const low = (d: AnimalEntity) => Math.min(d.hunger, d.thirst, d.health) - (d.exhibitId === hereId ? 25 : 0) + (taken(d.exhibitId!) ? 30 : 0);
+            const low = (d: AnimalEntity) => Math.min(d.hunger, d.thirst, d.health) - (d.exhibitId === hereId ? 60 : 0) + (taken(d.exhibitId!) ? 150 : 0) + Math.hypot(d.x - member.x, d.y - member.y) * 0.5;
             return low(a) - low(b);
           })
           .find((d) => Math.min(d.hunger, d.thirst, d.health) < 86);
@@ -2229,7 +2306,7 @@ export class SimulationEngine {
     let crowdAt: GuestEntity | null = null;
     let most = 0;
     for (const g of guests) {
-      if (g.leaving || g.guideId || g.leaderId || g.timeInPark > 165) continue;
+      if (g.leaving || g.guideId || g.leaderId || g.timeInPark > 165 * Math.max(1, Math.min(1.8, this.reach / 75))) continue;
       let n = 0;
       for (const o of guests) if (!o.leaving && !o.guideId && Math.abs(o.x - g.x) < 3.5 && Math.abs(o.y - g.y) < 3.5) n++;
       const score = n * (1 + 12 / (12 + Math.max(0, depth(g)))) * (0.8 + Math.random() * 0.4);

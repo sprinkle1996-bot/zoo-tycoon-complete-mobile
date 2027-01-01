@@ -10,7 +10,7 @@ import type { TerrainConfig } from '../types/registry';
 const LIGHT = { x: -0.1, y: 0.61, z: 0.79 };
 /** How much a one-level slope leans, for shading only. Steeper than drawn, so gentle hills still read. */
 const LEAN = 0.85;
-const MAX_WARPED = 1600;
+const MAX_WARPED = 1500;
 
 /** Brightness of a surface rising by dx along the screen's lower-right axis and dy along its lower-left. */
 export function slopeLight(dx: number, dy: number): number {
@@ -34,7 +34,11 @@ export const LEVEL_LIGHTS: Corners = [1, 1, 1, 1];
 type Tri = readonly [number, number, number];
 
 export class TerrainShaper {
+  /** Tiles used lately, and those from before that: old ones go without the ones in use going too. */
   private warped = new Map<string, HTMLCanvasElement>();
+  private warpedOld = new Map<string, HTMLCanvasElement>();
+  /** Seen from far off, fewer shades of light will do, and so far fewer pictures. */
+  coarse = false;
   private rock = new Map<string, HTMLCanvasElement>();
   private lights: (Corners | undefined)[] = [];
   private lightsVersion = -1;
@@ -117,11 +121,15 @@ export class TerrainShaper {
       ctx.drawImage(sprite, x - HALF_W - 1, y - low * ELEV_STEP - 1);
       return;
     }
+    if (this.coarse) lights = lights.map((l) => Math.round(l * 7) / 7) as Corners;
     const cacheKey = `${key}|${rel.join(',')}|${lights.join(',')}|${tint ?? ''}`;
     let canvas = this.warped.get(cacheKey);
     if (!canvas) {
-      canvas = this.warp(sprite, rel, rise, lights, tint);
-      if (this.warped.size > MAX_WARPED) this.warped.clear();
+      canvas = this.warpedOld.get(cacheKey) ?? this.warp(sprite, rel, rise, lights, tint);
+      if (this.warped.size > MAX_WARPED) {
+        this.warpedOld = this.warped;
+        this.warped = new Map();
+      }
       this.warped.set(cacheKey, canvas);
     }
     ctx.drawImage(canvas, x - HALF_W - 1, y - low * ELEV_STEP - 1 - rise);

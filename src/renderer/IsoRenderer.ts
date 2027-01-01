@@ -326,6 +326,7 @@ export class IsoRenderer {
     this.zoomSteady = Math.abs(scale - this.zoomSeen) < 0.001 ? this.zoomSteady + 1 : 0;
     this.zoomSeen = scale;
     if (this.zoomSteady >= 10 || this.groundDensity === 0) this.groundDensity = scale;
+    this.shaper.coarse = camera.zoom < 0.62;
     const density = this.groundDensity;
     // While turning, sheets that are already there do for every angle
     const project = turn ? turn.project : this.straight(map, rot);
@@ -779,8 +780,12 @@ export class IsoRenderer {
     // Paths cover their whole tile; drawing grass beneath them would leave green seams
     if (!tile.path) {
       const ground = isTankWater ? 'sand' : tile.terrain;
-      const sprite = this.sprites.getGroundTile(ground, viewX, viewY);
-      const key = `${ground}${((viewX % PERIOD) + PERIOD) % PERIOD}_${((viewY % PERIOD) + PERIOD) % PERIOD}`;
+      // From far off, slopes make do with a few pieces of the ground pattern
+      const period = this.shaper.coarse && hasRelief ? 2 : PERIOD;
+      const px = ((viewX % period) + period) % period;
+      const py = ((viewY % period) + period) % period;
+      const sprite = this.sprites.getGroundTile(ground, px, py);
+      const key = `${ground}${px}_${py}`;
       const tint = isTankWater ? `rgba(0, 122, 158, ${(0.26 + Math.min(7, tile.tankLevel) * 0.04).toFixed(2)})` : undefined;
       this.shaper.drawSurface(ctx, sprite, key, view, baseX, baseY, lights, tint);
     }

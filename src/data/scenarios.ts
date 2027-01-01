@@ -375,7 +375,7 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
     monthLimit: null,
     availableInPhase: 2,
     description:
-      'Build with Base Game, Dinosaur Digs, and Marine Mania combined on a 60×60 park with no time limit.',
+      'Build with Base Game, Dinosaur Digs, and Marine Mania combined in a park of any size, with no time limit.',
     objectives: [
       { id: 'total_species', label: 'Exhibit 8 Complete Collection species', target: 8 },
       { id: 'zoo_rating', label: 'Reach 80+ Zoo Rating', target: 80, unit: '%' },

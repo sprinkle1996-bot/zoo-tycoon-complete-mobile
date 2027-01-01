@@ -130,6 +130,57 @@ export class TileMap {
     if (!hasCorners) this.smoothSteps();
   }
 
+  /** Adds land on both sides and at the back. Everything that was there moves by `side` and `back` tiles. */
+  enlarge(side: number, back: number): void {
+    const old = this.tiles;
+    const ow = this.width;
+    const oh = this.height;
+    const count = new Map<TerrainType, number>();
+    for (const t of old) if (t.isExterior && t.terrain !== 'concrete') count.set(t.terrain, (count.get(t.terrain) ?? 0) + 1);
+    const base = [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'grass';
+    this.width = ow + side * 2;
+    this.height = oh + back;
+    this.entranceCenter = { x: this.entranceCenter.x + side, y: this.entranceCenter.y + back };
+    if (this.fountainCenter) this.fountainCenter = { x: this.fountainCenter.x + side, y: this.fountainCenter.y + back };
+    this.tiles = new Array<TileData>(this.width * this.height);
+    for (let y = 0; y < this.height; y++) {
+      for (let x = 0; x < this.width; x++) {
+        const isExterior = !this.inPlayableBounds(x, y);
+        const ox = x - side;
+        const oy = y - back;
+        const was = ox >= 0 && ox < ow && oy >= 0 && oy < oh ? old[oy * ow + ox] : null;
+        const tile: TileData = was ?? {
+          x,
+          y,
+          terrain: base,
+          corners: [0, 0, 0, 0],
+          elevation: 0,
+          path: null,
+          waterDepth: 0,
+          edges: { n: null, e: null, s: null, w: null },
+          exhibitId: null,
+          tankLevel: 0,
+          isEntrance: false,
+          isLocked: isExterior,
+          isExterior,
+          variant: 0,
+        };
+        tile.x = x;
+        tile.y = y;
+        tile.variant = hashVariant(x, y);
+        // The old wall comes down
+        for (const edge of ['n', 'e', 's', 'w'] as const) if (tile.edges[edge]?.isPerimeterWall) tile.edges[edge] = null;
+        if (was?.isExterior && !isExterior) {
+          was.isExterior = false;
+          was.isLocked = false;
+        }
+        this.tiles[this.index(x, y)] = tile;
+      }
+    }
+    this.buildZooPerimeterWall();
+    this.heightVersion++;
+  }
+
   /**
    * Surrounds the playable zoo interior with a classic concrete/stone Zoo Perimeter Wall,
    * leaving a 3-tile opening at the Zoo Entrance Gatehouse.

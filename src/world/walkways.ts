@@ -19,6 +19,9 @@ const SIDES: readonly { edge: CardinalEdge; back: CardinalEdge; dx: number; dy: 
   { edge: 'w', back: 'e', dx: -1, dy: 0 },
 ];
 
+/** For each side, the corners that two tiles share there: this tile's and the other's, twice. */
+const SHARED = [[0, 3, 1, 2], [1, 0, 2, 3], [3, 0, 2, 1], [0, 1, 3, 2]] as const;
+
 const PATH = 0;
 const GROUND = 1;
 /** Water, buildings and big items: walked round when there is a way round. */
@@ -37,6 +40,8 @@ export class Walkways {
   /** Number of the exhibit a tile is in, 0 outside. */
   private readonly pen: Int16Array;
   private readonly steep: Uint8Array;
+  private readonly best: Float32Array;
+  private readonly came: Int32Array;
   /** Path tiles that an exhibit can be seen from. */
   readonly views = new Map<string, TileCoord[]>();
 
@@ -50,27 +55,28 @@ export class Walkways {
     this.gates = new Uint8Array(n);
     this.pen = new Int16Array(n);
     this.steep = new Uint8Array(n);
+    this.best = new Float32Array(n);
+    this.came = new Int32Array(n);
     const penOf = new Map(exhibits.map((e, i) => [e.id, i + 1]));
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const t = map.getTile(x, y);
-        const i = y * width + x;
-        if (!t) {
-          this.kind[i] = SHUT;
-          continue;
+    const tiles = map.getAllTiles();
+    for (let i = 0; i < n; i++) {
+      const t = tiles[i];
+      this.kind[i] = t.tankLevel > 0 ? SHUT : t.path ? PATH : TERRAIN_MAP[t.terrain].isWater ? AWKWARD : GROUND;
+      this.pen[i] = t.exhibitId ? (penOf.get(t.exhibitId) ?? 0) : 0;
+      const { edges, corners: a } = t;
+      for (let bit = 0; bit < 4; bit++) {
+        const side = SIDES[bit];
+        const inside = bit === 0 ? t.y > 0 : bit === 1 ? t.x < width - 1 : bit === 2 ? t.y < height - 1 : t.x > 0;
+        const other = inside ? tiles[i + side.dx + side.dy * width] : null;
+        const seg = edges[side.edge] ?? other?.edges[side.back];
+        if (seg) {
+          if (seg.isGate) this.gates[i] |= 1 << bit;
+          else this.walls[i] |= 1 << bit;
         }
-        const wet = TERRAIN_MAP[t.terrain].isWater;
-        this.kind[i] = t.tankLevel > 0 ? SHUT : t.path ? PATH : wet ? AWKWARD : GROUND;
-        this.pen[i] = t.exhibitId ? (penOf.get(t.exhibitId) ?? 0) : 0;
-        SIDES.forEach((s, bit) => {
-          const other = map.getTile(x + s.dx, y + s.dy);
-          const seg = t.edges[s.edge] ?? other?.edges[s.back];
-          if (seg) {
-            if (seg.isGate) this.gates[i] |= 1 << bit;
-            else this.walls[i] |= 1 << bit;
-          }
-          if (other && map.stepBetween(x, y, x + s.dx, y + s.dy) > 1) this.steep[i] |= 1 << bit;
-        });
+        if (!other) continue;
+        const b = other.corners;
+        const [p, q, r, u] = SHARED[bit];
+        if (Math.abs(a[p] - b[q]) > 1 || Math.abs(a[r] - b[u]) > 1) this.steep[i] |= 1 << bit;
       }
     }
     for (const b of buildings) for (const t of plotTiles(plotOf(b))) this.awkward(t.x, t.y);
@@ -159,7 +165,7 @@ export class Walkways {
    * The way on foot between two points, as the corners to walk to. Ends as near as one can get when there is no way.
    */
   route(from: Spot, to: Spot, who: Walker): { points: Spot[]; tiles: TileCoord[]; reached: boolean } {
-    const { width, height } = this;
+    const { width } = this;
     const sx = Math.floor(from.x);
     const sy = Math.floor(from.y);
     const tx = Math.floor(to.x);
@@ -170,8 +176,9 @@ export class Walkways {
     if (start === goal) return { points: [{ x: to.x, y: to.y }], tiles: [], reached: true };
 
     const home = this.pen[start];
-    const best = new Float32Array(width * height).fill(Infinity);
-    const came = new Int32Array(width * height).fill(-1);
+    const { best, came } = this;
+    best.fill(Infinity);
+    came.fill(-1);
     const heap = new Heap();
     best[start] = 0;
     heap.push(start, 0);
@@ -328,6 +335,23 @@ class Heap {
     }
     return top;
   }
+}
+
+/** Changes whenever anything does that matters to people on foot. */
+export function groundSignature(map: TileMap, exhibits: readonly ExhibitInfo[], buildings: readonly PlacedBuilding[]): number {
+  let h = (map.width * 7919 + map.heightVersion) | 0;
+  const tiles = map.getAllTiles();
+  for (let i = 0; i < tiles.length; i++) {
+    const t = tiles[i];
+    const e = t.edges;
+    const bits =
+      (t.path ? 1 : 0) + (t.tankLevel > 0 ? 2 : 0) + (t.waterDepth > 0 ? 4 : 0) + (t.exhibitId ? 8 : 0) +
+      (e.n ? (e.n.isGate ? 32 : 16) : 0) + (e.e ? (e.e.isGate ? 128 : 64) : 0) + (e.s ? (e.s.isGate ? 512 : 256) : 0) + (e.w ? (e.w.isGate ? 2048 : 1024) : 0);
+    if (bits !== 0) h = Math.imul(h ^ (bits + i * 4099), 16777619);
+  }
+  for (const b of buildings) h = Math.imul(h ^ (b.x * 263 + b.y * 65537), 2246822519);
+  for (const x of exhibits) h = Math.imul(h ^ (x.tiles.length * 31 + x.solid.size * 1009 + x.tiles[0].x + x.tiles[0].y * 257), 16777619);
+  return h;
 }
 
 /** The tile in front of an exhibit's gate, where staff wait without going in. */

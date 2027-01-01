@@ -777,6 +777,24 @@ export class HudController {
       `;
     }
 
+    if (m.kind === 'buy_land') {
+      return `
+        <div class="zt-modal-backdrop" data-action="close-confirm-backdrop">
+          <div class="zt-modal zt-confirm-modal" id="confirm-modal" role="dialog" aria-modal="true" aria-label="Buy land">
+            <div class="zt-modal-head">
+              <h2>Buy land</h2>
+              <button type="button" class="zt-inspector-close" data-action="confirm-modal-cancel" aria-label="Cancel">${ICONS.close}</button>
+            </div>
+            <p class="zt-modal-desc">Your zoo grows from ${this.store.map.width}×${this.store.map.height} to <strong>${m.width}×${m.height}</strong> tiles${state.economy.unlimitedCash ? '' : ` for <strong>$${m.cost.toLocaleString()}</strong>`}. Everything you have built stays as it is. This can't be undone.</p>
+            <div class="zt-btn-row">
+              <button type="button" id="btn-confirm-modal-ok" class="zt-action-btn" data-action="confirm-modal-ok">Buy land</button>
+              <button type="button" id="btn-confirm-modal-cancel" class="zt-action-btn secondary" data-action="confirm-modal-cancel">Not now</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     return `
       <div class="zt-modal-backdrop" data-action="close-confirm-backdrop">
         <div class="zt-modal zt-confirm-modal danger" id="confirm-modal" role="dialog" aria-modal="true" aria-label="Escape Warning">
@@ -846,13 +864,37 @@ export class HudController {
     `;
   }
 
+  /** Topping up the funds, in free play only. */
+  private renderFunding(state: GameState, idPrefix: string): string {
+    if (!this.store.canAddFunds()) return '';
+    const free = state.economy.unlimitedCash;
+    return `
+      <div class="zt-overview-card zt-funding" id="${idPrefix}-funding">
+        <div class="zt-price-control-head"><span><strong>Add funds</strong></span><span class="zt-badge">Free play</span></div>
+        ${
+          free
+            ? ''
+            : `<div class="zt-funding-row">${[10000, 50000, 250000, 1000000]
+                .map((n) => `<button type="button" id="${idPrefix}-fund-${n}" class="zt-action-btn" data-action="add-funds" data-amount="${n}">+$${n >= 1000000 ? `${n / 1000000}M` : `${n / 1000}k`}</button>`)
+                .join('')}</div>`
+        }
+        <div class="zt-toggle-row">
+          <div class="zt-toggle-copy"><strong>Unlimited money</strong><span>Build freely. Switch it off at any time</span></div>
+          <button type="button" id="${idPrefix}-unlimited" role="switch" aria-checked="${free}" aria-label="Unlimited money" class="zt-switch ${free ? 'on' : ''}" data-action="toggle-unlimited-cash"><span class="zt-switch-knob"></span></button>
+        </div>
+      </div>
+    `;
+  }
+
   private renderTopBar(state: GameState): string {
     const compactMobile = typeof window !== 'undefined' && window.innerWidth <= 440;
     const cash = state.economy.cash;
     const cashText = state.economy.unlimitedCash
       ? '∞'
       : compactMobile
-        ? Math.abs(cash) >= 100000
+        ? Math.abs(cash) >= 1000000
+          ? `${(cash / 1000000).toFixed(1)}M`
+          : Math.abs(cash) >= 100000
           ? `${Math.round(cash / 1000)}k`
           : cash.toLocaleString()
         : `$${cash.toLocaleString()}`;
@@ -2480,6 +2522,15 @@ export class HudController {
             }).join('')}
           </div>
         `;
+      } else if (sub === 'land') {
+        const offer = this.store.landOffer();
+        content = `
+          <div class="zt-land-card" id="land-card">
+            <div><strong>Your zoo: ${this.store.map.width}×${this.store.map.height} tiles</strong>
+            <p>${offer ? `Add ${offer.side} tiles on both sides and ${offer.back} at the back. That makes it ${offer.width}×${offer.height}.` : 'This is as large as a zoo can get.'}</p></div>
+            ${offer ? `<button type="button" id="btn-buy-land" class="zt-action-btn" data-action="buy-land">Buy land${state.economy.unlimitedCash ? '' : ` · $${offer.cost.toLocaleString()}`}</button>` : ''}
+          </div>
+        `;
       } else {
         content = `
           ${brushBar}
@@ -2508,6 +2559,7 @@ export class HudController {
               <button type="button" id="subtab-terrain" class="zt-subtab ${sub === 'terrain' ? 'active' : ''}" data-action="set-construction-tab" data-tab="terrain">Terrain (12)</button>
               <button type="button" id="subtab-paths" class="zt-subtab ${sub === 'paths' ? 'active' : ''}" data-action="set-construction-tab" data-tab="paths">Paths (4)</button>
               <button type="button" id="subtab-elevation" class="zt-subtab ${sub === 'elevation' ? 'active' : ''}" data-action="set-construction-tab" data-tab="elevation">Elevation</button>
+              <button type="button" id="subtab-land" class="zt-subtab ${sub === 'land' ? 'active' : ''}" data-action="set-construction-tab" data-tab="land">Land</button>
             </div>
             <button type="button" class="zt-drawer-collapse" data-action="collapse-dock" aria-label="Collapse Drawer">${ICONS.chevronDown}</button>
           </div>
@@ -2840,6 +2892,7 @@ export class HudController {
             <button type="button" id="btn-open-overview-research" class="zt-action-btn secondary" data-action="open-overview" data-tab="research">Research</button>
             <button type="button" id="btn-open-overview-directory" class="zt-action-btn secondary" data-action="open-overview" data-tab="directory">Directory</button>
           </div>
+          ${this.renderFunding(state, 'dock')}
           <div class="zt-info-grid">
             <div class="zt-info-tile">
               <div class="zt-info-k">Admission Ticket</div>
@@ -2927,6 +2980,7 @@ export class HudController {
       const fmtSigned = (n: number) => `${n >= 0 ? '+' : '-'}$${Math.abs(Math.round(n)).toLocaleString()}`;
 
       bodyHtml = `
+        ${this.renderFunding(state, 'page')}
         <div class="zt-overview-card">
           <div class="zt-price-control-head">
             <span>Zoo Admission Price: <strong id="admission-price-readout">$${e.admissionPrice}</strong></span>
@@ -4178,6 +4232,9 @@ export class HudController {
       case 'inspect-fence':
         this.store.inspectFenceOf(target.dataset.id!);
         break;
+      case 'buy-land':
+        this.store.askForLand();
+        break;
       case 'start-show':
         this.store.startShow(target.dataset.id!, target.dataset.kind as ShowKind);
         break;
@@ -4240,6 +4297,13 @@ export class HudController {
         break;
       case 'admission-up':
         this.store.setAdmissionPrice(5);
+        break;
+      case 'add-funds':
+        this.store.addFunds(Number(target.dataset.amount));
+        this.sound.playPlace();
+        break;
+      case 'toggle-unlimited-cash':
+        this.store.toggleUnlimitedCash();
         break;
       case 'take-loan':
         this.store.takeLoan();

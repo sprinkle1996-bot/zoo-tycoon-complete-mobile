@@ -9,6 +9,7 @@ import {
   viewToMapFloat,
   worldToTileFloat,
 } from '../engine/IsoMath';
+import type { MapRotation } from '../types/game';
 import type { IsoRenderer } from '../renderer/IsoRenderer';
 
 const COMPASS_LABELS = ['N', 'E', 'S', 'W'] as const;
@@ -26,6 +27,9 @@ export class MiniMap {
   private renderer: IsoRenderer;
   private dragging = false;
   private lastDrawMs = 0;
+  private base: HTMLCanvasElement | null = null;
+  private baseKey = '';
+  private baseAt = 0;
 
   private readonly cssW = 118;
   private readonly cssH = 72;
@@ -138,6 +142,42 @@ export class MiniMap {
     return { x, y };
   }
 
+  /** The ground itself changes rarely, so it is drawn once in a while and copied in between. */
+  private land(nowMs: number, rot: MapRotation, viewW: number, viewH: number): HTMLCanvasElement {
+    const map = this.store.map;
+    const key = `${rot}|${map.width}|${map.height}`;
+    const old = this.base;
+    if (old && this.baseKey === key && nowMs - this.baseAt < 1500 && nowMs >= this.baseAt) return old;
+    this.baseKey = key;
+    this.baseAt = nowMs;
+    const base = old ?? document.createElement('canvas');
+    this.base = base;
+    base.width = this.canvas.width;
+    base.height = this.canvas.height;
+    const ctx = base.getContext('2d')!;
+    ctx.scale(base.width / this.cssW, base.height / this.cssH);
+    const step = map.width >= 50 ? 2 : 1;
+    const dotSize = step === 2 ? 2.4 : 1.8;
+
+    for (let y = 0; y < map.height; y += step) {
+      for (let x = 0; x < map.width; x += step) {
+        const tile = map.getTile(x, y);
+        if (!tile) continue;
+        const v = mapToViewFloat(x + 0.5, y + 0.5, map.width, map.height, rot);
+        const pt = this.viewToMini(v.x - 0.5, v.y - 0.5, viewW, viewH);
+        if (tile.path) {
+          ctx.fillStyle = '#cfc7b2';
+        } else if (tile.exhibitId) {
+          ctx.fillStyle = TERRAIN_MAP[tile.terrain].isWater ? '#3cbbe8' : '#d8b44c';
+        } else {
+          ctx.fillStyle = TERRAIN_MAP[tile.terrain].baseColor;
+        }
+        ctx.fillRect(pt.x - dotSize * 0.5, pt.y - dotSize * 0.5, dotSize, dotSize);
+      }
+    }
+    return base;
+  }
+
   render(nowMs: number): void {
     const state = this.store.getState();
     if (state.appView !== 'PLAYING' || !state.showMiniMap) return;
@@ -174,25 +214,7 @@ export class MiniMap {
       ctx.translate(-mcx, -mcy);
     }
 
-    const step = map.width >= 50 ? 2 : 1;
-    const dotSize = step === 2 ? 2.4 : 1.8;
-
-    for (let y = 0; y < map.height; y += step) {
-      for (let x = 0; x < map.width; x += step) {
-        const tile = map.getTile(x, y);
-        if (!tile) continue;
-        const v = mapToViewFloat(x + 0.5, y + 0.5, map.width, map.height, rot);
-        const pt = this.viewToMini(v.x - 0.5, v.y - 0.5, viewW, viewH);
-        if (tile.path) {
-          ctx.fillStyle = '#cfc7b2';
-        } else if (tile.exhibitId) {
-          ctx.fillStyle = TERRAIN_MAP[tile.terrain].isWater ? '#3cbbe8' : '#d8b44c';
-        } else {
-          ctx.fillStyle = TERRAIN_MAP[tile.terrain].baseColor;
-        }
-        ctx.fillRect(pt.x - dotSize * 0.5, pt.y - dotSize * 0.5, dotSize, dotSize);
-      }
-    }
+    ctx.drawImage(this.land(nowMs, rot, viewW, viewH), 0, 0, this.cssW, this.cssH);
 
     // Highlight animals as bright gold dots
     ctx.fillStyle = '#ffef78';

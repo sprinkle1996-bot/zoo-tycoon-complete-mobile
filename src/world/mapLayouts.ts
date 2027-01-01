@@ -106,7 +106,7 @@ export const MAP_LAYOUTS: readonly MapLayoutDef[] = [
     trees: ['acacia_tree', 'baobab_tree'],
     shape: (c) => {
       each(c, (t, x, y) => {
-        if (Math.sin(x * 0.22 + y * 0.14) + Math.cos(y * 0.26) > 0.85) t.terrain = 'dirt';
+        if (c.w > 100 ? c.noise(x, y, 13, 70) > 0.63 : Math.sin(x * 0.22 + y * 0.14) + Math.cos(y * 0.26) > 0.85) t.terrain = 'dirt';
         t.elevation = steps(c.noise(x, y, 9, 12) * c.wild(x, y, 15), 0.52, 10, 3);
       });
       pool(c, c.ex + Math.round(c.w * 0.16), Math.max(8, c.plazaY - 8), 6, 4.2, 'fresh_water', 2, 'dirt');
@@ -319,7 +319,8 @@ export const MAP_LAYOUTS: readonly MapLayoutDef[] = [
     shape: (c) => {
       const base = Math.max(8, Math.floor(c.h * 0.28));
       each(c, (t, x, y) => {
-        const wave = Math.sin(x * 0.24) + Math.cos(y * 0.22);
+        // Waves are fine on a small map. On a large one they'd show as a pattern
+        const wave = c.w > 100 ? (c.noise(x, y, 15, 71) - 0.5) * 3.4 : Math.sin(x * 0.24) + Math.cos(y * 0.22);
         t.terrain = wave > 0.35 ? 'rainforest' : wave < -0.75 ? 'deciduous' : 'coniferous';
         const off = y - Math.round(base + Math.sin(x * 0.25) * 2.5);
         if (x >= 4 && x < c.w - 4 && (off === 0 || off === 1)) {
@@ -343,7 +344,7 @@ export const MAP_LAYOUTS: readonly MapLayoutDef[] = [
     shape: (c) => {
       const cx = c.ex + c.w * 0.04;
       const cy = c.h * 0.27;
-      const rim = 4.5 + c.w * 0.02;
+      const rim = 4.5 + c.w * 0.02 + Math.max(0, c.w - 100) * 0.03;
       each(c, (t, x, y) => {
         const d = Math.hypot(x - cx, y - cy) + (c.noise(x, y, 5, 60) - 0.5) * 2.4;
         const wild = Math.min(1, c.wild(x, y, 6) * 1.5);
@@ -353,11 +354,11 @@ export const MAP_LAYOUTS: readonly MapLayoutDef[] = [
           c.lift(x, y, 2);
           if (d < rim - 1.4) {
             c.lift(x, y, -6);
-            if (d < 1.9) c.water(x, y, 'fresh_water', 2);
+            if (d < (c.w > 100 ? rim * 0.42 : 1.9)) c.water(x, y, 'fresh_water', 2);
           }
           return;
         }
-        const cone = Math.max(0, Math.round((8 - (d - rim) * 0.72) * wild));
+        const cone = Math.max(0, Math.round((8 - (d - rim) * (c.w > 100 ? 0.45 : 0.72)) * wild));
         t.elevation = Math.max(cone, steps(c.noise(x, y, 10, 61) * c.wild(x, y, 9), 0.5, 9, 2));
         if (cone >= 5) t.terrain = 'dirt';
         else if (cone >= 3) t.terrain = 'savannah';
@@ -375,7 +376,7 @@ export const MAP_LAYOUTS: readonly MapLayoutDef[] = [
     trees: ['snow_pine', 'glacier_rock'],
     shape: (c) => {
       each(c, (t, x, y) => {
-        const wave = Math.sin(x * 0.19) + Math.cos(y * 0.21);
+        const wave = c.w > 100 ? (c.noise(x, y, 16, 72) - 0.5) * 4 : Math.sin(x * 0.19) + Math.cos(y * 0.21);
         if (wave < -0.95 && y < c.plazaY - 6) t.terrain = 'coniferous';
         t.elevation = steps(c.noise(x, y, 9, 25) * c.wild(x, y, 15), 0.46, 11, 4);
       });
@@ -515,13 +516,18 @@ export function applyLayout(map: TileMap, def: MapLayoutDef): { x: number; y: nu
   return lifts;
 }
 
+/** Cut through the noise below which about this share of points lies. */
+const woodShare = (share: number): number => 0.5 + (Math.min(1, Math.max(0, share)) - 0.5) * 0.62;
+
 /** Trees and rocks that are on the land when a park opens. */
-export function naturalScenery(map: TileMap, def: MapLayoutDef): { sceneryId: SceneryId; x: number; y: number }[] {
+export function naturalScenery(map: TileMap, def: Pick<MapLayoutDef, 'trees' | 'woods'>): { sceneryId: SceneryId; x: number; y: number }[] {
   if (!def.woods) return [];
   const out: { sceneryId: SceneryId; x: number; y: number }[] = [];
   const f = map.fountainCenter ?? map.entranceCenter;
   const limit = Math.round((map.width * map.height) / 45);
-  for (let y = 3; y < map.height - 6 && out.length < limit; y++) {
+  // On very large maps woods are thinned out evenly instead of ending where the limit is reached
+  const large = map.width * map.height > 10000;
+  for (let y = 3; y < map.height - 6 && (large || out.length < limit); y++) {
     for (let x = 3; x < map.width - 3; x++) {
       const t = map.getTile(x, y);
       if (!t || t.isLocked || t.path || TERRAIN_MAP[t.terrain].isWater) continue;
@@ -532,5 +538,6 @@ export function naturalScenery(map: TileMap, def: MapLayoutDef): { sceneryId: Sc
       out.push({ sceneryId: cold ? 'snow_pine' : def.trees[valueNoise(x * 3.7, y * 9.1, 12) > 0.6 ? 1 : 0], x, y });
     }
   }
-  return out;
+  if (out.length <= limit || !large) return out;
+  return out.filter((t) => valueNoise(t.x * 5.3 + 11, t.y * 6.1 + 5, 909) * 0.6 + valueNoise(t.x * 11.7, t.y * 13.3, 910) * 0.4 < woodShare(limit / out.length));
 }

@@ -738,6 +738,11 @@ export function detectAndEvaluateExhibits(
   const outside = new Uint8Array(total);
   const visited = new Uint8Array(total);
   const queue = new Int32Array(total);
+  /** Which exhibit, by its place in the list, was on a tile before. */
+  const before = new Int32Array(total).fill(prevExhibits.length);
+  for (let i = prevExhibits.length - 1; i >= 0; i--) {
+    for (const c of prevExhibits[i].tiles) if (map.inBounds(c.x, c.y)) before[c.y * w + c.x] = i;
+  }
 
   for (const tile of map.getAllTiles()) {
     tile.exhibitId = null;
@@ -946,9 +951,9 @@ export function detectAndEvaluateExhibits(
       }
 
       // Carry forward customName, waterCleanliness & show timer if an overlapping previous exhibit existed
-      const prevMatch = prevExhibits.find((pe) =>
-        tiles.some((tc) => pe.tileKeys.has(`${tc.x},${tc.y}`)),
-      );
+      let match = prevExhibits.length;
+      for (const tc of tiles) match = Math.min(match, before[tc.y * w + tc.x]);
+      const prevMatch: ExhibitInfo | undefined = prevExhibits[match];
 
       const isTank = tankWallSegments > 0 && waterTileCount > 0;
       const isHybridTank = isTank && landTileCount >= 2;
@@ -1025,6 +1030,8 @@ export function detectAndEvaluateExhibits(
   }
 
   // Assign animals & compute suitability + Show Tank Rating
+  const exhibitById = new Map(exhibits.map((e) => [e.id, e]));
+  const animalById = new Map(animals.map((a) => [a.id, a]));
   for (const animal of animals) {
     if (animal.isEscaped) {
       animal.exhibitId = null;
@@ -1033,7 +1040,7 @@ export function detectAndEvaluateExhibits(
     const tile = map.getTile(Math.floor(animal.x), Math.floor(animal.y));
     animal.exhibitId = tile?.exhibitId ?? null;
     if (animal.exhibitId) {
-      const ex = exhibits.find((e) => e.id === animal.exhibitId);
+      const ex = exhibitById.get(animal.exhibitId);
       if (ex) ex.animalIds.push(animal.id);
     }
   }
@@ -1042,7 +1049,7 @@ export function detectAndEvaluateExhibits(
     const speciesPresent = new Set<AnimalId>();
     const residents: AnimalEntity[] = [];
     for (const aId of ex.animalIds) {
-      const a = animals.find((item) => item.id === aId);
+      const a = animalById.get(aId);
       if (a) {
         speciesPresent.add(a.speciesId);
         residents.push(a);

@@ -231,6 +231,8 @@ export interface StaffEntity {
   dives?: number;
   /** Climbing into or out of a tank. */
   entry?: TankEntry;
+  /** Loose animal they are after. */
+  chasing?: string;
   /** Exhibit a keeper, scientist or specialist is looking after or going to, and the one left last. */
   boundFor?: string;
   doneAt?: string;

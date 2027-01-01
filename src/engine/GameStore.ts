@@ -122,7 +122,7 @@ import {
   pickFenceFace,
 } from './IsoMath';
 import { markScenarioCompleted, type ZooSaveFile } from './SaveManager';
-import { SimulationEngine, type SimCallbacks, createDefaultStaffDuties, findHomeExhibit, putInExhibit } from './Simulation';
+import { SimulationEngine, sprawl, type SimCallbacks, createDefaultStaffDuties, findHomeExhibit, putInExhibit } from './Simulation';
 import { TileMap, type MapLayoutType, type MapSnapshot } from './TileMap';
 
 type StateListener = (state: GameState) => void;
@@ -140,9 +140,32 @@ interface UndoStep {
 
 const MAX_UNDO = 12;
 
+/** Sizes a new zoo can start with. */
+export const MAP_SIZES = [
+  { size: 40, name: 'Small' },
+  { size: 60, name: 'Medium' },
+  { size: 80, name: 'Large' },
+  { size: 100, name: 'Huge' },
+  { size: 150, name: 'Giant' },
+  { size: 200, name: 'Colossal' },
+  { size: 250, name: 'Titanic' },
+] as const;
+/** As far as land can be added to a zoo, and how much comes in one go. */
+export const MAX_MAP_SIZE = 250;
+const LAND_STEP = 20;
+const LAND_PRICE = 5;
+
+export interface LandOffer {
+  side: number;
+  back: number;
+  width: number;
+  height: number;
+  cost: number;
+}
+
 export interface SandboxOptions {
   zooName: string;
-  mapSize: 40 | 60 | 80 | 100;
+  mapSize: (typeof MAP_SIZES)[number]['size'];
   biome: BiomeTemplate;
   startingCash: number;
   unlimitedCash: boolean;
@@ -979,10 +1002,10 @@ export class GameStore {
     this.clearUndo();
 
     // Ensure new IDs never collide with loaded IDs
-    this.entitySeq = Math.max(
-      this.entitySeq,
-      this.animals.length + this.scenery.length + this.buildings.length + this.staff.length + 100,
-    );
+    for (const e of [...this.animals, ...this.scenery, ...this.buildings, ...this.staff]) {
+      const n = Number(/(\d+)$/.exec(e.id)?.[1] ?? 0);
+      if (n < 1e9) this.entitySeq = Math.max(this.entitySeq, n + 1);
+    }
 
     const packs: EnabledPacks = save.enabledPacks
       ? {
@@ -1296,6 +1319,120 @@ export class GameStore {
   /** Time since the last fixed step, in simulation seconds, for movement that has to look smooth. */
   sinceLastStep(): number {
     return this.state.speed > 0 ? this.simAccumulator * this.state.speed : 0;
+  }
+
+  /** The next strip of land for sale round the zoo, or null when it is as large as it gets. */
+  landOffer(): LandOffer | null {
+    const { width, height } = this.map;
+    const side = Math.max(0, Math.min(LAND_STEP / 2, Math.floor((MAX_MAP_SIZE - width) / 2)));
+    const back = Math.max(0, Math.min(LAND_STEP, MAX_MAP_SIZE - height));
+    if (side === 0 && back === 0) return null;
+    const w = width + side * 2;
+    const h = height + back;
+    return { side, back, width: w, height: h, cost: (w * h - width * height) * LAND_PRICE };
+  }
+
+  askForLand(): void {
+    const offer = this.landOffer();
+    if (!offer) return;
+    const econ = this.state.economy;
+    if (!econ.unlimitedCash && econ.cash < offer.cost) {
+      this.notify(`This land costs $${offer.cost.toLocaleString()}.`, 'error');
+      return;
+    }
+    this.cancelPendingPlacement();
+    this.state.confirmModal = { kind: 'buy_land', width: offer.width, height: offer.height, cost: offer.cost };
+    this.emit();
+  }
+
+  private buyLand(): void {
+    const offer = this.landOffer();
+    const econ = this.state.economy;
+    if (!offer || (!econ.unlimitedCash && econ.cash < offer.cost)) return;
+    const { side: dx, back: dy } = offer;
+    const rot = this.state.mapRotation;
+    const middle = worldToTileFloat(this.camera.x, this.camera.y - HALF_H);
+    const at = viewToMapFloat(middle.x + 0.5, middle.y + 0.5, this.map.width, this.map.height, rot);
+
+    const wasOutside = (x: number, y: number) => x < dx + 2 || y < dy + 2 || x >= this.map.width - dx - 2;
+    // The trees beyond the old wall make way
+    this.scenery = this.scenery.filter((s) => !this.map.getTile(s.x, s.y)?.isExterior);
+    this.map.enlarge(dx, dy);
+    // Everything keeps its place on the ground, which now counts from a corner further out
+    const move = (p: { x: number; y: number } | undefined | null) => {
+      if (!p) return;
+      p.x += dx;
+      p.y += dy;
+    };
+    const walk = (p: { x: number; y: number; targetX: number; targetY: number }) => {
+      move(p);
+      p.targetX += dx;
+      p.targetY += dy;
+    };
+    for (const a of this.animals) {
+      walk(a);
+      if (a.homeX !== undefined) a.homeX += dx;
+      if (a.homeY !== undefined) a.homeY += dy;
+    }
+    for (const g of this.guests) {
+      walk(g);
+      move(g.plan);
+    }
+    for (const s of this.staff) {
+      walk(s);
+      s.way = undefined;
+      s.wayFor = undefined;
+      move(s.tour?.spot);
+      if (s.entry) for (const p of [s.entry.ladder.foot, s.entry.ladder.rung, s.entry.ladder.dock]) move(p);
+    }
+    for (const list of [this.scenery, this.buildings, this.litter, this.floatingFeedback]) for (const p of list) move(p);
+    // Exhibits are found again by where they were: names, care and shows carry over
+    this.exhibits = this.exhibits.map((e) => {
+      const tiles = e.tiles.map((c) => ({ x: c.x + dx, y: c.y + dy }));
+      move(e.show);
+      return { ...e, tiles, tileKeys: new Set(tiles.map((c) => `${c.x},${c.y}`)) };
+    });
+    this.plantNewLand(wasOutside);
+
+    if (!econ.unlimitedCash) econ.cash -= offer.cost;
+    econ.totalSpentConstruction += offer.cost;
+    econ.currentMonthLedger.constructionCosts += offer.cost;
+    this.state.mapWidth = this.map.width;
+    this.state.mapHeight = this.map.height;
+    this.state.totalTileCount = this.map.width * this.map.height;
+    this.state.inspector = null;
+    this.state.followTarget = null;
+    this.state.overlapCandidates = [];
+    this.state.hoveredTile = null;
+    this.state.hasUnsavedChanges = true;
+    this.clearUndo();
+    this.recomputeExhibits();
+    this.jumpCameraToTile(at.x + dx - 0.5, at.y + dy - 0.5);
+    this.notify(`Your zoo is now ${this.map.width}×${this.map.height}. The new land is on both sides and at the back.`, 'success');
+    this.emit();
+  }
+
+  /** A few trees like the ones already here, so that new land doesn't look bare. */
+  private plantNewLand(isNew: (x: number, y: number) => boolean): void {
+    const count = new Map<SceneryId, number>();
+    for (const s of this.scenery) {
+      const t = this.map.getTile(s.x, s.y);
+      if (!t?.exhibitId && SCENERY_CATALOG[s.sceneryId]?.kind === 'foliage') count.set(s.sceneryId, (count.get(s.sceneryId) ?? 0) + 1);
+    }
+    const common = [...count].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+    const trees: readonly [SceneryId, SceneryId] = [common[0] ?? 'deciduous_oak', common[1] ?? common[0] ?? 'birch_tree'];
+    const taken = new Set(this.scenery.flatMap((s) => plotTiles(sceneryPlot(s)).map((c) => `${c.x},${c.y}`)));
+    const plant = (x: number, y: number, sceneryId: SceneryId) => {
+      if (taken.has(`${x},${y}`)) return;
+      taken.add(`${x},${y}`);
+      this.scenery.push({ id: `scenery_${this.entitySeq++}`, sceneryId, x, y });
+    };
+    for (const n of naturalScenery(this.map, { trees, woods: 0.16 })) if (isNew(n.x, n.y)) plant(n.x, n.y, n.sceneryId);
+    for (const t of this.map.getAllTiles()) {
+      if (!t.isExterior || t.path || t.terrain === 'concrete') continue;
+      const hash = (t.x * 37 + t.y * 91) % 11;
+      if (hash === 0 || hash === 4 || hash === 8) plant(t.x, t.y, trees[hash === 8 ? 1 : 0]);
+    }
   }
 
   /** Opens a show of the player's choice. */
@@ -1681,7 +1818,7 @@ export class GameStore {
         researchLift,
     );
 
-    const litterPenalty = Math.min(60, this.litter.length * 4);
+    const litterPenalty = Math.min(60, (this.litter.length * 4) / sprawl(this.map));
     const escapePenalty = m.escapedCount * 45;
     m.cleanlinessRating = Math.max(0, Math.min(100, Math.round(100 - litterPenalty - escapePenalty)));
     const cleanlinessScore = (m.cleanlinessRating / 100) * 10;
@@ -3893,6 +4030,11 @@ export class GameStore {
       return;
     }
 
+    if (modal.kind === 'buy_land') {
+      this.buyLand();
+      return;
+    }
+
     if (modal.pendingAction === 'segments' && modal.segments && modal.fenceId) {
       const est = estimateFenceSegmentsCost(this.map, modal.segments, modal.fenceId, this.chosenWallHeight(modal.fenceId));
       this.executeFenceSegmentsCommit(modal.segments, modal.fenceId, est.cost);
@@ -4535,6 +4677,28 @@ export class GameStore {
   setAdmissionPrice(delta: number): void {
     const next = Math.max(5, Math.min(50, this.state.economy.admissionPrice + delta));
     this.state.economy.admissionPrice = next;
+    this.emit();
+  }
+
+  /** Free play has no money goals, so the player may top up the funds at any time. */
+  canAddFunds(): boolean {
+    return this.state.scenario.id === 'freeform';
+  }
+
+  addFunds(amount: number): void {
+    if (!this.canAddFunds() || !(amount > 0)) return;
+    this.state.economy.cash += amount;
+    this.state.hasUnsavedChanges = true;
+    this.notify(`Added $${amount.toLocaleString()} to your funds.`, 'success');
+    this.emit();
+  }
+
+  toggleUnlimitedCash(): void {
+    if (!this.canAddFunds()) return;
+    const econ = this.state.economy;
+    econ.unlimitedCash = !econ.unlimitedCash;
+    this.state.hasUnsavedChanges = true;
+    this.notify(econ.unlimitedCash ? 'Money is now unlimited.' : `Money counts again. You have $${econ.cash.toLocaleString()}.`, 'success');
     this.emit();
   }
 

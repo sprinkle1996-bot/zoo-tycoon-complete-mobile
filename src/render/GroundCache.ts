@@ -6,6 +6,8 @@ import type { TileData } from '../types/grid';
 /** Tiles along each side of a patch. */
 const SIZE = 8;
 const MAX_PATCHES = 44;
+/** Zoomed out, patches are small pictures, and many more of them show at once. */
+const patchLimit = (density: number): number => Math.round(Math.min(220, Math.max(MAX_PATCHES, (MAX_PATCHES * 4) / Math.max(0.3, density * density))));
 /** Spare pixels round a patch, for soft edges and flowers. */
 const PAD = 12;
 /** How far a patch reaches under its neighbours, in world pixels, so that no gap shows between them. */
@@ -93,7 +95,8 @@ export class GroundCache {
       const key = `${cx},${cy},${tile.corners[0]}`;
       if (!wanted.has(key)) wanted.set(key, { cx, cy, height: tile.corners[0] });
     }
-    let left = budget;
+    let left = density < 1 ? budget * 3 : budget;
+    const limit = patchLimit(density);
     let n = 0;
     for (const [key, w] of wanted) {
       let patch = this.patches.get(key);
@@ -128,10 +131,10 @@ export class GroundCache {
       ctx.drawImage(patch.canvas, 0, 0, patch.canvas.width / patch.density, patch.canvas.height / patch.density);
       ctx.restore();
     }
-    if (this.patches.size > MAX_PATCHES) {
+    if (this.patches.size > limit) {
       const old = [...this.patches].sort((a, b) => a[1].usedAt - b[1].usedAt);
       for (const [key, patch] of old) {
-        if (this.patches.size <= MAX_PATCHES || patch.usedAt === this.frame) break;
+        if (this.patches.size <= limit || patch.usedAt === this.frame) break;
         this.patches.delete(key);
       }
     }

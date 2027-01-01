@@ -54,7 +54,7 @@ export type DockCategory =
   | 'finances'
   | 'bulldoze';
 
-export type ConstructionSubTab = 'terrain' | 'paths' | 'elevation';
+export type ConstructionSubTab = 'terrain' | 'paths' | 'elevation' | 'land';
 export type BuildingSubTab = 'food' | 'services' | 'attractions' | 'decor';
 export type ExhibitSubTab = 'fences' | 'tanks' | 'biomes' | 'foliage' | 'rocks' | 'shelters' | 'toys' | 'care';
 
@@ -79,6 +79,12 @@ export interface LiveCostTooltip {
 }
 
 export type ConfirmModalState =
+  | {
+      kind: 'buy_land';
+      width: number;
+      height: number;
+      cost: number;
+    }
   | {
       kind: 'name_exhibit';
       exhibitId: string;
