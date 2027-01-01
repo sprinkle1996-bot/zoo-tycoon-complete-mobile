@@ -1,3 +1,4 @@
+import type { BiomeId } from '../data/biomes';
 import type {
   AnimalId,
   BuildingId,
@@ -55,7 +56,7 @@ export type DockCategory =
 
 export type ConstructionSubTab = 'terrain' | 'paths' | 'elevation';
 export type BuildingSubTab = 'food' | 'services' | 'attractions' | 'decor';
-export type ExhibitSubTab = 'fences' | 'tanks' | 'foliage' | 'rocks' | 'shelters' | 'toys' | 'care';
+export type ExhibitSubTab = 'fences' | 'tanks' | 'biomes' | 'foliage' | 'rocks' | 'shelters' | 'toys' | 'care';
 
 export type BrushSize = 1 | 2 | 3 | 5;
 export type ElevationAction = 'raise' | 'lower' | 'cliff_up' | 'cliff_down' | 'flatten';
@@ -354,6 +355,8 @@ export interface GameState {
   animalPackTab: ExpansionPack;
   animalRosterTab: AnimalRosterTab;
   animalBiomeFilter: string;
+  /** Biome the exhibit item menus are narrowed to, or 'all'. */
+  sceneryBiome: BiomeId | 'all';
   animalSearchQuery: string;
   adoptSex: 'M' | 'F';
   enclosurePreset: EnclosurePreset;

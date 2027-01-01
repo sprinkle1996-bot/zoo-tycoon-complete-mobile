@@ -57,6 +57,7 @@ import type {
   ResearchFundingLevel,
 } from '../types/game';
 import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS, ZOOKEEPER_PORTRAIT_SVG } from './ClassicIcons';
+import { BIOMES, biomeOfAnimal, biomesOf, type BiomeId } from '../data/biomes';
 import { BREEDING, careCost, DIETS, ENRICHMENT, exhibitGoals, HABITATS, mainSpecies, PERK_INFO, speciesName } from '../world/exhibitCare';
 import { ICONS } from './Icons';
 import { morphInto } from './morph';
@@ -80,6 +81,15 @@ function itemEffect(cfg: (typeof SCENERY_CATALOG)[string]): string {
   if (cfg.id === 'egg_incubator') return 'Hatches eggs faster';
   return cfg.biome;
 }
+
+const SCENERY_KINDS = [
+  { kind: 'foliage', label: 'Plants' },
+  { kind: 'rock', label: 'Rocks' },
+  { kind: 'shelter', label: 'Shelters' },
+  { kind: 'toy', label: 'Toys' },
+  { kind: 'care', label: 'Care' },
+  { kind: 'marine_item', label: 'Reef' },
+] as const;
 
 function inspectorTargetKey(target: InspectorTarget): string {
   if (!target) return '';
@@ -236,6 +246,7 @@ export class HudController {
   private guideHidden = false;
   private pressing = false;
   private renderQueued = false;
+  private chosenTabs = '';
   private lastHtml = '';
   private overviewTab: OverviewTabId = 'finances';
   private programSubTab: ProgramGroup = 'research';
@@ -482,6 +493,16 @@ export class HudController {
     if (html === this.lastHtml) return;
     morphInto(this.root, html);
     this.lastHtml = html;
+    // Bring a newly chosen tab or biome into view in its scrolling row
+    const chosen = this.root.querySelectorAll<HTMLElement>('#scenery-biomes .active, #dock-drawer .zt-subtab.active');
+    const now = [...chosen].map((el) => el.id).join();
+    if (now !== this.chosenTabs) {
+      this.chosenTabs = now;
+      for (const el of chosen) {
+        const row = el.parentElement!;
+        row.scrollLeft = el.offsetLeft - row.offsetLeft - (row.clientWidth - el.offsetWidth) / 2;
+      }
+    }
   }
 
   private render(state: GameState): void {
@@ -977,6 +998,43 @@ export class HudController {
     `;
   }
 
+  private renderBiomePills(chosen: BiomeId | 'all', withAll: boolean): string {
+    const packs = this.store.getState().enabledPacks;
+    const shown = BIOMES.filter((b) => packs[b.pack] && (!withAll || b.id !== 'Marine'));
+    return `
+      <div class="zt-biome-pills zt-biome-row" id="scenery-biomes" role="group" aria-label="Biome">
+        ${withAll ? `<button type="button" id="sbiome-all" class="zt-biome-pill ${chosen === 'all' ? 'active' : ''}" data-action="set-scenery-biome" data-biome="all">All</button>` : ''}
+        ${shown
+          .map((b) => `<button type="button" id="sbiome-${b.id}" class="zt-biome-pill ${chosen === b.id ? 'active' : ''}" data-action="set-scenery-biome" data-biome="${b.id}"><i style="background:${b.color}"></i>${b.id}</button>`)
+          .join('')}
+      </div>
+    `;
+  }
+
+  /** A heading and its cards, small items first. */
+  private renderSceneryGroup(label: string, items: (typeof ALL_SCENERY)[number][]): string {
+    if (items.length === 0) return '';
+    const tool = this.store.getState().activeTool;
+    const size = (s: (typeof items)[number]) => (s.footprint ? s.footprint[0] * s.footprint[1] : 1);
+    const cards = [...items]
+      .sort((a, b) => size(a) - size(b) || a.cost - b.cost)
+      .map((s) => {
+        const active = tool.kind === 'scenery' && tool.sceneryId === s.id;
+        const sub = s.kind === 'shelter' ? `Sleeps ${s.capacity ?? 2}` : s.perk ? PERK_SHORT[s.perk] : s.kind === 'toy' ? 'Fun +' : '';
+        return `
+          <button type="button" id="scenery-${s.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-scenery" data-scenery="${s.id}">
+            <span class="zt-sprite-frame"><img src="${this.sprites.getSceneryThumbUrl(s.id)}" alt="" class="zt-sprite-thumb" /></span>
+            <span class="zt-swatch-name">${s.shortName}</span>
+            ${sub ? `<span class="zt-swatch-sub">${sub}</span>` : ''}
+            ${s.footprint ? `<span class="zt-size-corner">${s.footprint[0]}×${s.footprint[1]}</span>` : ''}
+            <span class="zt-swatch-cost">$${s.cost}</span>
+          </button>
+        `;
+      })
+      .join('');
+    return `<div class="zt-strip-label" role="presentation"><span>${label}</span><b>${items.length}</b></div>${cards}`;
+  }
+
   private renderExhibitStars(ex: ExhibitInfo): string {
     const goals = exhibitGoals(ex, this.store.animals);
     const got = goals.filter((g) => g.done).length;
@@ -1000,6 +1058,7 @@ export class HudController {
     const green = new Map<string, number>();
     for (const s of here) if (!fixed.includes(s)) green.set(s.sceneryId, (green.get(s.sceneryId) ?? 0) + 1);
     const species = mainSpecies(ex, this.store.animals);
+    const home = species ? biomeOfAnimal(ANIMAL_CATALOG[species]) : null;
     const plan = species ? this.store.landscapePlan(ex.id) : null;
     const packs = this.store.getState().enabledPacks;
     const furnish = species
@@ -1055,9 +1114,9 @@ export class HudController {
       <div class="zt-habitat-row">
         ${(ex.isTank
           ? ([['tanks', '+ Tank props']] as const)
-          : ([['shelters', '+ Shelter'], ['toys', '+ Toy'], ['care', '+ Care'], ['foliage', '+ Plants'], ['rocks', '+ Rocks']] as const)
+          : ([['biomes', home ? `All ${home} items` : 'Items by biome'], ['shelters', '+ Shelter'], ['toys', '+ Toy'], ['care', '+ Care'], ['foliage', '+ Plants'], ['rocks', '+ Rocks']] as const)
         )
-          .map(([tab, label]) => `<button type="button" id="add-${tab}" class="zt-mini-btn secondary" data-action="add-to-exhibit" data-tab="${tab}">${label}</button>`)
+          .map(([tab, label]) => `<button type="button" id="add-${tab}" class="zt-mini-btn secondary" data-action="add-to-exhibit" data-tab="${tab}"${home ? ` data-biome="${home}"` : ''}>${label}</button>`)
           .join('')}
       </div>
     `;
@@ -2429,6 +2488,19 @@ export class HudController {
               .join('')}
           </div>
         `;
+      } else if (sub === 'biomes') {
+        const biome = state.sceneryBiome === 'all' ? 'Savannah' : state.sceneryBiome;
+        const residents = ALL_ANIMALS.filter((a) => packs[a.pack] && biomeOfAnimal(a) === biome);
+        const here = ALL_SCENERY.filter((s) => packs[s.pack] && biomesOf(s).includes(biome));
+        const groups = SCENERY_KINDS.map(({ kind, label }) => ({ label: label as string, items: here.filter((s) => s.kind === kind) }));
+        groups.push({ label: 'Any biome', items: biome === 'Marine' ? [] : ALL_SCENERY.filter((s) => packs[s.pack] && biomesOf(s).length === 0) });
+        content = `
+          ${this.renderBiomePills(biome, false)}
+          <p class="zt-biome-note">Home to ${residents.length} species: ${residents.slice(0, 5).map((a) => escapeHtml(a.shortName)).join(', ')}${residents.length > 5 ? ' and more' : ''}</p>
+          <div class="zt-palette-strip" id="scenery-strip-biome-${biome}" role="listbox" aria-label="Items for ${biome}">
+            ${groups.map((g) => this.renderSceneryGroup(g.label, g.items)).join('')}
+          </div>
+        `;
       } else {
         const kind =
           sub === 'foliage'
@@ -2441,32 +2513,16 @@ export class HudController {
                   ? 'care'
                   : 'shelter';
         const items = ALL_SCENERY.filter((s) => s.kind === kind && packs[s.pack]);
+        const chosen = state.sceneryBiome === 'Marine' ? 'all' : state.sceneryBiome;
+        const groups =
+          chosen === 'all'
+            ? BIOMES.map((b) => ({ label: b.id as string, items: items.filter((s) => biomesOf(s)[0] === b.id) }))
+            : [{ label: chosen as string, items: items.filter((s) => biomesOf(s).includes(chosen)) }];
+        groups.push({ label: 'Any biome', items: items.filter((s) => biomesOf(s).length === 0) });
         content = `
-          <div class="zt-palette-strip" id="scenery-strip-${sub}" role="listbox" aria-label="Exhibit Scenery">
-            ${items
-              .map((s) => {
-                const active =
-                  state.activeTool.kind === 'scenery' && state.activeTool.sceneryId === s.id;
-                const thumb = this.sprites.getSceneryThumbUrl(s.id);
-                const subTag =
-                  s.kind === 'shelter'
-                    ? `<span class="zt-swatch-sub">Cap: ${s.capacity ?? 2}</span>`
-                    : s.kind === 'toy'
-                      ? `<span class="zt-swatch-sub">Fun +</span>`
-                      : s.perk
-                        ? `<span class="zt-swatch-sub">${PERK_SHORT[s.perk]}</span>`
-                        : '';
-                return `
-                  <button type="button" id="scenery-${s.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-scenery" data-scenery="${s.id}">
-                    <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
-                    <span class="zt-swatch-name">${s.shortName}</span>
-                    ${subTag}
-                    ${s.footprint ? `<span class="zt-size-corner">${s.footprint[0]}×${s.footprint[1]}</span>` : ''}
-                    <span class="zt-swatch-cost">$${s.cost}</span>
-                  </button>
-                `;
-              })
-              .join('')}
+          ${this.renderBiomePills(chosen, true)}
+          <div class="zt-palette-strip" id="scenery-strip-${sub}-${chosen}" role="listbox" aria-label="Exhibit Scenery">
+            ${groups.map((g) => this.renderSceneryGroup(g.label, g.items)).join('')}
           </div>
         `;
       }
@@ -2481,6 +2537,7 @@ export class HudController {
                   ? `<button type="button" id="exsub-tanks" class="zt-subtab ${sub === 'tanks' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="tanks">Marine Tanks</button>`
                   : ''
               }
+              <button type="button" id="exsub-biomes" class="zt-subtab ${sub === 'biomes' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="biomes">By Biome</button>
               <button type="button" id="exsub-foliage" class="zt-subtab ${sub === 'foliage' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="foliage">Foliage</button>
               <button type="button" id="exsub-rocks" class="zt-subtab ${sub === 'rocks' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="rocks">Rocks</button>
               <button type="button" id="exsub-shelters" class="zt-subtab ${sub === 'shelters' ? 'active' : ''}" data-action="set-exhibit-tab" data-tab="shelters">Shelters</button>
@@ -3729,8 +3786,12 @@ export class HudController {
       case 'inspect-animal':
         this.store.setInspector({ kind: 'animal', animalId: target.dataset.id! });
         break;
+      case 'set-scenery-biome':
+        this.store.setSceneryBiome(target.dataset.biome as BiomeId | 'all');
+        break;
       case 'add-to-exhibit':
         this.store.setInspector(null);
+        this.store.setSceneryBiome((target.dataset.biome as BiomeId | undefined) ?? 'all');
         this.store.setExhibitTab(target.dataset.tab as ExhibitSubTab);
         break;
       case 'furnish':

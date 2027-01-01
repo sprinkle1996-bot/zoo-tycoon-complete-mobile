@@ -8,6 +8,7 @@ export interface SceneryConfig {
   shortName: string;
   kind: SceneryKind;
   cost: number;
+  /** One or more names from BIOMES, main one first, or 'All Biomes'. */
   biome: string;
   primaryColor: string;
   accentColor: string;
@@ -15,6 +16,8 @@ export interface SceneryConfig {
   capacity?: number;
   /** Tiles across the front and from front to back. One tile if left out. */
   footprint?: readonly [number, number];
+  /** Lies flat on the ground: animals walk over it. */
+  low?: boolean;
   /** What a care item does for the animals around it. */
   perk?: ScenePerk;
   /** Item whose place it takes when animals judge their home. */
@@ -30,7 +33,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
     shortName: 'Acacia',
     kind: 'foliage',
     cost: 60,
-    biome: 'Savannah',
+    biome: 'Savannah / Desert',
     primaryColor: '#5c8c38',
     accentColor: '#7b5834',
     description: 'Flat-topped savannah tree loved by Lions, Gazelles, and Elephants.',
@@ -41,7 +44,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
     shortName: 'Bamboo',
     kind: 'foliage',
     cost: 75,
-    biome: 'Highland',
+    biome: 'Highland / Rainforest',
     primaryColor: '#5ea844',
     accentColor: '#98d66b',
     description: 'Tall emerald bamboo stalks essential for Giant Pandas.',
@@ -63,7 +66,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
     shortName: 'Oak',
     kind: 'foliage',
     cost: 55,
-    biome: 'Deciduous',
+    biome: 'Woodland / Grassland',
     primaryColor: '#4f853b',
     accentColor: '#99b844',
     description: 'Shady temperate woodland tree.',
@@ -74,7 +77,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
     shortName: 'Snow Pine',
     kind: 'foliage',
     cost: 65,
-    biome: 'Tundra',
+    biome: 'Coniferous / Tundra / Highland',
     primaryColor: '#366146',
     accentColor: '#e8f3fa',
     description: 'Frost-dusted conifer for Polar Bear exhibits.',
@@ -87,7 +90,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
     shortName: 'Sav. Rock',
     kind: 'rock',
     cost: 45,
-    biome: 'Savannah',
+    biome: 'Savannah / Desert / Grassland / Coniferous',
     primaryColor: '#a6875c',
     accentColor: '#cbb082',
     description: 'Sun-warmed sandstone formation for lions and plains wildlife.',
@@ -98,7 +101,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
     shortName: 'Moss Rock',
     kind: 'rock',
     cost: 50,
-    biome: 'Rainforest / Highland',
+    biome: 'Woodland / Rainforest / Highland / Wetland',
     primaryColor: '#7c8279',
     accentColor: '#588c47',
     description: 'Damp mossy boulders for Bengal Tigers and Giant Pandas.',
@@ -123,7 +126,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
     shortName: 'Rock Cave',
     kind: 'shelter',
     cost: 350,
-    biome: 'Savannah / Jungle',
+    biome: 'Savannah / Rainforest / Highland',
     primaryColor: '#8d755a',
     accentColor: '#33261b',
     capacity: 4,
@@ -176,7 +179,7 @@ export const BASE_SCENERY: readonly SceneryConfig[] = [
     shortName: 'Hollow Log',
     kind: 'toy',
     cost: 140,
-    biome: 'Forest / Jungle',
+    biome: 'Woodland / Rainforest / Wetland',
     primaryColor: '#754e2b',
     accentColor: '#4c7d36',
     description: 'Moss-draped hollow log for tigers, bears, pandas, and dinosaurs to explore.',

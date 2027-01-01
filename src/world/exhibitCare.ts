@@ -112,9 +112,11 @@ export const starGiving = (ex: ExhibitInfo): number =>
 export const HABITATS: readonly { name: string; species: string; pack: 'base' | 'dinoDigs' }[] = [
   { name: 'Savannah', species: 'african_lion', pack: 'base' },
   { name: 'Rainforest', species: 'bengal_tiger', pack: 'base' },
-  { name: 'Woodland', species: 'grizzly_bear', pack: 'base' },
+  { name: 'Woodland', species: 'black_bear', pack: 'base' },
+  { name: 'Coniferous', species: 'grizzly_bear', pack: 'base' },
   { name: 'Highland', species: 'giant_panda', pack: 'base' },
   { name: 'Desert', species: 'dromedary_camel', pack: 'base' },
+  { name: 'Grassland', species: 'american_bison', pack: 'base' },
   { name: 'Tundra', species: 'polar_bear', pack: 'base' },
   { name: 'Prehistoric', species: 'triceratops', pack: 'dinoDigs' },
 ];
@@ -130,7 +132,7 @@ export function mainSpecies(ex: ExhibitInfo, animals: readonly AnimalEntity[]): 
 export function isSolid(sceneryId: string): boolean {
   const cfg = SCENERY_CATALOG[sceneryId];
   if (!cfg) return false;
-  if (cfg.perk === 'wallow' || cfg.perk === 'shade') return false;
+  if (cfg.low || cfg.perk === 'shade') return false;
   const [w, d] = cfg.footprint ?? [1, 1];
   return w * d > 1 || cfg.kind === 'rock' || cfg.kind === 'shelter' || cfg.kind === 'care';
 }

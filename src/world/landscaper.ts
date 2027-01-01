@@ -1,7 +1,8 @@
 import { ALL_SCENERY, ANIMAL_CATALOG, SCENERY_CATALOG } from '../data/catalog';
+import { biomeOfAnimal, biomesOf } from '../data/biomes';
 import { TERRAIN_MAP } from '../data/terrain';
 import type { TileMap } from '../engine/TileMap';
-import type { ExhibitInfo, ExpansionPack, Facing, PlacedScenery, SceneryId } from '../types/entities';
+import type { ExhibitInfo, ExpansionPack, Facing, PlacedScenery, SceneryId, SceneryKind } from '../types/entities';
 import type { TerrainType, TileCoord } from '../types/grid';
 import { coverUnits, plotTiles, sceneryPlot, scenerySize } from './footprints';
 
@@ -122,16 +123,27 @@ export function planLandscape(
     return plan;
   }
 
+  const home = biomeOfAnimal(cfg);
+  const area = (s: { footprint?: readonly [number, number] }) => (s.footprint ? s.footprint[0] * s.footprint[1] : 1);
+  const inKeeping = (kind: SceneryKind) => ALL_SCENERY.filter((s) => s.kind === kind && packs[s.pack] && biomesOf(s).includes(home));
+
   const animals = Math.max(1, headcount, raw.herdSize.min);
   if (raw.requiresShelter && ex.shelterCapacity < animals) {
     const need = animals - ex.shelterCapacity;
-    const required = cfg.requiredShelters.filter((id) => !ex.shelters.includes(id));
+    // The cheapest one in keeping with the place that sleeps them all, without filling the whole exhibit
+    const themed = inKeeping('shelter')
+      .filter((s) => (s.capacity ?? 0) >= need && s.id !== 'egg_incubator' && area(s) * 5 <= ex.tiles.length)
+      .sort((a, b) => a.cost - b.cost)
+      .map((s) => s.id);
     const big = need > 5 ? ['grand_barn'] : [];
-    [...required, ...big, 'wood_shelter', 'burrow_mound'].some((id) => place(id, true));
+    [...themed, ...cfg.requiredShelters, ...big, 'wood_shelter', 'burrow_mound'].some((id) => place(id, true));
   }
 
-  const kin = (ids: readonly SceneryId[], kind: 'foliage' | 'rock') =>
-    ALL_SCENERY.filter((s) => s.kind === kind && packs[s.pack] && ids.includes(s.countsAs ?? s.id));
+  const kin = (ids: readonly SceneryId[], kind: 'foliage' | 'rock') => {
+    const liked = ALL_SCENERY.filter((s) => s.kind === kind && packs[s.pack] && ids.includes(s.countsAs ?? s.id));
+    const local = liked.filter((s) => biomesOf(s).includes(home));
+    return local.some((s) => area(s) === 1) ? local : liked;
+  };
   const fill = (kind: 'foliage' | 'rock', ids: readonly SceneryId[], min: number, max: number, have: number) => {
     const total = ex.tiles.length;
     let units = Math.max(1, Math.ceil(total * (min + (max - min) * 0.2))) - have;
@@ -139,7 +151,7 @@ export function planLandscape(
     if (units > most) units = Math.max(0, most);
     const kinds = kin(ids, kind);
     const small = kinds.filter((s) => coverUnits(s.id) === 1);
-    const large = kinds.filter((s) => coverUnits(s.id) > 1);
+    const large = kinds.filter((s) => coverUnits(s.id) > 1 && area(s) * 12 <= total);
     if (small.length === 0) return;
     if (total >= 36 && units >= 3 && large.length > 0) {
       const pick = large[Math.floor(r() * large.length)];
@@ -154,7 +166,10 @@ export function planLandscape(
   };
   fill('foliage', cfg.preferredFoliage, raw.foliageCoverage.min, raw.foliageCoverage.max, ex.foliageCount);
   fill('rock', cfg.preferredRocks, raw.rockCoverage.min, raw.rockCoverage.max, ex.rockCount);
-  if (ex.toyCount === 0) place('enrichment_ball', false);
+  if (ex.toyCount === 0) {
+    const themed = inKeeping('toy').filter((s) => area(s) <= 4 && area(s) * 9 <= ex.tiles.length);
+    [...themed.sort((a, b) => a.cost - b.cost).map((s) => s.id), 'enrichment_ball'].some((id) => place(id, false));
+  }
   if (!ex.perks.drinker && ![...ground.values()].includes('fresh_water')) place('water_trough', false);
   return plan;
 }

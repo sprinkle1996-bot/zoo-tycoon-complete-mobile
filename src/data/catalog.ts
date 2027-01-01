@@ -1,6 +1,7 @@
 import { ALL_ANIMALS as COMPLETE_ANIMALS } from './animals';
 import { BASE_BUILDINGS, BASE_STAFF, type BuildingConfig, type StaffConfig } from './base/buildings';
 import { AMENITIES } from './base/amenities';
+import { BIOME_SCENERY } from './base/biomeScenery';
 import { MORE_SCENERY } from './base/moreScenery';
 import { BASE_FENCES, type FenceConfig } from './base/fences';
 import { BASE_SCENERY, type SceneryConfig } from './base/scenery';
@@ -227,6 +228,7 @@ export const ALL_SCENERY: readonly UnifiedSceneryConfig[] = [
   ...DINO_SCENERY,
   ...MARINE_SCENERY,
   ...MORE_SCENERY,
+  ...BIOME_SCENERY,
 ];
 
 export const SCENERY_CATALOG: Record<SceneryId, UnifiedSceneryConfig> = Object.fromEntries(

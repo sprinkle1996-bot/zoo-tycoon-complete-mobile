@@ -83,6 +83,9 @@ export class Model {
   readonly prims: Prim[] = [];
   readonly solids: Solid[] = [];
 
+  /** Hides whatever bulges below the ground it stands on. */
+  grounded = false;
+
   /** Upright box between two corners. */
   box(lo: Vec3, hi: Vec3, paint: Paint): this {
     return this.cut(lo, hi, [], paint);
@@ -401,7 +404,7 @@ export function rasterModel(model: Model, heading: number, scale = 1): Raster {
         const t = (-B + Math.sqrt(disc)) / A;
         const i = py * W + px;
         const d = base + t;
-        if (d <= depth[i]) continue;
+        if (d <= depth[i] || (model.grounded && Z + wz + t * SIN < -0.3)) continue;
         depth[i] = d;
         crisp[i] = 0;
         const l1 = (o1 + t * dx) / r1;

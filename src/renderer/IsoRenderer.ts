@@ -70,9 +70,9 @@ interface AmbientBird {
 }
 
 /** Tank props that sit on the bottom rather than float. */
-const SUBMERGED = new Set(['coral_reef', 'kelp_forest', 'sunken_ship', 'sea_arch', 'mermaid_statue']);
+const SUBMERGED = new Set(['coral_reef', 'kelp_forest', 'sunken_ship', 'sea_arch', 'mermaid_statue', 'anemone_garden', 'table_coral', 'sea_cave', 'giant_clam', 'diving_bell', 'sunken_temple']);
 /** Low plants, which never hide much. */
-const BRUSH = new Set(['savannah_grass', 'reed_bed', 'desert_shrub', 'orchid_bush', 'prehistoric_fern', 'fir_sapling']);
+const BRUSH = new Set(['bramble_thicket', 'rhododendron', 'arctic_heath', 'prickly_pear', 'prairie_grass', 'wildflowers', 'papyrus', 'savannah_grass', 'reed_bed', 'desert_shrub', 'orchid_bush', 'prehistoric_fern', 'fir_sapling']);
 const NOTHING: ReadonlySet<string> = new Set();
 const FACING_EDGE = ['s', 'e', 'n', 'w'] as const;
 
@@ -412,7 +412,7 @@ export class IsoRenderer {
             // Buoys, hoops and filters float; they are drawn once the water is in
             if (isTankWater && !SUBMERGED.has(s.sceneryId)) continue;
             const selected = state.inspector?.kind === 'scenery' && state.inspector.itemId === s.id;
-            this.drawSceneryPart(ctx, map, s, x, y, vx, vy, tile.elevation, rot, timeMs, selected, showTileGrid, asleepIn.get(s.id) ?? 0);
+            this.drawSceneryPart(ctx, map, s, x, y, vx, vy, tile.elevation, rot, timeMs, selected, showTileGrid, asleepIn.get(s.id) ?? 0, isLaid);
           }
         }
 
@@ -527,7 +527,7 @@ export class IsoRenderer {
           for (const s of scList ?? []) {
             if (SUBMERGED.has(s.sceneryId)) continue;
             const selected = state.inspector?.kind === 'scenery' && state.inspector.itemId === s.id;
-            this.drawSceneryPart(ctx, map, s, x, y, vx, vy, tile.elevation + tile.tankLevel, rot, timeMs, selected, false, 0);
+            this.drawSceneryPart(ctx, map, s, x, y, vx, vy, tile.elevation + tile.tankLevel, rot, timeMs, selected, false, 0, isLaid);
           }
         }
 
@@ -1066,6 +1066,7 @@ export class IsoRenderer {
     selected: boolean,
     building: boolean,
     asleep: number,
+    isLaid: (tile: TileData) => boolean,
   ): void {
     const cfg = SCENERY_CATALOG[s.sceneryId];
     if (!cfg) return;
@@ -1085,6 +1086,18 @@ export class IsoRenderer {
       this.turn?.carry(ctx, centre.x, centre.y + elevation * ELEV_STEP);
       this.drawSelectionRing(ctx, centre.x, centre.y, 20 + 14 * Math.max(plot.w, plot.h), timeMs);
       ctx.restore();
+    }
+    // Flat things go down before anything that walks on them, as long as the ground under them is in already
+    if (cfg.low && plotTiles(plot).every((c) => { const t = map.getTile(c.x, c.y); return t !== undefined && t !== null && isLaid(t); })) {
+      if (next('n') || next('w')) return;
+      const view = (v: MapRotation) => modelSprites.sceneryItem(s.sceneryId, mapEdgeToViewEdge(FACING_EDGE[s.facing ?? 0], v));
+      if (this.turn) {
+        this.drawTurnedBlock(ctx, centre, elevation, rot, view);
+      } else {
+        const sprite = view(rot);
+        if (sprite) modelSprites.draw(ctx, sprite, centre.x, centre.y);
+      }
+      return;
     }
     if (!openS && !openE) return;
     // Plants and boulders look the same from all sides

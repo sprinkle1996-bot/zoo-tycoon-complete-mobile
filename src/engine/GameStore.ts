@@ -1,3 +1,4 @@
+import type { BiomeId } from '../data/biomes';
 import { MAP_LAYOUT_BY_ID, naturalScenery } from '../world/mapLayouts';
 import { covers, doorstep, plotOf, plotSize, plotTiles, type PlotRect, sceneryCovers, sceneryPlot, scenerySize } from '../world/footprints';
 import { careCost, exhibitGoals, HABITATS, mainSpecies, speciesName } from '../world/exhibitCare';
@@ -754,6 +755,7 @@ export class GameStore {
             ? 'marine'
             : 'base',
       animalBiomeFilter: 'all',
+      sceneryBiome: 'all',
       animalSearchQuery: '',
       adoptSex: 'M',
       enclosurePreset: 8,
@@ -1813,6 +1815,12 @@ export class GameStore {
     this.state.animalPackTab =
       tab === 'dino' ? 'dinoDigs' : tab === 'marine' ? 'marineMania' : 'base';
     this.state.activeDock = 'animals';
+    this.emit();
+  }
+
+  setSceneryBiome(biome: BiomeId | 'all'): void {
+    if (this.state.sceneryBiome === biome) return;
+    this.state.sceneryBiome = biome;
     this.emit();
   }
 
