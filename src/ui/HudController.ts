@@ -60,6 +60,7 @@ import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS, ZOOKEEPER_PORTRAIT_SVG } from '
 import { BIOMES, biomeOfAnimal, biomesOf, type BiomeId } from '../data/biomes';
 import { BREEDING, careCost, DIETS, ENRICHMENT, exhibitGoals, HABITATS, mainSpecies, PERK_INFO, speciesName } from '../world/exhibitCare';
 import { ICONS, speedArrows } from './Icons';
+import { fenceShortfall, planHeight, planSwap, type FenceNeeds, type FencePlan } from '../world/fenceUpgrade';
 import { morphInto } from './morph';
 
 function escapeHtml(text: string): string {
@@ -99,6 +100,7 @@ function inspectorTargetKey(target: InspectorTarget): string {
   if (target.kind === 'exhibit') return `exhibit:${target.exhibitId}`;
   if (target.kind === 'building') return `building:${target.buildingId}`;
   if (target.kind === 'scenery') return `scenery:${target.itemId}`;
+  if (target.kind === 'fence') return `fence:${target.x},${target.y},${target.edge}`;
   return `tile:${target.coord.x},${target.coord.y}`;
 }
 
@@ -909,7 +911,7 @@ export class HudController {
         <button type="button" id="btn-zoom-in" class="zt-map-btn" data-action="zoom-in" aria-label="Zoom In" title="Zoom In">${ICONS.plus}</button>
         <button type="button" id="btn-zoom-out" class="zt-map-btn" data-action="zoom-out" aria-label="Zoom Out" title="Zoom Out">${ICONS.minus}</button>
         <button type="button" id="btn-map-tools" class="zt-map-btn ${this.mapToolsOpen ? 'active' : ''}" data-action="toggle-map-tools" aria-expanded="${this.mapToolsOpen}" aria-label="More View Tools" title="More View Tools">${this.mapToolsOpen ? ICONS.close : ICONS.compass}</button>
-        ${state.undoCount > 0 && (state.activeDock || state.activeTool.kind !== 'pan') ? `<button type="button" id="btn-undo" class="zt-map-btn" data-action="undo" aria-label="Undo last building step" title="Undo">${ICONS.undo}</button>` : ''}
+        ${state.undoCount > 0 && (state.activeDock || state.activeTool.kind !== 'pan' || state.inspector?.kind === 'fence') ? `<button type="button" id="btn-undo" class="zt-map-btn" data-action="undo" aria-label="Undo last building step" title="Undo">${ICONS.undo}</button>` : ''}
         ${this.mapToolsOpen ? `
         <button type="button" id="btn-rotate-ccw" class="zt-map-btn" data-action="rotate-ccw" aria-label="Rotate Map Left" title="Rotate Map Left (Q)">${ICONS.rotateLeft}</button>
         <button type="button" id="btn-rotate-cw" class="zt-map-btn" data-action="rotate-cw" aria-label="Rotate Map Right" title="Rotate Map Right (E)">${ICONS.rotateRight}</button>
@@ -1188,6 +1190,120 @@ export class HudController {
             ${ex ? `<button type="button" id="btn-item-exhibit" class="zt-action-btn secondary" data-action="inspect-exhibit" data-id="${ex.id}">Open exhibit</button>` : ''}
             <button type="button" id="btn-sell-item" class="zt-action-btn danger" data-action="sell-item" data-id="${s.id}">Sell (+$${Math.round(cfg.cost * 0.4)})</button>
           </div>
+        </div>
+      </section>
+    `;
+  }
+
+  /** What the animals behind a fence still lack, in a sentence, or that all is well. */
+  private fenceVerdict(ex: ExhibitInfo, needs: FenceNeeds, fix: FencePlan | null): { good: boolean; text: string } {
+    if (ex.animalIds.length === 0) return { good: true, text: 'Nobody lives here yet, so any fence will do.' };
+    const faults: string[] = [];
+    if (ex.minFenceStrength < needs.strength) faults.push(`${needs.strongest} needs strength ${needs.strength}, and the weakest section is ${ex.minFenceStrength}.`);
+    if (needs.electric && !ex.isElectrified) faults.push(`${needs.electric} needs an electric fence.`);
+    else if (needs.electric && !ex.isPowered) faults.push('The power is out.');
+    if (!ex.isTank && ex.lowestFencePx < needs.px) faults.push(`${needs.jumper === needs.strongest && faults.length > 0 ? 'It' : needs.jumper} could ${faults.length > 0 ? 'also ' : ''}get over this height.`);
+    if (ex.damagedFenceCount > 0) faults.push(`${ex.damagedFenceCount} section${ex.damagedFenceCount === 1 ? ' is' : 's are'} damaged.`);
+    if (faults.length === 0 && fix) faults.push('Some sections are not up to the job.');
+    return faults.length > 0 ? { good: false, text: faults.join(' ') } : { good: true, text: 'Strong and tall enough for everyone in here.' };
+  }
+
+  private fixLabel(fix: FencePlan): string {
+    const what = fix.replaced > 0 ? `Upgrade to ${FENCE_CATALOG[fix.fenceId].shortName}` : 'Make it taller';
+    return `${what} ($${fix.cost.toLocaleString()})`;
+  }
+
+  private fenceButtons(ex: ExhibitInfo, fix: FencePlan | null): string {
+    const repair = ex.damagedFenceCount * 25 + (ex.isElectrified && !ex.isPowered ? 100 : 0);
+    return `
+      ${fix ? `<button type="button" id="btn-fix-fence" class="zt-action-btn" data-action="fix-fence" data-id="${ex.id}">${this.fixLabel(fix)}</button>` : ''}
+      ${repair > 0 ? `<button type="button" id="btn-repair-fence" class="zt-action-btn ${fix ? 'secondary' : ''}" data-action="repair-exhibit-fences" data-id="${ex.id}">Repair ($${repair.toLocaleString()})</button>` : ''}
+    `;
+  }
+
+  /** The fence, in the exhibit's own panel. */
+  private renderFenceRow(ex: ExhibitInfo): { good: boolean; html: string } {
+    const needs = this.store.fenceNeedsOf(ex);
+    const verdict = this.fenceVerdict(ex, needs, this.store.fenceFix(ex));
+    const html = `
+      <div class="zt-height-row">
+        <div class="zt-height-text"><strong>${ex.isTank ? 'Tank walls' : 'Fence'}</strong><span class="${verdict.good ? '' : 'zt-fence-bad'}">${escapeHtml(verdict.text)}</span></div>
+        <button type="button" id="btn-open-fence" class="zt-action-btn zt-fence-open ${verdict.good ? 'secondary' : ''}" data-action="inspect-fence" data-id="${ex.id}">Upgrade</button>
+      </div>
+    `;
+    return { good: verdict.good, html };
+  }
+
+  private renderFenceInspector(single: boolean, sheetCls: string, handleHtml: string): string {
+    const r = this.store.fenceReport();
+    if (!r) return '';
+    const state = this.store.getState();
+    const ex = r.exhibit;
+    const cfg = FENCE_CATALOG[r.seg.fenceId as FenceId];
+    const fix = ex ? this.store.fenceFix(ex) : null;
+    const verdict = ex ? this.fenceVerdict(ex, r.needs, fix) : null;
+    const level = this.store.lowestLevel(r.sections);
+    const gateOnly = single && Boolean(r.seg.isGate);
+    const wall = r.isTank ? 'tank' : 'fence';
+    const plural = (k: number) => `${k} section${k === 1 ? '' : 's'}`;
+    const choices = ALL_FENCES.filter((f) => !f.isGate && Boolean(f.isTankWall) === r.isTank && state.enabledPacks[f.pack]).sort((a, b) => a.strength - b.strength || a.cost - b.cost);
+    const cards = choices
+      .map((f) => {
+        const plan = planSwap(this.store.map, r.sections, f.id, r.tankLevel);
+        const here = plan.changes.length === 0;
+        const fault = fenceShortfall(f.id, level, r.needs, r.isTank);
+        return `
+          <button type="button" id="swap-${f.id}" class="zt-swatch-card zt-fence-card ${here ? 'active' : ''}" data-action="swap-fence" data-fence="${f.id}" ${here ? 'disabled' : ''}>
+            <span class="zt-sprite-frame"><img src="${this.sprites.getFenceThumbUrl(f.id)}" alt="" class="zt-sprite-thumb" /></span>
+            <span class="zt-swatch-name">${f.shortName}</span>
+            <span class="zt-swatch-sub">Strength ${f.strength}</span>
+            ${ex && ex.animalIds.length > 0 ? `<span class="zt-fence-tag ${fault ? 'bad' : ''}">${fault || 'Good'}</span>` : ''}
+            <span class="zt-swatch-cost">${here ? 'In place' : plan.cost > 0 ? `$${plan.cost.toLocaleString()}` : 'Free'}</span>
+          </button>
+        `;
+      })
+      .join('');
+    const raise = level < MAX_FENCE_HEIGHT ? planHeight(this.store.map, r.sections, level + 1, true).cost : 0;
+    return `
+      <section class="${sheetCls}" id="entity-inspector" aria-label="Fence">
+        ${handleHtml}
+        <div class="zt-inspector-head">
+          <div class="zt-inspector-title">
+            <span class="zt-portrait-medallion"><img src="${this.sprites.getFenceThumbUrl(r.seg.fenceId as FenceId)}" alt="" /></span>
+            <div class="zt-inspector-name-block">
+              <span class="zt-inspector-name-text">${escapeHtml(cfg?.name ?? 'Fence')}</span>
+              <span class="zt-inspector-sub">${ex ? `${escapeHtml(ex.name)} · ` : ''}${plural(r.total)} · Condition ${Math.round(ex ? ex.avgFenceHealth : r.seg.health)}%</span>
+            </div>
+          </div>
+          <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
+        </div>
+        <div class="zt-sheet-body">
+          ${verdict ? `<div class="zt-fence-verdict ${verdict.good ? '' : 'bad'}" id="fence-verdict"><b>${verdict.good ? '✓' : '!'}</b><span>${escapeHtml(verdict.text)}</span></div>` : ''}
+          ${ex && (fix || ex.damagedFenceCount > 0 || (ex.isElectrified && !ex.isPowered)) ? `<div class="zt-inspector-actions">${this.fenceButtons(ex, fix)}</div>` : ''}
+          <div class="zt-care-seg" role="group" aria-label="What to change">
+            <button type="button" id="fence-scope-all" class="zt-seg-btn ${single ? '' : 'active'}" data-action="fence-scope" data-single="0">${ex ? (r.isTank ? 'Whole tank' : 'Whole enclosure') : 'Whole fence'}</button>
+            <button type="button" id="fence-scope-one" class="zt-seg-btn ${single ? 'active' : ''}" data-action="fence-scope" data-single="1">This section</button>
+          </div>
+          ${
+            gateOnly
+              ? '<p class="zt-care-note">This is the gate keepers use. It fits every fence, so there is nothing to swap here.</p>'
+              : `<div class="zt-palette-strip zt-fence-strip" id="fence-choices" role="group" aria-label="Kinds of ${wall}">${cards}</div>
+                 <p class="zt-care-note">Tap one to put it up ${single ? 'on this section' : (ex ? 'all the way round' : 'along the whole fence')}. Half the value of the old ${r.isTank ? 'walls' : 'fence'} comes off the price.</p>`
+          }
+          ${
+            r.isTank
+              ? ''
+              : this.renderStepperRow({
+                  idPrefix: 'fence-height',
+                  caption: 'Height',
+                  value: fenceHeightInfo(level).name,
+                  note: this.fenceHeightNote(fenceHeightPx(cfg?.heightPx ?? 20, { h: level })),
+                  down: level > 1 ? 'data-action="step-fence" data-delta="-1"' : null,
+                  up: level < MAX_FENCE_HEIGHT ? 'data-action="step-fence" data-delta="1"' : null,
+                  upNote: level < MAX_FENCE_HEIGHT ? `+1: $${raise.toLocaleString()}` : 'Highest',
+                })
+          }
+          ${ex ? `<div class="zt-inspector-actions"><button type="button" id="btn-fence-exhibit" class="zt-action-btn secondary" data-action="inspect-exhibit" data-id="${ex.id}">Open ${r.isTank ? 'tank' : 'exhibit'}</button></div>` : ''}
         </div>
       </section>
     `;
@@ -1983,6 +2099,7 @@ export class HudController {
           </div>
         `;
       } else {
+        const fenceRow = this.renderFenceRow(ex);
         bodyHtml = `
           <div class="zt-inspector-meta">
             <span class="zt-badge">${ex.tiles.length} tiles</span>
@@ -1992,8 +2109,10 @@ export class HudController {
             ${ex.isTank ? `<span class="zt-badge">Clean ${Math.round(ex.waterCleanliness)}%</span>` : ''}
             ${ex.hasGrandstand ? `<span class="zt-badge" style="background:#dff0fa;color:#14567a;">Show Rating ${ex.showRating}%</span>` : ''}
           </div>
+          ${fenceRow.good ? '' : fenceRow.html}
           ${this.renderExhibitStars(ex)}
           ${this.renderExhibitHeightStepper(ex, primaryCfg?.minWaterDepth)}
+          ${fenceRow.good ? fenceRow.html : ''}
           ${
             primary
               ? `
@@ -2034,6 +2153,7 @@ export class HudController {
     }
 
     if (ins.kind === 'scenery') return this.renderItemInspector(ins.itemId, sheetCls, handleHtml);
+    if (ins.kind === 'fence') return this.renderFenceInspector(Boolean(ins.single), sheetCls, handleHtml);
 
     if (ins.kind === 'building') {
       const b = this.store.buildings.find((item) => item.id === ins.buildingId);
@@ -3977,6 +4097,21 @@ export class HudController {
         break;
       case 'start-assign-exhibit':
         this.store.startAssignStaffExhibit(target.dataset.id!);
+        break;
+      case 'inspect-fence':
+        this.store.inspectFenceOf(target.dataset.id!);
+        break;
+      case 'fence-scope':
+        this.store.setFenceScope(target.dataset.single === '1');
+        break;
+      case 'swap-fence':
+        if (this.store.swapFence(target.dataset.fence as FenceId)) this.sound.playPlace();
+        break;
+      case 'fix-fence':
+        if (this.store.fixFence(target.dataset.id!)) this.sound.playPlace();
+        break;
+      case 'step-fence':
+        if (this.store.stepFence(Number(target.dataset.delta))) this.sound.playPlace();
         break;
       case 'inspect-exhibit':
         this.store.setInspector({ kind: 'exhibit', exhibitId: target.dataset.id! });

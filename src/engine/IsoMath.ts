@@ -420,6 +420,65 @@ export function pickNearestFenceEdge(
 }
 
 /**
+ * Finds the standing fence under a tap. Fences are upright, so the whole face counts, not just its foot.
+ * Returns how far off the tap was, in screen pixels.
+ */
+export function pickFenceFace(
+  sx: number,
+  sy: number,
+  camera: CameraState,
+  viewportW: number,
+  viewportH: number,
+  mapWidth: number,
+  mapHeight: number,
+  getTile: (x: number, y: number) => TileData | null,
+  faceHeight: (tile: TileData, edge: CardinalEdge) => number,
+  reach: number,
+  rotation: MapRotation = 0,
+  visualAngle = 0,
+): (CanonicalFenceEdge & { dist: number }) | null {
+  const world = screenToWorld(sx, sy, camera, viewportW, viewportH, visualAngle);
+  const { viewW, viewH } = getViewDimensions(mapWidth, mapHeight, rotation);
+  const base = worldToTileFloat(world.x, world.y);
+  const viewEdges: readonly CardinalEdge[] = ['n', 'e', 's', 'w'];
+  let best: (CanonicalFenceEdge & { dist: number }) | null = null;
+  let bestScore = Infinity;
+  // Raised ground and tall tanks stand well below where they are tapped
+  for (let vy = Math.max(0, Math.floor(base.y) - 2); vy <= Math.min(viewH - 1, Math.floor(base.y) + 7); vy++) {
+    for (let vx = Math.max(0, Math.floor(base.x) - 2); vx <= Math.min(viewW - 1, Math.floor(base.x) + 7); vx++) {
+      const mapped = viewToMapTile(vx, vy, mapWidth, mapHeight, rotation);
+      const tile = getTile(mapped.x, mapped.y);
+      if (!tile) continue;
+      const quad = tileQuad(vx, vy, viewCorners(tile.corners, rotation)).map((p) => worldToScreen(p.x, p.y, camera, viewportW, viewportH, visualAngle));
+      for (let i = 0; i < 4; i++) {
+        const edge = viewEdgeToMapEdge(viewEdges[i], rotation);
+        const seg = tile.edges[edge];
+        if (!seg || seg.isPerimeterWall) continue;
+        const a = quad[i];
+        const b = quad[(i + 1) % 4];
+        const up = faceHeight(tile, edge) * camera.zoom;
+        // Distance to the nearest of a few lines up the face
+        let dSq = Infinity;
+        const lines = Math.max(1, Math.ceil(up / 6));
+        for (let k = 0; k <= lines; k++) {
+          const lift = (up * k) / lines;
+          dSq = Math.min(dSq, distPointToSegmentSq(sx, sy, a.x, a.y - lift, b.x, b.y - lift));
+        }
+        const dist = Math.max(0, Math.sqrt(dSq) - 3);
+        if (dist > reach) continue;
+        // Of two that are equally close, the one in front
+        const score = dist - ((a.y + b.y) / 2) * 0.001;
+        if (score < bestScore) {
+          bestScore = score;
+          best = { ...canonicalizeFenceEdge(mapped.x, mapped.y, edge, mapWidth, mapHeight), dist };
+        }
+      }
+    }
+  }
+  return best;
+}
+
+/**
  * Computes tight culled view-space grid bounds covering the current screen viewport,
  * padded for maximum terrain elevation, tall objects, and continuous smooth rotation.
  */

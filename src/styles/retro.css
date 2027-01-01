@@ -392,3 +392,16 @@
 .zt-active-pill.one-line { flex-wrap: nowrap; }
 .zt-active-pill.one-line .zt-active-pill-label { min-width: 0; flex: 0 1 auto; white-space: normal; }
 .zt-active-pill.one-line button { flex: none; }
+
+/* ---------- fence panel ---------- */
+.zt-fence-verdict { display: flex; align-items: center; gap: 9px; padding: 8px 10px; font-size: 12.5px; line-height: 1.35; background: var(--zt-well-bg); border: 1px solid var(--rt-edge); box-shadow: var(--rt-in); }
+.zt-fence-verdict b { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; line-height: 1; background: #3f8f3a; color: #fff; }
+.zt-fence-verdict.bad b { background: #c9402c; }
+.zt-fence-bad { color: #ffb39c; }
+.zt-fence-strip { flex: none; }
+.zt-fence-card { min-width: 88px; }
+.zt-fence-card:disabled { opacity: 1; cursor: default; }
+.zt-fence-tag { font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 2px; background: #2f6d2c; color: #fff; }
+.zt-fence-tag.bad { background: #a83421; }
+.zt-fence-open { flex: none; min-height: 44px; }
+#btn-fix-fence { flex: 1 1 auto; }

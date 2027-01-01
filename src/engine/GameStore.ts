@@ -3,10 +3,25 @@ import { MAP_LAYOUT_BY_ID, naturalScenery } from '../world/mapLayouts';
 import { covers, doorstep, plotOf, plotSize, plotTiles, type PlotRect, sceneryCovers, sceneryPlot, scenerySize } from '../world/footprints';
 import { careCost, exhibitGoals, HABITATS, mainSpecies, speciesName } from '../world/exhibitCare';
 import { planLandscape, type LandscapePlan } from '../world/landscaper';
+import {
+  carryOut,
+  fenceAt,
+  fenceNeeds,
+  planFix,
+  planHeight,
+  planSwap,
+  sectionsJoined,
+  sectionsRound,
+  type FenceNeeds,
+  type FencePlan,
+  type FenceReport,
+  type FenceSpot,
+} from '../world/fenceUpgrade';
 import { PATH_MAP } from '../data/paths';
 import {
   DEFAULT_FENCE_HEIGHT,
   DEFAULT_TANK_HEIGHT,
+  fenceHeightPx,
   MAX_FENCE_HEIGHT,
   MAX_TANK_HEIGHT,
 } from '../world/enclosureHeights';
@@ -70,7 +85,7 @@ import type {
   ToastMessage,
   ZooAward,
 } from '../types/game';
-import type { CardinalEdge, TerrainType, TileCoord } from '../types/grid';
+import type { CardinalEdge, TerrainType, TileCoord, TileData } from '../types/grid';
 import {
   setExhibitWallHeight,
   analyzeFenceRemovalImpact,
@@ -99,6 +114,9 @@ import {
   worldToScreen,
   worldToTileFloat,
   type CanonicalFenceEdge,
+  canonicalizeFenceEdge,
+  ELEV_STEP,
+  pickFenceFace,
 } from './IsoMath';
 import { markScenarioCompleted, type ZooSaveFile } from './SaveManager';
 import { SimulationEngine, createDefaultStaffDuties, findHomeExhibit, putInExhibit } from './Simulation';
@@ -2447,6 +2465,36 @@ export class GameStore {
       }
     }
 
+    // 6. A fence. Where two exhibits share one, each gets its own side of it
+    const face = pickFenceFace(
+      sx,
+      sy,
+      cam,
+      viewportW,
+      viewportH,
+      this.map.width,
+      this.map.height,
+      (x, y) => this.map.getTile(x, y),
+      (tile, edge) => this.fenceFacePx(tile, edge),
+      Math.min(10, 4 + cam.zoom * 6),
+      rot,
+      visualAngle,
+    );
+    if (face) {
+      const other: FenceSpot = face.edge === 'n' ? { x: face.x, y: face.y - 1, edge: 's' } : face.edge === 'w' ? { x: face.x - 1, y: face.y, edge: 'e' } : face;
+      const sides: FenceSpot[] = [{ x: face.x, y: face.y, edge: face.edge }, other];
+      const homeOf = (s: FenceSpot) => this.map.getTile(s.x, s.y)?.exhibitId ?? null;
+      const tapped = tileCoord ? this.map.getTile(tileCoord.x, tileCoord.y)?.exhibitId : null;
+      const inside = sides.filter((s) => homeOf(s)).sort((a, b) => Number(homeOf(b) === tapped) - Number(homeOf(a) === tapped));
+      (inside.length > 0 ? inside : sides.slice(0, 1)).forEach((s, i) => {
+        const ex = this.exhibits.find((e) => e.id === homeOf(s));
+        scored.push({
+          candidate: { target: { kind: 'fence', ...s }, label: ex ? ex.name : 'Fence', kindLabel: ex?.isTank ? 'Tank wall' : 'Fence' },
+          score: 12 + face.dist * 2.6 + i * 3,
+        });
+      });
+    }
+
     scored.sort((a, b) => a.score - b.score);
     const candidates = scored.slice(0, 4).map((s) => s.candidate);
 
@@ -2481,6 +2529,128 @@ export class GameStore {
     }
     this.emit();
     return true;
+  }
+
+  private fenceFacePx(tile: TileData, edge: CardinalEdge): number {
+    const seg = tile.edges[edge];
+    if (!seg) return 0;
+    const d = edge === 'n' ? [0, -1] : edge === 's' ? [0, 1] : edge === 'w' ? [-1, 0] : [1, 0];
+    const level = Math.max(tile.tankLevel, this.map.getTile(tile.x + d[0], tile.y + d[1])?.tankLevel ?? 0);
+    return level > 0 ? level * ELEV_STEP + 5 : fenceHeightPx(FENCE_CATALOG[seg.fenceId as FenceId]?.heightPx ?? 20, seg);
+  }
+
+  /** What is known about the fence the player has tapped, and which sections a change would touch. */
+  fenceReport(): FenceReport | null {
+    const at = this.state.inspector;
+    if (at?.kind !== 'fence') return null;
+    const seg = fenceAt(this.map, at);
+    if (!seg) return null;
+    const home = this.map.getTile(at.x, at.y)?.exhibitId;
+    const ex = this.exhibits.find((e) => e.id === home) ?? null;
+    const isTank = Boolean(seg.isTankWall);
+    const all = ex ? sectionsRound(this.map, ex.tiles).filter((s) => Boolean(fenceAt(this.map, s)?.isTankWall) === isTank) : sectionsJoined(this.map, at);
+    const one = canonicalizeFenceEdge(at.x, at.y, at.edge, this.map.width, this.map.height);
+    return {
+      seg,
+      exhibit: ex,
+      isTank,
+      tankLevel: isTank ? Math.max(1, ex ? Math.round(ex.avgWaterDepth) : 1) : 0,
+      total: all.length,
+      sections: at.single ? [one] : all,
+      needs: this.fenceNeedsOf(ex),
+    };
+  }
+
+  fenceNeedsOf(ex: ExhibitInfo | null): FenceNeeds {
+    return fenceNeeds(ex ? this.animals.filter((a) => a.exhibitId === ex.id).map((a) => a.speciesId) : []);
+  }
+
+  /** The cheapest change that makes an exhibit's fence hold its animals, or null if it does already. */
+  fenceFix(ex: ExhibitInfo): FencePlan | null {
+    return planFix(this.map, sectionsRound(this.map, ex.tiles), this.fenceNeedsOf(ex), ex.isTank ? Math.max(1, Math.round(ex.avgWaterDepth)) : 0, this.state.enabledPacks);
+  }
+
+  /** Opens the fence panel for an exhibit, at its weakest section. */
+  inspectFenceOf(exhibitId: string): void {
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    if (!ex) return;
+    let best: FenceSpot | null = null;
+    let least = Infinity;
+    for (const { x, y } of ex.tiles) {
+      for (const edge of ['s', 'e', 'n', 'w'] as const) {
+        const seg = fenceAt(this.map, { x, y, edge });
+        if (!seg || Boolean(seg.isTankWall) !== ex.isTank) continue;
+        const cfg = FENCE_CATALOG[seg.fenceId as FenceId];
+        const worth = (cfg?.isGate ? 1000 : 0) + (cfg?.strength ?? 1) * 100 + fenceHeightPx(cfg?.heightPx ?? 20, seg);
+        if (worth < least) {
+          least = worth;
+          best = { x, y, edge };
+        }
+      }
+    }
+    if (best) this.setInspector({ kind: 'fence', ...best });
+  }
+
+  setFenceScope(single: boolean): void {
+    const at = this.state.inspector;
+    if (at?.kind !== 'fence') return;
+    this.state.inspector = { ...at, single };
+    this.emit();
+  }
+
+  private applyFencePlan(plan: FencePlan, done: string): boolean {
+    const econ = this.state.economy;
+    if (plan.changes.length === 0) return false;
+    if (!econ.unlimitedCash && econ.cash < plan.cost) {
+      this.notify(`Not enough funds (need $${plan.cost.toLocaleString()})`, 'error');
+      return false;
+    }
+    const safe = this.exhibits.filter((e) => e.animalIds.length > 0 && !this.fenceFix(e));
+    this.undoable(this.takeSnapshot(), () => {
+      carryOut(this.map, plan);
+      if (!econ.unlimitedCash) econ.cash -= plan.cost;
+      return true;
+    });
+    econ.totalSpentConstruction += plan.cost;
+    econ.currentMonthLedger.constructionCosts += plan.cost;
+    this.state.hasUnsavedChanges = true;
+    this.recomputeExhibitsWithFeedback();
+    this.notify(`${done}${plan.cost > 0 ? ` for $${plan.cost.toLocaleString()}` : ''}.`, 'success');
+    // The pen next door shares some of this fence
+    const inspected = this.fenceReport()?.exhibit;
+    for (const was of safe) {
+      const now = this.exhibits.find((e) => e.tileKeys.has(`${was.tiles[0].x},${was.tiles[0].y}`));
+      if (now && now !== inspected && this.fenceFix(now)) this.notify(`${now.name} shares this fence, and it is not enough for the animals there.`, 'warning');
+    }
+    this.emit();
+    return true;
+  }
+
+  /** Puts another kind of fence round the whole enclosure, or on the one section. */
+  swapFence(id: FenceId): boolean {
+    const r = this.fenceReport();
+    if (!r) return false;
+    const plan = planSwap(this.map, r.sections, id, r.tankLevel);
+    const n = plan.changes.length;
+    return this.applyFencePlan(plan, `${FENCE_CATALOG[id].shortName}: ${n} section${n === 1 ? '' : 's'} done`);
+  }
+
+  /** Does what fenceFix suggests. */
+  fixFence(exhibitId: string): boolean {
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    const plan = ex && this.fenceFix(ex);
+    return Boolean(ex && plan && this.applyFencePlan(plan, `${ex.name} upgraded`));
+  }
+
+  /** Raises or lowers the fence by a step. */
+  stepFence(delta: number): boolean {
+    const r = this.fenceReport();
+    if (!r || r.isTank) return false;
+    return this.applyFencePlan(planHeight(this.map, r.sections, this.lowestLevel(r.sections) + delta, delta > 0), delta > 0 ? 'Fence raised' : 'Fence lowered');
+  }
+
+  lowestLevel(sections: readonly FenceSpot[]): number {
+    return sections.reduce<number>((n, s) => Math.min(n, fenceAt(this.map, s)?.h ?? DEFAULT_FENCE_HEIGHT), MAX_FENCE_HEIGHT);
   }
 
   inspectAtTile(coord: TileCoord): void {
@@ -3042,6 +3212,7 @@ export class GameStore {
     if (!this.state.economy.unlimitedCash) this.state.economy.cash += step.cost;
     this.state.undoCount = this.undoSteps.length;
     if (this.state.inspector?.kind === 'building' || this.state.inspector?.kind === 'exhibit' || this.state.inspector?.kind === 'scenery') this.state.inspector = null;
+    if (this.state.inspector?.kind === 'fence' && !this.fenceReport()) this.state.inspector = null;
     this.state.hasUnsavedChanges = true;
     this.notify('Undone.', 'info');
     this.emit();

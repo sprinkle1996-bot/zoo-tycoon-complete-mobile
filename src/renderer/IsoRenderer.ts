@@ -577,6 +577,11 @@ export class IsoRenderer {
       }
     }
 
+    if (state.inspector?.kind === 'fence') {
+      const report = store.fenceReport();
+      if (report) this.drawFenceMarks(ctx, map, report.sections, rot, timeMs);
+    }
+
     if (store.floatingFeedback.length > 0) {
       this.drawFloatingFeedback(ctx, map, store, rot);
     }
@@ -1900,6 +1905,29 @@ export class IsoRenderer {
       ctx.fill();
       ctx.stroke();
     }
+  }
+
+  /** Lights up the fence sections that the fence panel is about. */
+  private drawFenceMarks(ctx: CanvasRenderingContext2D, map: TileMap, sections: readonly { x: number; y: number; edge: CardinalEdge }[], rot: MapRotation, timeMs: number): void {
+    const pulse = 0.6 + 0.4 * Math.sin(timeMs * 0.006);
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (const s of sections) {
+      const tile = map.getTile(s.x, s.y);
+      if (!tile) continue;
+      const v = mapToViewTile(s.x, s.y, map.width, map.height, rot);
+      const { a, b } = this.wallFoot(map, tile, v.x, v.y, mapEdgeToViewEdge(s.edge, rot), rot);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    }
+    ctx.strokeStyle = `rgba(255, 214, 74, ${(pulse * 0.45).toFixed(2)})`;
+    ctx.lineWidth = 9;
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(255, 244, 190, ${(0.35 + pulse * 0.6).toFixed(2)})`;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+    ctx.restore();
   }
 
   private drawSelectedTilePulse(

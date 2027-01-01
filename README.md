@@ -31,7 +31,7 @@ A faithful, 100% browser-based clone of *Zoo Tycoon: Complete Collection* (2003)
 - **Escapes** take real neglect: an animal has to stay unhappy, or sit behind a far too weak fence, for about a month and a half. The player is warned part-way, only that animal gets out, and staff bring it back (`updateRestlessness` in `src/engine/Simulation.ts`).
 - **Older saves** load as before; their stepped ground is smoothed into slopes.
 - **Seamless ground:** terrain texture continues from tile to tile (`src/render/groundTexture.ts`).
-- **Made for thumbs:** a next-step guide, pens that avoid paths and shops, animals and staff lined up for a single confirm, and larger buttons. Plants, rocks, shelters, toys and care items go down with one tap.
+- **Made for thumbs:** a next-step guide, pens that avoid paths and shops, animals and staff lined up for a single confirm, and larger buttons. Plants, rocks, shelters, toys and care items go down with one tap. Tap a fence to check it against the animals behind it, upgrade it, raise it or repair it.
 
 The scenarios, artwork, interface and music added here are original to this project.
 

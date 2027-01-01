@@ -10,7 +10,7 @@ import type {
   StaffRole,
   StagedFenceEdge,
 } from './entities';
-import type { PathType, TerrainType, TileCoord } from './grid';
+import type { CardinalEdge, PathType, TerrainType, TileCoord } from './grid';
 
 /** Simulation multiplier: paused, normal, fast, fastest. */
 export type GameSpeed = 0 | 1 | 2 | 4;
@@ -242,6 +242,8 @@ export type InspectorTarget =
   | { kind: 'staff'; staffId: string }
   | { kind: 'building'; buildingId: string }
   | { kind: 'scenery'; itemId: string }
+  /** One side of a tile. `single` means changes are for that section only, not the whole fence. */
+  | { kind: 'fence'; x: number; y: number; edge: CardinalEdge; single?: boolean }
   | null;
 
 export interface OverlapCandidate {
