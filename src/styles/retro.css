@@ -497,3 +497,20 @@
 .zt-piece.on { border-color: #ffd866; background: rgba(255, 216, 102, 0.16); }
 .zt-piece.on strong { color: #ffe08a; }
 .zt-sound-trouble { font-size: 13px; line-height: 1.35; color: #ffd866; }
+
+/* Who lives with whom */
+.zt-company-line { display: flex; gap: 8px; align-items: flex-start; padding: 7px 10px; border-radius: 5px; font-size: 13px; line-height: 1.35; text-align: left; color: #e5f8d8; background: rgba(52, 110, 40, 0.5); border: 1px solid #76b35a; }
+.zt-company-line.bad { color: #ffe3dc; background: rgba(150, 40, 28, 0.55); border-color: #ff8c7a; }
+.zt-company-line + .zt-company-line { margin-top: 6px; }
+.zt-neighbours { display: grid; gap: 8px; padding-top: 9px; border-top: 1px solid rgba(0, 0, 0, 0.3); }
+.zt-friend-title { margin: 0; font-size: 14px; }
+.zt-friend-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+.zt-friend { min-height: 92px; padding: 5px 4px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 2px; background: rgba(0, 0, 0, 0.26); border: 1px solid #5c4020; border-radius: 5px; color: #f3e6c4; font: inherit; cursor: pointer; }
+.zt-friend img { width: 54px; height: 44px; object-fit: contain; }
+.zt-friend strong { font-size: 12px; line-height: 1.15; text-align: center; }
+.zt-friend span, .zt-friend-note { font-size: 11px; font-weight: 700; color: #d9c9a0; }
+.zt-friend .good, .zt-friend-note.good { color: #9fe27c; }
+.zt-friend .fair, .zt-friend-note.fair { color: #ffd866; }
+.zt-friend .poor, .zt-friend-note.poor { color: #ffb09e; }
+.zt-friend.locked { opacity: 0.55; }
+@media (max-width: 560px) { .zt-active-pill .zt-active-pill-label { white-space: normal; text-align: center; max-width: 100%; line-height: 1.35; } }

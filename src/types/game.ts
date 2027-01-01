@@ -80,6 +80,14 @@ export interface LiveCostTooltip {
 
 export type ConfirmModalState =
   | {
+      /** An animal is about to move in with others it can't live with */
+      kind: 'bad_company';
+      speciesId: string;
+      exhibitName: string;
+      why: string;
+      move?: { animalId: string; coord: TileCoord };
+    }
+  | {
       kind: 'buy_land';
       width: number;
       height: number;

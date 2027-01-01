@@ -2,6 +2,7 @@ import { ANIMAL_CATALOG } from '../data/catalog';
 import type { AnimalEntity, AnimalId, ExhibitInfo } from '../types/entities';
 import type { GameDate } from '../types/game';
 import { breedingOf } from './breeding';
+import { SHARED_GROUND } from './neighbours';
 
 /** Made-up zoos that take animals off your hands. */
 const ZOOS = ['Stonebrook Zoo', 'Larkspur Wildlife Park', 'Pinewater Zoo', 'Copper Mesa Zoo', 'Willowmere Gardens', 'Northgate Zoo', 'Thistledown Park'];
@@ -12,10 +13,10 @@ const LOST_WORLDS = ['Amber Ridge Park', 'Bonebed Valley', 'Fernfall Lost World'
 const DEALER_RATE = 0.5;
 
 /** How many of a kind live well in an exhibit: as many as like to be together, if there is ground for them. */
-export function roomFor(id: AnimalId, ex: Pick<ExhibitInfo, 'tiles'>): { room: number; herd: number } {
+export function roomFor(id: AnimalId, ex: Pick<ExhibitInfo, 'tiles'>, takenByOthers = 0): { room: number; herd: number } {
   const cfg = ANIMAL_CATALOG[id];
   const herd = Math.max(1, cfg?.idealGroupMax ?? 4);
-  return { herd, room: Math.max(1, Math.min(herd, Math.floor(ex.tiles.length / Math.max(1, cfg?.minSpacePerAnimal ?? 4)))) };
+  return { herd, room: Math.max(1, Math.min(herd, Math.floor((ex.tiles.length - takenByOthers) / Math.max(1, cfg?.minSpacePerAnimal ?? 4)))) };
 }
 
 export interface Herd {
@@ -36,9 +37,11 @@ export function herdsIn(ex: ExhibitInfo, animals: readonly AnimalEntity[]): Herd
     if (list) list.push(a);
     else kinds.set(a.speciesId, [a]);
   }
+  const need = (id: AnimalId, n: number) => n * (ANIMAL_CATALOG[id]?.minSpacePerAnimal ?? 4) * SHARED_GROUND;
+  const all = [...kinds].reduce((sum, [id, list]) => sum + need(id, list.length), 0);
   return [...kinds]
     .map(([speciesId, list]) => {
-      const { room, herd } = roomFor(speciesId, ex);
+      const { room, herd } = roomFor(speciesId, ex, all - need(speciesId, list.length));
       return { speciesId, animals: list, room, herd, extra: Math.max(0, list.length - room) };
     })
     .sort((a, b) => b.extra - a.extra || b.animals.length - a.animals.length);

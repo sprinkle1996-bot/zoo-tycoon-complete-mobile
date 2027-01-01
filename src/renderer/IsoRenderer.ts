@@ -39,6 +39,8 @@ import { sceneryScale } from '../render/sceneryModels';
 import { stationLayer } from '../render/buildingModels';
 import { CLIMB, STATION } from '../world/monorail';
 import { beamPx, platformPx } from '../world/railWays';
+import { companyFor } from '../world/company';
+import { suitsKind } from '../engine/Simulation';
 import { TankActs } from '../render/TankActs';
 import { ParkAtmosphere } from '../render/ParkAtmosphere';
 import { SpriteFactory } from '../render/SpriteFactory';
@@ -715,6 +717,8 @@ export class IsoRenderer {
 
     // Lightweight ambient birds gliding across the zoo sky
     if (!turn) this.drawAmbientBirds(ctx, map, rot, timeMs);
+
+    if (!turn) this.drawCompany(ctx, store, rot, timeMs);
 
     if (state.liveCostTooltip && !state.pendingPlacement) {
       this.drawLiveCostTooltip(ctx, map, state.liveCostTooltip, rot);
@@ -2125,6 +2129,34 @@ export class IsoRenderer {
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  /** While choosing a home for an animal: which enclosures hold friends, and where there would be trouble. */
+  private drawCompany(ctx: CanvasRenderingContext2D, store: GameStore, rot: MapRotation, timeMs: number): void {
+    const tool = store.getState().activeTool;
+    const moving = tool.kind === 'relocate_animal' ? store.animals.find((a) => a.id === tool.animalId) : undefined;
+    const species = tool.kind === 'animal' ? tool.speciesId : moving?.speciesId;
+    if (!species) return;
+    const cfg = ANIMAL_CATALOG[species];
+    for (const ex of store.exhibits) {
+      if (!suitsKind(ex, cfg)) continue;
+      const company = companyFor(species, ex, store.animals, moving?.id);
+      if (company.kind === 'empty') continue;
+      const clash = company.kind === 'clash';
+      this.drawNewGround(ctx, store.map, ex.tiles, !clash, rot, timeMs);
+      const x = ex.tiles.reduce((n, t) => n + t.x, 0) / ex.tiles.length;
+      const y = ex.tiles.reduce((n, t) => n + t.y, 0) / ex.tiles.length;
+      const v = mapToViewFloat(x + 0.5, y + 0.5, store.map.width, store.map.height, rot);
+      const level = (ex.isTank ? (store.map.getTile(ex.tiles[0].x, ex.tiles[0].y)?.tankLevel ?? 0) : Math.max(0, ex.avgElevation)) * ELEV_STEP;
+      const pos = tileToWorld(v.x - 0.5, v.y - 0.5, 0);
+      // Readable from any distance
+      const k = Math.max(1, 0.95 / store.camera.zoom);
+      ctx.save();
+      ctx.translate(pos.x, pos.y - level);
+      ctx.scale(k, k);
+      this.drawWorldPill(ctx, 0, 0, clash ? '✕ Would not get along' : company.kind === 'same' ? '✓ Its own kind' : '✓ Gets along', clash ? 'invalid' : 'cost');
+      ctx.restore();
+    }
   }
 
   /** Lights up the fence sections that the fence panel is about. */

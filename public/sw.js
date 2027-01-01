@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ztcc-mobile-v25';
+const CACHE_NAME = 'ztcc-mobile-v26';
 // The music is large and rarely changes, so it outlives updates. Rename this when a piece is re-recorded.
 const MUSIC_CACHE = 'ztcc-music-v1';
 const CORE_ASSETS = [

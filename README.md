@@ -50,6 +50,7 @@ This is an unofficial fan project. It is not made or endorsed by Microsoft, whic
 - **Things that move:** volcanoes smoke, glow and erupt. Lava cracks pulse, hot springs steam, waterfalls and fountains run, wind pumps turn and flags wave.
 
 ### Made for phones
+- **Shared homes:** animals that live peacefully together in the wild can share an exhibit, tank or aviary, each with a patch of its own ground. Every animal has a Friends page, every exhibit suggests good neighbours, the map marks homes as you place an animal, and the game warns before a bad match. Who suits whom, and why, is in `src/world/neighbours.ts`.
 - **Soundtrack:** eight original pieces that follow what you look at: savanna, rainforest, ice, tanks, dinosaurs and the everyday zoo. The pause menu has the volume and the full list. After changing the score, run `python3 music/compose.py` (numpy, scipy, ffmpeg) and rename `MUSIC_CACHE` in `public/sw.js`.
 - **Search all menus** from the magnifying glass in any build menu. It finds animals, items, ground, paths, staff and buildings by name or kind, copes with small spelling mistakes, and knows everyday words such as toilet, big cat or tree.
 - Drag to move, pinch to zoom, and turn the map smoothly to any of four sides.

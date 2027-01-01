@@ -4,6 +4,7 @@ import bonusJson from './bonus.json';
 import dinoJson from './dino.json';
 import marineJson from './marine.json';
 import { WILDLIFE } from './wildlife';
+import { befriend } from '../../world/neighbours';
 
 const BASE_LIST = baseJson as AnimalConfig[];
 const BONUS_AND_SECRET_LIST = bonusJson as AnimalConfig[];
@@ -36,13 +37,7 @@ for (const animal of ALL_ANIMALS) {
   ANIMAL_BY_ID.set(animal.id, animal);
 }
 
-// Friendship goes both ways
-for (const animal of WILDLIFE) {
-  for (const id of animal.compatibleWith) {
-    const friend = ANIMAL_BY_ID.get(id);
-    if (friend && !friend.compatibleWith.includes(animal.id)) friend.compatibleWith.push(animal.id);
-  }
-}
+befriend(ALL_ANIMALS);
 
 export function getAnimalById(id: string): AnimalConfig | undefined {
   return ANIMAL_BY_ID.get(id);

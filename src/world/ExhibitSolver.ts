@@ -1,8 +1,10 @@
 import { fenceHeightNeeded } from './enclosureHeights';
+import { getAnimalById } from '../data/animals/index';
 import { TERRAIN_MAP } from '../data/terrain';
 import type { TileMap } from '../engine/TileMap';
 import type { AnimalEntity, ExhibitInfo } from '../types/entities';
 import type { CardinalEdge, TerrainType, TileCoord } from '../types/grid';
+import { getAlong, SHARED_GROUND, whyApart } from './neighbours';
 import type { AnimalConfig } from './types';
 
 export interface SuitabilitySolverResult {
@@ -143,13 +145,27 @@ export function calculateSuitability(
   );
   const totalResidents = Math.max(1, allInExhibit.filter((a) => !a.isEscaped).length);
 
+  // Who else lives here
+  const others = new Map<string, { cfg: AnimalConfig; count: number }>();
+  for (const a of allInExhibit) {
+    if (a.isEscaped || a.speciesId === animalConfig.id) continue;
+    const known = others.get(a.speciesId);
+    const cfg = known?.cfg ?? getAnimalById(a.speciesId);
+    if (cfg) others.set(a.speciesId, { cfg, count: (known?.count ?? 0) + 1 });
+  }
+  const foe = [...others.values()].find((o) => !getAlong(animalConfig, o.cfg))?.cfg;
+  const friends = foe ? [] : [...others.values()].map((o) => o.cfg);
+  // Friends share a patchwork: each needs a patch of its own ground, not the whole exhibit
+  const patch = friends.length === 0 ? 1 : Math.max(0.3, 1 / (friends.length + 1));
+
   // 1. Terrain Match (35 pts)
   let overlap = 0;
   let mainMissing: { name: string; deficit: number } | null = null;
-  for (const [tKey, idealRatio] of Object.entries(animalConfig.terrain) as [TerrainType, number][]) {
+  for (const [tKey, wanted] of Object.entries(animalConfig.terrain) as [TerrainType, number][]) {
+    const idealRatio = wanted * patch;
     if (idealRatio <= 0) continue;
     const actualRatio = (exhibit.terrainCounts[tKey] ?? 0) / totalTiles;
-    overlap += Math.min(actualRatio, idealRatio);
+    overlap += Math.min(actualRatio, wanted);
     const deficit = idealRatio - actualRatio;
     if (deficit > 0.14) {
       const name = TERRAIN_MAP[tKey]?.name ?? tKey;
@@ -166,7 +182,7 @@ export function calculateSuitability(
   for (const [tKey, count] of Object.entries(exhibit.terrainCounts) as [TerrainType, number][]) {
     if (!count) continue;
     const actualRatio = count / totalTiles;
-    const idealRatio = animalConfig.terrain[tKey] ?? 0;
+    const idealRatio = Math.max(animalConfig.terrain[tKey] ?? 0, ...friends.map((f) => f.terrain[tKey] ?? 0));
     if (actualRatio - idealRatio >= 0.22) {
       excessPenalty = Math.min(8, excessPenalty + Math.round((actualRatio - idealRatio) * 14));
       const excessName = TERRAIN_MAP[tKey]?.name ?? tKey;
@@ -179,7 +195,7 @@ export function calculateSuitability(
     }
   }
 
-  let terrainScore = Math.max(0, Math.round(Math.min(1, overlap) * 35) - excessPenalty);
+  let terrainScore = Math.max(0, Math.round(Math.min(1, patch === 1 ? overlap : overlap / (patch * 0.93)) * 35) - excessPenalty);
 
   if (animalConfig.tank) {
     if (!exhibit.isTank) {
@@ -199,29 +215,20 @@ export function calculateSuitability(
   }
 
   // 2. Space & Herd Size (25 pts: 15 Space + 10 Herd/Compatibility)
-  const requiredSpace = sameSpeciesCount * animalConfig.spacePerAnimal;
+  const company = [...others.values()].reduce((n, o) => n + o.count * o.cfg.spacePerAnimal, 0) * SHARED_GROUND;
+  const requiredSpace = Math.ceil(sameSpeciesCount * animalConfig.spacePerAnimal + company);
   const spacePts = Math.round(Math.min(1, totalTiles / Math.max(1, requiredSpace)) * 15);
   if (totalTiles < requiredSpace) {
     issues.push(
-      `Exhibit is too crowded (${totalTiles} tiles, needs ${requiredSpace}+ for ${sameSpeciesCount}).`,
+      `Exhibit is too crowded (${totalTiles} tiles, needs ${requiredSpace}+ for ${others.size > 0 ? 'everyone in it' : sameSpeciesCount}).`,
     );
   }
 
   let herdPts = 10;
-  const otherSpecies = new Set(
-    allInExhibit
-      .filter((a) => !a.isEscaped && a.speciesId !== animalConfig.id)
-      .map((a) => a.speciesId),
-  );
-  let incompatible = false;
-  for (const other of otherSpecies) {
-    if (!animalConfig.compatibleWith.includes(other)) {
-      incompatible = true;
-    }
-  }
-  if (incompatible) {
+  const incompatible = Boolean(foe);
+  if (foe) {
     herdPts = 0;
-    issues.push(`${animalConfig.name} is stressed by incompatible species in this exhibit!`);
+    issues.unshift(`${whyApart(animalConfig, foe)} Give them separate homes.`);
   } else if (allInExhibit.length > 0 && sameSpeciesCount < animalConfig.herdSize.min) {
     herdPts = 5;
     issues.push(
@@ -238,6 +245,13 @@ export function calculateSuitability(
   // 3. Foliage & Rocks (20 pts: 13 Foliage + 7 Rocks)
   let foliagePts = 13;
   const folCov = exhibit.foliageCount / totalTiles;
+  // In company, whatever suits a friend is fine too
+  const range = (pick: (a: AnimalConfig) => { min: number; max: number }) => ({
+    min: Math.min(...[animalConfig, ...friends].map((a) => pick(a).min)),
+    max: Math.max(...[animalConfig, ...friends].map((a) => pick(a).max)),
+  });
+  const foliageRange = range((a) => a.foliageCoverage);
+  const rockRange = range((a) => a.rockCoverage);
   const folById = exhibit.foliageById as Partial<Record<string, number>>;
   const prefCount = animalConfig.foliageCoverage.preferred.reduce(
     (sum, fid) => sum + (folById[fid] ?? 0),
@@ -251,12 +265,12 @@ export function calculateSuitability(
       issues.push('Add Coral Reef, Buoy Toys, or Show Hoops for tank enrichment.');
     }
   } else {
-    if (folCov < animalConfig.foliageCoverage.min) {
-      const ratio = folCov / Math.max(0.01, animalConfig.foliageCoverage.min);
+    if (folCov < foliageRange.min) {
+      const ratio = folCov / Math.max(0.01, foliageRange.min);
       foliagePts = Math.round(ratio * 10);
       issues.push(`Not enough foliage — plant more ${animalConfig.biome} trees/plants.`);
-    } else if (folCov > animalConfig.foliageCoverage.max) {
-      const over = folCov - animalConfig.foliageCoverage.max;
+    } else if (folCov > foliageRange.max) {
+      const over = folCov - foliageRange.max;
       foliagePts = Math.max(2, 13 - Math.round(over * 35));
       issues.push(`Too many trees/foliage (${exhibit.foliageCount}) — clear some for roaming space.`);
     } else if (animalConfig.foliageCoverage.preferred.length > 0 && prefCount === 0 && exhibit.foliageCount > 0) {
@@ -278,11 +292,11 @@ export function calculateSuitability(
       issues.push('Tank water is murky — add a Tank Water Filter or assign a Marine Specialist.');
     }
   } else {
-    if (rockCov < animalConfig.rockCoverage.min) {
-      rockPts = Math.round((rockCov / Math.max(0.01, animalConfig.rockCoverage.min)) * 5);
+    if (rockCov < rockRange.min) {
+      rockPts = Math.round((rockCov / Math.max(0.01, rockRange.min)) * 5);
       issues.push('Add biome rocks/boulders to satisfy rock coverage.');
-    } else if (rockCov > animalConfig.rockCoverage.max) {
-      rockPts = Math.max(2, 7 - Math.round((rockCov - animalConfig.rockCoverage.max) * 28));
+    } else if (rockCov > rockRange.max) {
+      rockPts = Math.max(2, 7 - Math.round((rockCov - rockRange.max) * 28));
       issues.push('Too many rocks crowding the exhibit floor.');
     }
   }
@@ -373,6 +387,8 @@ export function calculateSuitability(
     shelterElevationScore +
     cleanlinessFenceScore;
   if (incompatible) score = Math.max(10, score - 18);
+  // Good company cheers everyone up
+  else if (friends.length > 0) score += 4;
   score = Math.max(0, Math.min(100, Math.round(score)));
 
   // Rampage / Escape Rule

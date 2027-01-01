@@ -31,11 +31,21 @@ export function planLandscape(
   speciesId: string,
   headcount: number,
   packs: Readonly<Record<ExpansionPack, boolean>>,
+  /** Others living there, whose needs count as well */
+  alsoHere: readonly string[] = [],
 ): LandscapePlan {
   const plan: LandscapePlan = { terrain: [], items: [], cost: 0 };
   const cfg = ANIMAL_CATALOG[speciesId];
   if (!cfg) return plan;
   const raw = cfg.rawConfig;
+  const everyone = [cfg, ...alsoHere.flatMap((id) => (id === speciesId ? [] : ANIMAL_CATALOG[id] ?? []))];
+  // A patch of ground for each kind, and plants from everyone's list in turn
+  const ground4all = new Map<TerrainType, number>();
+  for (const a of everyone) for (const [t, v] of Object.entries(a.terrainMix) as [TerrainType, number][]) ground4all.set(t, (ground4all.get(t) ?? 0) + v);
+  const inTurn = (pick: (a: typeof cfg) => readonly SceneryId[]) => {
+    const lists = everyone.map(pick);
+    return [...new Set(Array.from({ length: Math.max(...lists.map((l) => l.length)) }, (_, i) => lists.flatMap((l) => l[i] ?? [])).flat())];
+  };
   const r = dice(ex.tiles[0].x * 73856093 + ex.tiles[0].y * 19349663 + ex.tiles.length * 83492791);
   const keyOf = (x: number, y: number) => `${x},${y}`;
 
@@ -51,7 +61,7 @@ export function planLandscape(
   if (!ex.isTank) {
     const total = ex.tiles.length;
     const want = new Map<TerrainType, number>();
-    const mix = Object.entries(cfg.terrainMix) as [TerrainType, number][];
+    const mix = [...ground4all];
     const sum = mix.reduce((s, [, v]) => s + v, 0) || 1;
     for (const [t, v] of mix) want.set(t, Math.round((v / sum) * total));
     const have = (t: TerrainType) => ex.tiles.filter((c) => ground.get(keyOf(c.x, c.y)) === t).length;
@@ -131,7 +141,7 @@ export function planLandscape(
   const inKeeping = (kind: SceneryKind) => ALL_SCENERY.filter((s) => s.kind === kind && packs[s.pack] && biomesOf(s).includes(home));
 
   const animals = Math.max(1, headcount, raw.herdSize.min);
-  if (raw.requiresShelter && ex.shelterCapacity < animals) {
+  if (everyone.some((a) => a.rawConfig.requiresShelter) && ex.shelterCapacity < animals) {
     const need = animals - ex.shelterCapacity;
     // The cheapest one in keeping with the place that sleeps them all, without filling the whole exhibit
     const themed = inKeeping('shelter')
@@ -139,7 +149,7 @@ export function planLandscape(
       .sort((a, b) => a.cost - b.cost)
       .map((s) => s.id);
     const big = need > 5 ? ['grand_barn'] : [];
-    [...themed, ...cfg.requiredShelters, ...big, 'wood_shelter', 'burrow_mound'].some((id) => place(id, true));
+    [...themed, ...inTurn((a) => a.requiredShelters), ...big, 'wood_shelter', 'burrow_mound'].some((id) => place(id, true));
   }
 
   const kin = (ids: readonly SceneryId[], kind: 'foliage' | 'rock') => {
@@ -176,8 +186,8 @@ export function planLandscape(
     if (!ex.perks.feeder) place('seed_feeder', false);
     if (!ex.perks.drinker) place('bird_bath', false);
   }
-  fill('foliage', cfg.preferredFoliage, raw.foliageCoverage.min, raw.foliageCoverage.max, ex.foliageCount);
-  fill('rock', cfg.preferredRocks, raw.rockCoverage.min, raw.rockCoverage.max, ex.rockCount);
+  fill('foliage', inTurn((a) => a.preferredFoliage), raw.foliageCoverage.min, raw.foliageCoverage.max, ex.foliageCount);
+  fill('rock', inTurn((a) => a.preferredRocks), raw.rockCoverage.min, raw.rockCoverage.max, ex.rockCount);
   if (ex.toyCount === 0 && !(ex.isAviary && cfg.requiresAviary)) {
     const themed = inKeeping('toy').filter((s) => area(s) <= 4 && area(s) * 9 <= ex.tiles.length);
     [...themed.sort((a, b) => a.cost - b.cost).map((s) => s.id), 'enrichment_ball'].some((id) => place(id, false));

@@ -10,6 +10,8 @@ import { type Monorail, STATION } from '../world/monorail';
 import { MAX_STATION, MIN_STATION, pathToStation } from '../world/railWays';
 import { adopt, bendTrack, joinStation, layTo, levelOf, newRailPlan, openEnds, packPlan, type RailPlan, removeTrack, type SavedRailPlan, settleTrack, shiftTrack, tidyTrack, unpackPlan } from '../world/track';
 import { DAYS_PER_SECOND, FIRST_BIRTH_GRANTS, laysEggs } from '../world/breeding';
+import { evaluateSpeciesSuitability } from './SuitabilityEngine';
+import { companyFor, kindsIn } from '../world/company';
 import { herdsIn, offerFor, priceFor, saleOf, staysBecause } from '../world/trade';
 import { expandExhibit, planAllRound, planSide, sideOf, type ExpandPlan } from '../world/expandExhibit';
 import {
@@ -3269,7 +3271,11 @@ this.notify(this.rail().line!.loop && !looped ? 'The loop is closed. Trains go a
       chosen ??
       this.exhibits.find((e) => e.animalIds.some((id) => this.animals.find((a) => a.id === id)?.speciesId === tool.speciesId)) ??
       this.exhibits.find((e) => e.animalIds.length === 0 && suitsKind(e, cfg) && e.isAviary === Boolean(cfg?.requiresAviary)) ??
-      this.exhibits.find((e) => e.animalIds.length === 0 && suitsKind(e, cfg));
+      this.exhibits.find((e) => e.animalIds.length === 0 && suitsKind(e, cfg)) ??
+      this.exhibits
+        .filter((e) => suitsKind(e, cfg) && companyFor(tool.speciesId, e, this.animals).kind === 'friends')
+        .map((e) => ({ e, fit: evaluateSpeciesSuitability(tool.speciesId, e, this.animals).score }))
+        .sort((a, b) => b.fit - a.fit)[0]?.e;
     if (!home) return;
     const cx = home.tiles.reduce((n, t) => n + t.x, 0) / home.tiles.length;
     const cy = home.tiles.reduce((n, t) => n + t.y, 0) / home.tiles.length;
@@ -3637,7 +3643,8 @@ this.notify(this.rail().line!.loop && !looped ? 'The loop is closed. Trains go a
     const ex = this.exhibits.find((e) => e.id === exhibitId);
     const species = speciesId ?? (ex && mainSpecies(ex, this.animals));
     if (!ex || !species) return null;
-    return planLandscape(this.map, ex, this.scenery, species, ex.animalIds.length, this.state.enabledPacks);
+    const alsoHere = speciesId ? [] : kindsIn(ex, this.animals).map((k) => k.id);
+    return planLandscape(this.map, ex, this.scenery, species, ex.animalIds.length, this.state.enabledPacks, alsoHere);
   }
 
   landscapeExhibit(exhibitId: string, speciesId?: string): boolean {
@@ -3653,7 +3660,9 @@ this.notify(this.rail().line!.loop && !looped ? 'The loop is closed. Trains go a
       this.notify(`Not enough funds (need $${plan.cost.toLocaleString()})`, 'error');
       return false;
     }
-    const forWhom = HABITATS.find((h) => h.species === speciesId)?.name ?? speciesName(speciesId ?? mainSpecies(ex, this.animals) ?? '');
+    const forWhom =
+      HABITATS.find((h) => h.species === speciesId)?.name ??
+      (!speciesId && kindsIn(ex, this.animals).length > 1 ? 'something for everyone' : speciesName(speciesId ?? mainSpecies(ex, this.animals) ?? ''));
     this.undoable(this.takeSnapshot(), () => {
       for (const t of plan.terrain) this.map.paintTerrain(t.x, t.y, t.terrain, 1);
       for (const it of plan.items) this.scenery.push({ id: `scenery_${this.entitySeq++}`, ...it });
@@ -4032,6 +4041,19 @@ this.notify(this.rail().line!.loop && !looped ? 'The loop is closed. Trains go a
     }
   }
 
+  /** Asks first when an animal is about to join others it can't live with. */
+  private warnOfCompany(speciesId: AnimalId, coord: TileCoord, moving?: AnimalEntity): boolean {
+    const ex = this.exhibits.find((e) => e.id === this.map.getTile(coord.x, coord.y)?.exhibitId);
+    if (!ex || moving?.exhibitId === ex.id) return false;
+    // Once the player has chosen to keep them together, more of a kind already there is no news
+    if (kindsIn(ex, this.animals).some((k) => k.id === speciesId)) return false;
+    const company = companyFor(speciesId, ex, this.animals, moving?.id);
+    if (company.kind !== 'clash') return false;
+    this.state.confirmModal = { kind: 'bad_company', speciesId, exhibitName: ex.name, why: company.text, ...(moving ? { move: { animalId: moving.id, coord: { ...coord } } } : {}) };
+    this.emit();
+    return true;
+  }
+
   confirmPendingPlacement(skipSafetyCheck = false): boolean {
     const kind = this.state.pendingPlacement?.kind;
     if (!kind || kind === 'animal' || kind === 'staff') return this.commitPendingPlacement(skipSafetyCheck);
@@ -4051,6 +4073,8 @@ this.notify(this.rail().line!.loop && !looped ? 'The loop is closed. Trains go a
       this.notify(`Not enough funds (need $${p.cost.toLocaleString()})`, 'error');
       return false;
     }
+
+    if (p.kind === 'animal' && !skipSafetyCheck && this.warnOfCompany(p.itemId as AnimalId, p.coord)) return false;
 
     if (p.kind === 'fence_segments' && p.segments) {
       const fenceId = p.itemId as FenceId;
@@ -4321,6 +4345,12 @@ this.notify(this.rail().line!.loop && !looped ? 'The loop is closed. Trains go a
       return;
     }
 
+    if (modal.kind === 'bad_company') {
+      if (modal.move) this.completeRelocateAnimal(modal.move.animalId, modal.move.coord, true);
+      else this.confirmPendingPlacement(true);
+      return;
+    }
+
     if (modal.kind === 'buy_land') {
       this.buyLand();
       return;
@@ -4431,13 +4461,15 @@ this.notify(this.rail().line!.loop && !looped ? 'The loop is closed. Trains go a
     const a = this.animals.find((x) => x.id === animalId);
     if (!a) return;
     this.state.activeTool = { kind: 'relocate_animal', animalId };
+    // Out of the way of the map, where the new home is picked
+    this.state.inspector = null;
     this.state.pendingPlacement = null;
     this.state.followTarget = null;
     this.notify(`Tap an exhibit or tile to move ${a.name}.`, 'info');
     this.emit();
   }
 
-  completeRelocateAnimal(animalId: string, coord: TileCoord): boolean {
+  completeRelocateAnimal(animalId: string, coord: TileCoord, skipSafetyCheck = false): boolean {
     const a = this.animals.find((x) => x.id === animalId);
     const tile = this.map.getTile(coord.x, coord.y);
     if (!a || !tile) return false;
@@ -4455,6 +4487,7 @@ this.notify(this.rail().line!.loop && !looped ? 'The loop is closed. Trains go a
       this.notify(`${a.name} would fly away there. Move it into an Aviary.`, 'warning');
       return false;
     }
+    if (!skipSafetyCheck && this.warnOfCompany(a.speciesId, coord, a)) return false;
     a.insideOf = undefined;
     a.bedtimeIn = undefined;
     ground(a);
@@ -4814,8 +4847,14 @@ this.notify(this.rail().line!.loop && !looped ? 'The loop is closed. Trains go a
       this.state.animalPackTab = 'base';
       this.state.animalRosterTab = 'base';
     }
-    this.notify(`Showing species compatible with ${ex.name}.`, 'info');
+    this.notify(ex.animalIds.length > 0 ? `These get along with everyone in ${ex.name}.` : `Choose who moves into ${ex.name}.`, 'info');
     this.emit();
+  }
+
+  /** Adopts a kind straight into an exhibit, or wherever it fits best. */
+  adoptInto(speciesId: AnimalId, exhibitId: string | null): void {
+    this.state.animalFilterExhibitId = exhibitId;
+    this.setActiveTool({ kind: 'animal', speciesId });
   }
 
   clearAnimalFilter(): void {

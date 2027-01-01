@@ -1,5 +1,9 @@
 import { AVIARY_SCENERY } from '../data/base/aviaryItems';
 import { suitsKind } from '../engine/Simulation';
+import type { TileCoord } from '../types/grid';
+import { clashesIn, companyFor, friendsOf, kindsIn, newcomersFor } from '../world/company';
+import { clashesAmong, communitiesOf, SHARED_GROUND } from '../world/neighbours';
+import { evaluateSpeciesSuitability } from '../engine/SuitabilityEngine';
 import { STATION } from '../world/monorail';
 import { MAX_STATION, MIN_STATION } from '../world/railWays';
 import {
@@ -65,7 +69,6 @@ import type {
 import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS, ZOOKEEPER_PORTRAIT_SVG } from './ClassicIcons';
 import { BIOMES, biomeOfAnimal, biomesOf, type BiomeId } from '../data/biomes';
 import { BREEDING, careCost, DIETS, ENRICHMENT, exhibitGoals, HABITATS, mainSpecies, PERK_INFO, speciesName } from '../world/exhibitCare';
-import { ALL_ANIMALS as COMPLETE_ANIMALS } from '../data/animals';
 import { breedingNote } from '../world/breeding';
 import { herdsIn, offerFor, pickExtras, priceFor, saleOf, staysBecause, type Herd } from '../world/trade';
 import { SHOWS, showsFor, type ShowKind } from '../world/marineShows';
@@ -131,6 +134,7 @@ const DOCK_ITEMS: readonly { id: DockCategory; label: string; icon: string }[] =
 
 type StatIconKey = keyof typeof CLASSIC_STAT_ICONS;
 type InspectorTabId =
+  | 'friends'
   | 'herd'
   | 'items'
   | 'care'
@@ -837,7 +841,29 @@ export class HudController {
       `;
     }
 
+    if (m.kind === 'bad_company') {
+      const cfg = ANIMAL_CATALOG[m.speciesId];
+      return `
+        <div class="zt-modal-backdrop" data-action="close-confirm-backdrop">
+          <div class="zt-modal zt-confirm-modal danger" id="confirm-modal" role="dialog" aria-modal="true" aria-label="They would not get along">
+            <div class="zt-modal-head">
+              <h2>They would not get along</h2>
+              <button type="button" class="zt-inspector-close" data-action="confirm-modal-cancel" aria-label="Cancel">${ICONS.close}</button>
+            </div>
+            <div class="zt-status-banner failed">${escapeHtml(m.why)}</div>
+            <p class="zt-modal-desc">In ${escapeHtml(m.exhibitName)}, all of them would be stressed and unhappy. The ${escapeHtml(cfg?.name ?? 'animal')} needs a home of its own${cfg && cfg.compatibleWith.length > 0 ? ', or one marked “Gets along”' : ''}.</p>
+            <div class="zt-btn-row">
+              <button type="button" id="btn-confirm-modal-cancel" class="zt-action-btn" data-action="confirm-modal-cancel">Choose another home</button>
+              <button type="button" id="btn-confirm-modal-ok" class="zt-action-btn danger" data-action="confirm-modal-ok">Put it here anyway</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     if (m.kind === 'merge_exhibits') {
+      const both = [m.exhibitAId, m.exhibitBId].flatMap((id) => kindsIn({ id }, this.store.animals));
+      const trouble = clashesAmong(both)[0];
       return `
         <div class="zt-modal-backdrop" data-action="close-confirm-backdrop">
           <div class="zt-modal zt-confirm-modal" id="confirm-modal" role="dialog" aria-modal="true" aria-label="Merge Exhibits">
@@ -849,6 +875,7 @@ export class HudController {
               Merge <strong>${escapeHtml(m.exhibitAName)}</strong> with <strong>${escapeHtml(m.exhibitBName)}</strong>?
               Removing this shared fence will combine both enclosures into a single exhibit.
             </p>
+            ${trouble ? `<div class="zt-company-line bad"><b>✕</b><span>${escapeHtml(trouble.why)}</span></div>` : ''}
             <div class="zt-btn-row">
               <button type="button" id="btn-confirm-modal-ok" class="zt-action-btn" data-action="confirm-modal-ok">Merge Exhibits</button>
               <button type="button" id="btn-confirm-modal-cancel" class="zt-action-btn secondary" data-action="confirm-modal-cancel">Cancel</button>
@@ -918,6 +945,8 @@ export class HudController {
       const path = this.stationTrouble(cut.id)!.kind === 'path';
       return { text: `Monorail ${this.store.stationName(cut.id)} ${path ? 'has no path to its door' : 'is not on the line'}, so guests can't ride from there.`, button: path ? 'Fix it' : 'See why', step: 'station', id: cut.id };
     }
+    const quarrel = exhibits.find((e) => clashesIn(e, animals).length > 0);
+    if (quarrel) return { text: `${quarrel.name}: ${clashesIn(quarrel, animals)[0].why}`, button: 'Part them', step: 'herd', id: quarrel.id };
     const crowded = exhibits.find((e) => herdsIn(e, animals)[0]?.extra >= 2);
     if (crowded) return { text: `${crowded.name} is too crowded. Other zoos would take some.`, button: 'Sell extras', step: 'herd', id: crowded.id };
     const poor = exhibits.filter((e) => e.animalIds.length > 0).sort((a, b) => a.overallSuitability - b.overallSuitability)[0];
@@ -1195,11 +1224,11 @@ export class HudController {
       ? plan && (plan.items.length > 0 || plan.terrain.length > 0)
         ? `
           <button type="button" id="btn-furnish" class="zt-action-btn" data-action="furnish" data-id="${ex.id}">
-            Furnish for ${escapeHtml(speciesName(species))} ($${plan.cost.toLocaleString()})
+            Furnish for ${kindsIn(ex, this.store.animals).length > 1 ? 'everyone' : escapeHtml(speciesName(species))} ($${plan.cost.toLocaleString()})
           </button>
           <p class="zt-care-note">Lays the right ground and adds what's missing: ${plan.items.length} item${plan.items.length === 1 ? '' : 's'}, ${plan.terrain.length} tiles. Nothing of yours is removed.</p>
         `
-        : `<p class="zt-care-note">Everything ${escapeHtml(speciesName(species))} needs is here.</p>`
+        : `<p class="zt-care-note">${kindsIn(ex, this.store.animals).length > 1 ? 'Everything they need' : `Everything ${escapeHtml(speciesName(species))} needs`} is here.</p>`
       : ex.isTank
         ? ''
         : `
@@ -1385,6 +1414,20 @@ export class HudController {
     `;
   }
 
+  private renderCompanyRow(ex: ExhibitInfo): string {
+    const kinds = kindsIn(ex, this.store.animals);
+    if (kinds.length === 0) return '';
+    const clash = clashesIn(ex, this.store.animals)[0];
+    if (!clash && kinds.length === 1 && kinds[0].compatibleWith.length === 0) return '';
+    const text = clash ? clash.why : kinds.length > 1 ? `${kinds.map((k) => ANIMAL_CATALOG[k.id].shortName).join(', ')}: they all get along` : 'Others could move in here too';
+    return `
+      <div class="zt-height-row" id="company-row">
+        <div class="zt-height-text"><strong>${clash ? 'Bad company' : 'Neighbours'}</strong><span class="${clash ? 'zt-fence-bad' : ''}">${escapeHtml(text)}</span></div>
+        <button type="button" id="btn-open-neighbours" class="zt-action-btn zt-fence-open ${clash ? '' : 'secondary'}" data-action="see-neighbours">${clash ? 'Fix' : 'See who'}</button>
+      </div>
+    `;
+  }
+
   private renderCrowdRow(ex: ExhibitInfo): string {
     const herd = herdsIn(ex, this.store.animals)[0];
     if (!herd?.extra) return '';
@@ -1458,11 +1501,13 @@ export class HudController {
     for (const a of this.store.animals) if (a.exhibitId === ex.id) herds.set(a.speciesId, (herds.get(a.speciesId) ?? 0) + 1);
     let most = 0;
     let who = '';
+    const space = (id: string) => (herds.get(id) ?? 0) * (ANIMAL_CATALOG[id]?.minSpacePerAnimal ?? 0);
+    const all = [...herds.keys()].reduce((sum, id) => sum + space(id), 0);
     for (const [id, n] of herds) {
-      const need = Math.ceil(n * (COMPLETE_ANIMALS.find((a) => a.id === id)?.spacePerAnimal ?? 0));
+      const need = Math.ceil(space(id) + (all - space(id)) * SHARED_GROUND);
       if (need <= most) continue;
       most = need;
-      who = `${n} ${ANIMAL_CATALOG[id]?.name ?? 'animal'}${n === 1 ? '' : 's'}`;
+      who = herds.size > 1 ? 'Everyone in here' : `${n} ${ANIMAL_CATALOG[id]?.name ?? 'animal'}${n === 1 ? '' : 's'}`;
     }
     if (herds.size === 0) return { good: true, text: `${ex.tiles.length} tiles, nobody in yet.` };
     return ex.tiles.length >= most
@@ -1634,6 +1679,84 @@ export class HudController {
     `;
   }
 
+  /** How the others in an enclosure would take to a newcomer. */
+  private renderCompanyLine(id: AnimalId, at: TileCoord): string {
+    const ex = this.store.exhibits.find((e) => e.tileKeys.has(`${at.x},${at.y}`));
+    const company = ex && companyFor(id, ex, this.store.animals);
+    if (!company || company.kind === 'empty' || company.kind === 'same') return '';
+    const clash = company.kind === 'clash';
+    return `<div class="zt-company-line ${clash ? 'bad' : ''}" id="company-line"><b>${clash ? '✕' : '✓'}</b><span>${escapeHtml(company.text)}</span></div>`;
+  }
+
+  private friendCard(id: AnimalId, note: string, tone: 'good' | 'fair' | 'poor', exhibitId: string | null, title = ''): string {
+    const cfg = ANIMAL_CATALOG[id];
+    const open = this.store.getAnimalUnlock(id).unlocked;
+    return `
+      <button type="button" class="zt-friend ${open ? '' : 'locked'}" id="friend-${id}" data-action="adopt-into" data-animal="${id}" data-id="${exhibitId ?? ''}" ${title ? `title="${escapeHtml(title)}"` : ''}>
+        <img src="${this.sprites.getAnimalThumbUrl(id)}" alt="" />
+        <strong>${escapeHtml(cfg.shortName)}</strong>
+        <span class="${tone}">${open ? note : 'Locked'}</span>
+      </button>`;
+  }
+
+  /** Who an animal can share its home with. */
+  private renderFriends(state: GameState, id: AnimalId, ex: ExhibitInfo | null): string {
+    const cfg = ANIMAL_CATALOG[id];
+    const friends = friendsOf(id, state.enabledPacks);
+    const clash = ex ? clashesIn(ex, this.store.animals).find((c) => c.a.id === id || c.b.id === id) : undefined;
+    const warning = clash ? `<div class="zt-company-line bad"><b>✕</b><span>${escapeHtml(clash.why)} Give them separate homes.</span></div>` : '';
+    if (friends.length === 0) {
+      return `${warning}<div class="zt-company-line"><b>!</b><span>The ${escapeHtml(cfg.name)} lives only with its own kind. Anyone else would end up hurt or stressed.</span></div>`;
+    }
+    const here = ex ? new Set(kindsIn(ex, this.store.animals).map((k) => k.id)) : new Set<string>();
+    const groups = communitiesOf(id);
+    const about = groups.length > 0 ? groups.map((g) => `<p class="zt-care-note"><b>${g.name}.</b> ${g.why}</p>`).join('') : '<p class="zt-care-note">They live side by side without trouble.</p>';
+    return `
+      ${warning}
+      ${about}
+      <div class="zt-friend-grid">
+        ${friends
+          .map((f) =>
+            here.has(f.id)
+              ? this.friendCard(f.id, 'Lives here', 'good', ex?.id ?? null, f.why)
+              : this.friendCard(f.id, f.ground >= 0.65 ? 'Same ground' : f.ground >= 0.35 ? 'Similar ground' : 'Needs own patch', f.ground >= 0.65 ? 'good' : f.ground >= 0.35 ? 'fair' : 'poor', null, f.why),
+          )
+          .join('')}
+      </div>
+      <p class="zt-care-note">Tap one to adopt it. In a shared home, each kind needs a patch of its own ground.</p>`;
+  }
+
+  /** Who could move in with the animals of an exhibit, and who there should be parted. */
+  private renderNeighbours(state: GameState, ex: ExhibitInfo): string {
+    const kinds = kindsIn(ex, this.store.animals);
+    if (kinds.length === 0) return '';
+    const clashes = clashesIn(ex, this.store.animals);
+    const verdict =
+      clashes.length > 0
+        ? clashes.slice(0, 3).map((c) => `<div class="zt-company-line bad"><b>✕</b><span>${escapeHtml(c.why)}</span></div>`).join('') +
+          `<div class="zt-btn-row">${[...new Set(clashes.slice(0, 1).flatMap((c) => [c.a.id, c.b.id]))]
+            .map((id) => {
+              const herd = this.store.animals.filter((a) => a.exhibitId === ex.id && a.speciesId === id && !a.isEscaped);
+              return `<button type="button" id="move-out-${id}" class="zt-action-btn" data-action="relocate-animal" data-id="${herd[0]?.id ?? ''}">Move a ${escapeHtml(ANIMAL_CATALOG[id].shortName)}${herd.length > 1 ? ` (${herd.length} here)` : ''}</button>`;
+            })
+            .join('')}</div>`
+        : kinds.length > 1
+          ? '<div class="zt-company-line"><b>✓</b><span>Everyone here gets along.</span></div>'
+          : '';
+    const list = clashes.length > 0 ? [] : newcomersFor(ex, this.store.animals, state.enabledPacks);
+    const shown = list.slice(0, 8);
+    const invite =
+      clashes.length > 0
+        ? ''
+        : list.length === 0
+          ? `<div class="zt-company-line"><b>!</b><span>${kinds.length > 1 ? 'Nobody else gets along with all of them.' : `The ${escapeHtml(kinds[0].name)} lives only with its own kind.`}</span></div>`
+          : `<h4 class="zt-friend-title">Good neighbours</h4>
+             <div class="zt-friend-grid">${shown.map((c) => this.friendCard(c.id, `${c.fit}% fit`, c.fit >= 70 ? 'good' : c.fit >= 50 ? 'fair' : 'poor', ex.id)).join('')}</div>
+             ${shown[0].fit < 70 ? '<p class="zt-care-note">“Fit” is for this exhibit as it is now. Once someone moves in, Furnish on the Items page adds what they need.</p>' : ''}
+             ${list.length > shown.length ? `<button type="button" id="btn-all-neighbours" class="zt-action-btn secondary" data-action="adopt-compatible" data-id="${ex.id}">See all ${list.length}</button>` : ''}`;
+    return `<section class="zt-neighbours" id="neighbours">${verdict}${invite}</section>`;
+  }
+
   private renderActiveToolOrConfirmPill(state: GameState): string {
     if (state.pendingPlacement) {
       const p = state.pendingPlacement;
@@ -1675,6 +1798,7 @@ export class HudController {
             </div>
             ${liveResizeRow}
             ${heightRow}
+            ${p.kind === 'animal' && p.valid ? this.renderCompanyLine(p.itemId as AnimalId, p.coord) : ''}
           </div>
         </div>
       `;
@@ -1732,7 +1856,10 @@ export class HudController {
       label = cfg.hatchedFromEgg
         ? `Place ${cfg.shortName} Egg`
         : `Adopt ${cfg.shortName} (${sexMark})`;
-      hint = cfg.requiresTank ? 'Drag pan · Tap inside Tank' : 'Drag pan · Tap in Exhibit';
+      const friends = friendsOf(tool.speciesId, state.enabledPacks);
+      hint = friends.length > 0
+        ? `Tap a home. Lives with ${friends.slice(0, 2).map((f) => ANIMAL_CATALOG[f.id].shortName).join(', ')}${friends.length > 2 ? ` +${friends.length - 2}` : ''}`
+        : 'Tap a home of its own. Lives only with its own kind';
     } else if (tool.kind === 'scenery') {
       const cfg = SCENERY_CATALOG[tool.sceneryId];
       label = cfg.shortName;
@@ -1853,7 +1980,7 @@ export class HudController {
       const portraitUrl = this.sprites.getAnimalThumbUrl(a.speciesId);
       const following = this.isFollowing(state, ins);
       const tab =
-        this.inspectorTab === 'advisor' || this.inspectorTab === 'info'
+        this.inspectorTab === 'advisor' || this.inspectorTab === 'info' || this.inspectorTab === 'friends'
           ? this.inspectorTab
           : 'status';
       const sexBadge = a.sex === 'M' ? '♂ Male' : '♀ Female';
@@ -1866,11 +1993,6 @@ export class HudController {
             : '';
 
       const sale = saleOf(a, exhibit ?? undefined, this.store.animals, state.date);
-      const compatibleNames = cfg.compatibleWith
-        .filter((sid) => sid !== a.speciesId)
-        .map((sid) => ANIMAL_CATALOG[sid]?.shortName)
-        .filter(Boolean);
-
       const titleHtml = this.editingEntityName
         ? `
           <span class="zt-rename-form">
@@ -1897,6 +2019,8 @@ export class HudController {
                 : ''
             }
           `
+          : tab === 'friends'
+            ? this.renderFriends(state, a.speciesId, exhibit ?? null)
           : tab === 'info'
             ? `
               <div class="zt-inspector-meta">
@@ -1910,9 +2034,6 @@ export class HudController {
                 }
               </div>
               ${a.isEgg || a.isEscaped ? '' : `<div class="zt-inspector-tip" id="breeding-note"><strong>Family:</strong> ${escapeHtml(breedingNote(a, exhibit ?? null, this.store.animals))}</div>`}
-              <div class="zt-inspector-tip">
-                <strong>Compatible Species:</strong> ${compatibleNames.length > 0 ? compatibleNames.join(', ') : 'Same species only'}
-              </div>
               <div class="zt-inspector-actions">
                 ${a.isEscaped ? `<button type="button" class="zt-action-btn" data-action="recapture-animal" data-id="${a.id}">Recapture</button>` : ''}
                 <button type="button" id="btn-move-animal" class="zt-action-btn secondary" data-action="relocate-animal" data-id="${a.id}">${ICONS.move} Pick Up / Move</button>
@@ -1972,6 +2093,7 @@ export class HudController {
           <div class="zt-inspector-tabs" role="tablist">
             <button type="button" class="zt-inspector-tab ${tab === 'status' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="status">Status</button>
             <button type="button" class="zt-inspector-tab ${tab === 'advisor' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="advisor">Advisor (${tips.length})</button>
+            <button type="button" id="antab-friends" class="zt-inspector-tab ${tab === 'friends' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="friends">Friends</button>
             <button type="button" class="zt-inspector-tab ${tab === 'info' ? 'active' : ''}" data-action="set-inspector-tab" data-tab="info">Actions</button>
           </div>
           <div class="zt-sheet-body">${bodyHtml}</div>
@@ -2390,7 +2512,7 @@ export class HudController {
           </div>
         `;
       } else if (tab === 'herd') {
-        bodyHtml = this.renderHerds(state, ex);
+        bodyHtml = clashesIn(ex, this.store.animals).length > 0 ? this.renderNeighbours(state, ex) + this.renderHerds(state, ex) : this.renderHerds(state, ex) + this.renderNeighbours(state, ex);
       } else if (tab === 'items') {
         bodyHtml = this.renderExhibitItems(ex);
       } else if (tab === 'care') {
@@ -2401,7 +2523,7 @@ export class HudController {
             <button type="button" id="btn-repair-exhibit-fences" class="zt-action-btn ${repairCost > 0 ? '' : 'secondary'}" data-action="repair-exhibit-fences" data-id="${ex.id}">
               ${repairCost > 0 ? `Repair Fences ($${repairCost.toLocaleString()})` : 'Fences 100% OK'}
             </button>
-            <button type="button" id="btn-adopt-compatible" class="zt-action-btn secondary" data-action="adopt-compatible" data-id="${ex.id}">Adopt Compatible Species</button>
+            <button type="button" id="btn-adopt-compatible" class="zt-action-btn secondary" data-action="adopt-compatible" data-id="${ex.id}">${entries.length > 0 ? 'Add neighbours' : 'Choose animals'}</button>
             ${
               ex.isElectrified && !ex.isPowered
                 ? `<button type="button" id="btn-restore-power" class="zt-action-btn danger" data-action="restore-power" data-id="${ex.id}">⚡ Restore Power ($150)</button>`
@@ -2422,6 +2544,7 @@ export class HudController {
             ${ex.hasGrandstand ? `<span class="zt-badge" style="background:#dff0fa;color:#14567a;">Show Rating ${ex.showRating}%</span>` : ''}
           </div>
           ${fenceRow.good ? '' : fenceRow.html}
+          ${this.renderCompanyRow(ex)}
           ${this.renderCrowdRow(ex)}
           ${ex.isTank ? this.renderExhibitHeightStepper(ex, primaryCfg?.minWaterDepth) : ''}
           ${this.renderShows(ex)}
@@ -2963,7 +3086,7 @@ export class HudController {
       const filterBanner = filterEx
         ? `
           <div class="zt-filter-banner" id="animal-filter-banner">
-            <span>Compatible with <strong>${escapeHtml(filterEx.name)}</strong></span>
+            <span>${filterEx.animalIds.length > 0 ? 'Gets along with everyone in' : 'Moving into'} <strong>${escapeHtml(filterEx.name)}</strong></span>
             <button type="button" id="btn-clear-animal-filter" class="zt-mini-btn secondary" data-action="clear-animal-filter">Show All</button>
           </div>
         `
@@ -4625,6 +4748,15 @@ export class HudController {
       case 'repair-exhibit-fences':
         this.store.repairExhibitFences(target.dataset.id!);
         break;
+      case 'see-neighbours':
+        this.inspectorTab = 'herd';
+        this.render(this.store.getState());
+        // The tap's own redraw has to land first
+        window.setTimeout(() => document.getElementById('neighbours')?.scrollIntoView({ block: 'start' }), 60);
+        break;
+      case 'adopt-into':
+        this.store.adoptInto(target.dataset.animal as AnimalId, target.dataset.id || null);
+        break;
       case 'adopt-compatible':
         this.store.openCompatibleAdoptionForExhibit(target.dataset.id!);
         break;
@@ -4834,7 +4966,8 @@ export class HudController {
     `;
   }
 
-  private animalCard(state: GameState, a: (typeof ALL_ANIMALS)[number]): string {
+  private animalCard(state: GameState, a: (typeof ALL_ANIMALS)[number], fit?: number): string {
+    const friends = a.compatibleWith.filter((id) => state.enabledPacks[ANIMAL_CATALOG[id]?.pack ?? 'base']).length;
     const active =
       state.activeTool.kind === 'animal' && state.activeTool.speciesId === a.id;
     const unlock = this.store.getAnimalUnlock(a.id);
@@ -4894,6 +5027,7 @@ export class HudController {
               : ''
           }
         </span>
+        <span class="zt-friend-note ${fit === undefined ? '' : fit >= 70 ? 'good' : fit >= 50 ? 'fair' : 'poor'}">${fit !== undefined ? `${fit}% fit` : friends > 0 ? `${friends} friend${friends === 1 ? '' : 's'}` : 'Own kind only'}</span>
         <span class="zt-swatch-cost">$${a.cost.toLocaleString()}</span>
       </button>
     `;
@@ -4925,7 +5059,7 @@ export class HudController {
         if (residentSpecies.size === 0) return true;
         for (const rs of residentSpecies) {
           const rsCfg = ANIMAL_CATALOG[rs];
-          if (!rsCfg.compatibleWith.includes(a.id) && !a.compatibleWith.includes(rs)) {
+          if (rs !== a.id && !rsCfg.compatibleWith.includes(a.id)) {
             return false;
           }
         }
@@ -4960,6 +5094,12 @@ export class HudController {
     const open = new Map(list.map((a) => [a.id, this.store.getAnimalUnlock(a.id).unlocked]));
     const sky = !filterEx && !q && tab === 'sky';
     list = [...list].sort((a, b) => Number(open.get(b.id)) - Number(open.get(a.id)) || (sky ? Number(Boolean(b.requiresAviary)) - Number(Boolean(a.requiresAviary)) : 0));
+
+    if (filterEx && filterEx.animalIds.length > 0 && !q) {
+      const fit = new Map(list.map((a) => [a.id, evaluateSpeciesSuitability(a.id, filterEx, this.store.animals).score]));
+      list.sort((a, b) => Number(open.get(b.id)) - Number(open.get(a.id)) || fit.get(b.id)! - fit.get(a.id)!);
+      return list.map((a) => this.animalCard(state, a, fit.get(a.id))).join('');
+    }
 
     return list.map((a) => this.animalCard(state, a)).join('');
   }
