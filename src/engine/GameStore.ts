@@ -488,6 +488,8 @@ export class GameStore {
   /** Direction the player turned the building to, or null to face the nearest path. */
   private chosenFacing: Facing | null = null;
   private lastBuildingTap: TileCoord | null = null;
+  /** The exhibit item put down last with the tool in hand, or the one being moved. */
+  private itemInHand: string | null = null;
   private undoSteps: UndoStep[] = [];
   /** Undo step shared by the current drag. */
   private stroke: UndoStep | null = null;
@@ -1948,6 +1950,7 @@ export class GameStore {
     }
     this.state.activeTool = tool;
     this.state.pendingPlacement = null;
+    this.itemInHand = tool.kind === 'scenery' ? (tool.moveId ?? null) : null;
     if (tool.kind === 'scenery') this.chosenFacing = tool.moveId ? (this.scenery.find((s) => s.id === tool.moveId)?.facing ?? 0) : null;
     this.state.liveCostTooltip = null;
     if (tool.kind !== 'pan') {
@@ -2755,6 +2758,30 @@ export class GameStore {
     };
   }
 
+  /** Puts the chosen exhibit item down where the player tapped, with nothing to confirm. */
+  placeSceneryAt(coord: TileCoord): boolean {
+    const tool = this.state.activeTool;
+    if (tool.kind !== 'scenery' || !this.map.getTile(coord.x, coord.y)) return false;
+    this.state.pendingPlacement = this.planScenery(tool.sceneryId, coord, tool.moveId);
+    if (this.confirmPendingPlacement()) return true;
+    this.cancelPendingPlacement();
+    return false;
+  }
+
+  /** The item that Turn acts on while placing. Plants look the same from every side. */
+  turnableItem(): PlacedScenery | null {
+    const s = this.itemInHand ? this.scenery.find((x) => x.id === this.itemInHand) : undefined;
+    return s && !s.small && SCENERY_CATALOG[s.sceneryId]?.kind !== 'foliage' ? s : null;
+  }
+
+  /** Turns the item just placed. Those that follow face the same way. */
+  turnLastItem(): void {
+    const s = this.turnableItem();
+    if (!s) return;
+    this.turnScenery(s.id);
+    this.chosenFacing = s.facing ?? 0;
+  }
+
   /** Quarter turn of the building or exhibit item about to be placed. */
   turnPending(): void {
     const p = this.state.pendingPlacement;
@@ -2856,7 +2883,6 @@ export class GameStore {
     const s = this.scenery.find((x) => x.id === itemId);
     if (!s) return;
     this.setActiveTool({ kind: 'scenery', sceneryId: s.sceneryId, moveId: s.id });
-    this.stagePlacement({ x: s.x, y: s.y });
   }
 
   sellScenery(itemId: string): void {
@@ -3436,7 +3462,8 @@ export class GameStore {
         this.state.activeTool = { kind: 'pan' };
         this.state.inspector = { kind: 'scenery', itemId: moved.id };
       } else {
-        this.scenery.push({ id: `scenery_${this.entitySeq++}`, sceneryId, x: p.coord.x, y: p.coord.y, facing });
+        this.itemInHand = `scenery_${this.entitySeq++}`;
+        this.scenery.push({ id: this.itemInHand, sceneryId, x: p.coord.x, y: p.coord.y, facing });
       }
       if (!econ.unlimitedCash) econ.cash -= p.cost;
       econ.totalSpentConstruction += p.cost;

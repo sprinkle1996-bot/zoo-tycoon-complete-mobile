@@ -494,6 +494,12 @@ export class CameraController {
             this.sound.playClick();
           }
         }
+      } else if (tool.kind === 'scenery') {
+        const tile = this.pickTile(tracked.x, tracked.y);
+        if (tile) {
+          if (this.store.placeSceneryAt(tile)) this.sound.playPlace();
+          else this.sound.playClick();
+        }
       } else if (this.usesTapToStageWithPanDrag()) {
         const tile = this.pickTile(tracked.x, tracked.y);
         if (tile) {

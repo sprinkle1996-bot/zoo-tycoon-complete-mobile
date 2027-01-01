@@ -1248,7 +1248,7 @@ export class HudController {
                   data-action="confirm-placement"
                   ${p.valid ? '' : 'disabled'}
                 >${confirmLabel}</button>
-                ${p.kind === 'building' || (p.kind === 'scenery' && SCENERY_CATALOG[p.itemId]?.kind !== 'foliage') ? `<button type="button" id="btn-turn-building" class="zt-cancel-btn zt-turn-btn" data-action="turn-building" aria-label="Turn">${ICONS.rotateRight}<span>Turn</span></button>` : ''}
+                ${p.kind === 'building' ? `<button type="button" id="btn-turn-building" class="zt-cancel-btn zt-turn-btn" data-action="turn-building" aria-label="Turn">${ICONS.rotateRight}<span>Turn</span></button>` : ''}
                 <button type="button" id="btn-cancel-place" class="zt-cancel-btn" data-action="cancel-placement">Cancel</button>
               </div>
             </div>
@@ -1314,8 +1314,11 @@ export class HudController {
     } else if (tool.kind === 'scenery') {
       const cfg = SCENERY_CATALOG[tool.sceneryId];
       label = cfg.shortName;
-      hint = cfg.kind === 'marine_item' ? 'Drag pan · Tap in Tank' : 'Drag pan · Tap to place';
-      if (tool.moveId) label = `Move ${cfg.shortName}`;
+      hint = `$${cfg.cost.toLocaleString()} · Tap ${cfg.kind === 'marine_item' ? 'in a tank' : 'to place'}`;
+      if (tool.moveId) {
+        label = `Move ${cfg.shortName}`;
+        hint = 'Tap its new spot';
+      }
     } else if (tool.kind === 'building') {
       const cfg = BUILDING_CATALOG[tool.buildingId];
       label = cfg.shortName;
@@ -1359,15 +1362,15 @@ export class HudController {
 
     return `
       <div class="zt-active-pill-wrap">
-        <div class="zt-active-pill" id="active-tool-pill">
+        <div class="zt-active-pill ${tool.kind === 'scenery' ? 'one-line' : ''}" id="active-tool-pill">
           <span class="zt-active-pill-label">
             ${label}
             <span class="zt-active-pill-cost">${hint}</span>
           </span>
           ${brushHtml}
+          ${tool.kind === 'scenery' && this.store.turnableItem() ? `<button type="button" id="btn-turn-last" class="zt-cancel-btn zt-turn-btn" data-action="turn-last-item" aria-label="Turn the item just placed">${ICONS.rotateRight}<span>Turn</span></button>` : ''}
           <button type="button" id="btn-tool-done" class="zt-done-btn" data-action="set-pan">
-            ${ICONS.pan}
-            <span>Pan</span>
+            ${tool.kind === 'scenery' ? `<span>${tool.moveId ? 'Cancel' : 'Done'}</span>` : `${ICONS.pan}<span>Pan</span>`}
           </button>
           ${presetRowHtml}
         </div>
@@ -3770,6 +3773,9 @@ export class HudController {
         break;
       case 'undo':
         this.store.undo();
+        break;
+      case 'turn-last-item':
+        this.store.turnLastItem();
         break;
       case 'turn-item':
         this.store.turnScenery(target.dataset.id!);

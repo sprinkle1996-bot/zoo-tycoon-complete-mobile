@@ -387,3 +387,8 @@
 .zt-strip-label { flex: 0 0 auto; width: 30px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 0; background: rgba(0, 0, 0, 0.28); border: 1px solid var(--rt-edge); border-radius: 3px; color: #ffe9a8; }
 .zt-strip-label span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 12px; font-weight: 800; white-space: nowrap; overflow: hidden; max-height: 86px; text-align: center; line-height: 1.1; }
 .zt-strip-label b { font-size: 11px; opacity: 0.85; }
+
+/* Placing exhibit items: name, Turn and Done stay on one line so the bar never jumps between taps */
+.zt-active-pill.one-line { flex-wrap: nowrap; }
+.zt-active-pill.one-line .zt-active-pill-label { min-width: 0; flex: 0 1 auto; white-space: normal; }
+.zt-active-pill.one-line button { flex: none; }
