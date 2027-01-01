@@ -405,3 +405,7 @@
 .zt-fence-tag.bad { background: #a83421; }
 .zt-fence-open { flex: none; min-height: 44px; }
 #btn-fix-fence { flex: 1 1 auto; }
+.zt-size-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.zt-size-buttons .zt-action-btn { min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.zt-size-buttons small { font-size: 12px; font-weight: 600; opacity: 0.9; }
+.zt-size-buttons .zt-action-btn:disabled { opacity: 0.5; }

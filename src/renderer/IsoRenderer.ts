@@ -578,8 +578,10 @@ export class IsoRenderer {
     }
 
     if (state.inspector?.kind === 'fence') {
-      const report = store.fenceReport();
-      if (report) this.drawFenceMarks(ctx, map, report.sections, rot, timeMs);
+      const size = state.inspector.page === 'size' ? store.sizePlan(false) : null;
+      if (size) this.drawNewGround(ctx, map, size.plan.tiles, !size.plan.problem, rot, timeMs);
+      const sections = size ? size.side : store.fenceReport()?.sections;
+      if (sections) this.drawFenceMarks(ctx, map, sections, rot, timeMs);
     }
 
     if (store.floatingFeedback.length > 0) {
@@ -1905,6 +1907,25 @@ export class IsoRenderer {
       ctx.fill();
       ctx.stroke();
     }
+  }
+
+  /** Shows the ground that moving a side out would add. */
+  private drawNewGround(ctx: CanvasRenderingContext2D, map: TileMap, tiles: readonly { x: number; y: number }[], free: boolean, rot: MapRotation, timeMs: number): void {
+    const pulse = 0.26 + 0.1 * Math.sin(timeMs * 0.006);
+    ctx.save();
+    ctx.fillStyle = free ? `rgba(190, 255, 140, ${pulse.toFixed(2)})` : `rgba(240, 70, 50, ${pulse.toFixed(2)})`;
+    ctx.strokeStyle = free ? 'rgba(225, 255, 190, 0.6)' : 'rgba(255, 150, 130, 0.6)';
+    ctx.lineWidth = 1;
+    for (const c of tiles) {
+      const t = map.getTile(c.x, c.y);
+      if (!t) continue;
+      ctx.beginPath();
+      for (const q of this.surfaceQuad(map, t, rot)) ctx.lineTo(q.x, q.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   /** Lights up the fence sections that the fence panel is about. */

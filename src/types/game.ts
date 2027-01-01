@@ -243,7 +243,7 @@ export type InspectorTarget =
   | { kind: 'building'; buildingId: string }
   | { kind: 'scenery'; itemId: string }
   /** One side of a tile. `single` means changes are for that section only, not the whole fence. */
-  | { kind: 'fence'; x: number; y: number; edge: CardinalEdge; single?: boolean }
+  | { kind: 'fence'; x: number; y: number; edge: CardinalEdge; single?: boolean; page?: 'size' }
   | null;
 
 export interface OverlapCandidate {

@@ -59,6 +59,7 @@ import type {
 import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS, ZOOKEEPER_PORTRAIT_SVG } from './ClassicIcons';
 import { BIOMES, biomeOfAnimal, biomesOf, type BiomeId } from '../data/biomes';
 import { BREEDING, careCost, DIETS, ENRICHMENT, exhibitGoals, HABITATS, mainSpecies, PERK_INFO, speciesName } from '../world/exhibitCare';
+import { ALL_ANIMALS as COMPLETE_ANIMALS } from '../data/animals';
 import { ICONS, speedArrows } from './Icons';
 import { fenceShortfall, planHeight, planSwap, type FenceNeeds, type FencePlan } from '../world/fenceUpgrade';
 import { morphInto } from './morph';
@@ -1234,7 +1235,46 @@ export class HudController {
     return { good: verdict.good, html };
   }
 
-  private renderFenceInspector(single: boolean, sheetCls: string, handleHtml: string): string {
+  /** How an exhibit's size suits the animals in it. */
+  private roomNote(ex: ExhibitInfo): { good: boolean; text: string } {
+    const herds = new Map<string, number>();
+    for (const a of this.store.animals) if (a.exhibitId === ex.id) herds.set(a.speciesId, (herds.get(a.speciesId) ?? 0) + 1);
+    let most = 0;
+    let who = '';
+    for (const [id, n] of herds) {
+      const need = Math.ceil(n * (COMPLETE_ANIMALS.find((a) => a.id === id)?.spacePerAnimal ?? 0));
+      if (need <= most) continue;
+      most = need;
+      who = `${n} ${ANIMAL_CATALOG[id]?.name ?? 'animal'}${n === 1 ? '' : 's'}`;
+    }
+    if (herds.size === 0) return { good: true, text: `${ex.tiles.length} tiles, nobody in yet.` };
+    return ex.tiles.length >= most
+      ? { good: true, text: `${ex.tiles.length} tiles, room enough for everyone in here.` }
+      : { good: false, text: `${ex.tiles.length} tiles. ${who} would like ${most}.` };
+  }
+
+  private renderSizePage(ex: ExhibitInfo): string {
+    const side = this.store.sizePlan(false)?.plan;
+    const all = this.store.sizePlan(true)?.plan;
+    if (!side || !all) return '';
+    const room = this.roomNote(ex);
+    const wall = ex.isTank ? 'wall' : 'fence';
+    const price = (p: { cost: number; tiles: readonly unknown[] }) => `+${p.tiles.length} tiles · $${p.cost.toLocaleString()}`;
+    const partly = !all.problem && all.stuck > 0 ? all.stuck === 1 ? `one side will stay put. ${all.why}` : `${all.stuck} of ${all.sides} sides are blocked and will stay put.` : '';
+    return `
+      <div class="zt-fence-verdict ${room.good ? '' : 'bad'}" id="size-verdict"><b>${room.good ? '✓' : '!'}</b><span>${escapeHtml(room.text)}</span></div>
+      <p class="zt-care-note">The glowing side moves out. Tap another side of the ${wall} to pick that one.</p>
+      <div class="zt-size-buttons">
+        <button type="button" id="btn-grow-side" class="zt-action-btn" data-action="grow-exhibit" data-whole="0" ${side.problem ? 'disabled' : ''}>Move this side out<small>${side.problem ? 'Blocked' : price(side)}</small></button>
+        <button type="button" id="btn-grow-all" class="zt-action-btn secondary" data-action="grow-exhibit" data-whole="1" ${all.problem ? 'disabled' : ''}>Grow all round<small>${all.problem ? 'Blocked' : price(all)}</small></button>
+      </div>
+      ${side.problem ? `<p class="zt-care-note zt-fence-bad" id="size-problem">This side: ${escapeHtml(side.problem)}</p>` : ''}
+      ${partly ? `<p class="zt-care-note">All round: ${escapeHtml(partly)}</p>` : ''}
+      <p class="zt-care-note">Each tap adds one row. The ${wall}${ex.isTank ? ' and water carry' : ', gate and ground carry'} on as they are.</p>
+    `;
+  }
+
+  private renderFenceInspector(single: boolean, sizing: boolean, sheetCls: string, handleHtml: string): string {
     const r = this.store.fenceReport();
     if (!r) return '';
     const state = this.store.getState();
@@ -1277,7 +1317,16 @@ export class HudController {
           </div>
           <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
         </div>
+        ${
+          ex
+            ? `<div class="zt-inspector-tabs" role="tablist">
+                <button type="button" id="fence-tab-fence" class="zt-inspector-tab ${sizing ? '' : 'active'}" data-action="fence-page" data-page="fence">${r.isTank ? 'Walls' : 'Fence'}</button>
+                <button type="button" id="fence-tab-size" class="zt-inspector-tab ${sizing ? 'active' : ''}" data-action="fence-page" data-page="size">Make bigger</button>
+              </div>`
+            : ''
+        }
         <div class="zt-sheet-body">
+          ${ex && sizing ? this.renderSizePage(ex) : `
           ${verdict ? `<div class="zt-fence-verdict ${verdict.good ? '' : 'bad'}" id="fence-verdict"><b>${verdict.good ? '✓' : '!'}</b><span>${escapeHtml(verdict.text)}</span></div>` : ''}
           ${ex && (fix || ex.damagedFenceCount > 0 || (ex.isElectrified && !ex.isPowered)) ? `<div class="zt-inspector-actions">${this.fenceButtons(ex, fix)}</div>` : ''}
           <div class="zt-care-seg" role="group" aria-label="What to change">
@@ -1304,6 +1353,7 @@ export class HudController {
                 })
           }
           ${ex ? `<div class="zt-inspector-actions"><button type="button" id="btn-fence-exhibit" class="zt-action-btn secondary" data-action="inspect-exhibit" data-id="${ex.id}">Open ${r.isTank ? 'tank' : 'exhibit'}</button></div>` : ''}
+          `}
         </div>
       </section>
     `;
@@ -2100,6 +2150,7 @@ export class HudController {
         `;
       } else {
         const fenceRow = this.renderFenceRow(ex);
+        const room = this.roomNote(ex);
         bodyHtml = `
           <div class="zt-inspector-meta">
             <span class="zt-badge">${ex.tiles.length} tiles</span>
@@ -2113,6 +2164,10 @@ export class HudController {
           ${this.renderExhibitStars(ex)}
           ${this.renderExhibitHeightStepper(ex, primaryCfg?.minWaterDepth)}
           ${fenceRow.good ? fenceRow.html : ''}
+          <div class="zt-height-row">
+            <div class="zt-height-text"><strong>Size</strong><span class="${room.good ? '' : 'zt-fence-bad'}">${escapeHtml(room.text)}</span></div>
+            <button type="button" id="btn-open-size" class="zt-action-btn zt-fence-open ${room.good ? 'secondary' : ''}" data-action="inspect-size" data-id="${ex.id}">Expand</button>
+          </div>
           ${
             primary
               ? `
@@ -2153,7 +2208,7 @@ export class HudController {
     }
 
     if (ins.kind === 'scenery') return this.renderItemInspector(ins.itemId, sheetCls, handleHtml);
-    if (ins.kind === 'fence') return this.renderFenceInspector(Boolean(ins.single), sheetCls, handleHtml);
+    if (ins.kind === 'fence') return this.renderFenceInspector(Boolean(ins.single), ins.page === 'size', sheetCls, handleHtml);
 
     if (ins.kind === 'building') {
       const b = this.store.buildings.find((item) => item.id === ins.buildingId);
@@ -4100,6 +4155,15 @@ export class HudController {
         break;
       case 'inspect-fence':
         this.store.inspectFenceOf(target.dataset.id!);
+        break;
+      case 'inspect-size':
+        this.store.inspectSizeOf(target.dataset.id!);
+        break;
+      case 'fence-page':
+        this.store.setFencePage(target.dataset.page === 'size' ? 'size' : undefined);
+        break;
+      case 'grow-exhibit':
+        if (this.store.growExhibit(target.dataset.whole === '1')) this.sound.playPlace();
         break;
       case 'fence-scope':
         this.store.setFenceScope(target.dataset.single === '1');

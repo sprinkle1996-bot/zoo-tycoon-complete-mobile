@@ -3,6 +3,7 @@ import { MAP_LAYOUT_BY_ID, naturalScenery } from '../world/mapLayouts';
 import { covers, doorstep, plotOf, plotSize, plotTiles, type PlotRect, sceneryCovers, sceneryPlot, scenerySize } from '../world/footprints';
 import { careCost, exhibitGoals, HABITATS, mainSpecies, speciesName } from '../world/exhibitCare';
 import { planLandscape, type LandscapePlan } from '../world/landscaper';
+import { expandExhibit, planAllRound, planSide, sideOf, type ExpandPlan } from '../world/expandExhibit';
 import {
   carryOut,
   fenceAt,
@@ -2520,6 +2521,9 @@ export class GameStore {
     }
     this.lastPickScreenPt = { x: sx, y: sy };
 
+    // While resizing, a tap on another side picks that side
+    const before = this.state.inspector;
+    if (before?.kind === 'fence' && before.page) for (const c of candidates) if (c.target.kind === 'fence') c.target = { ...c.target, page: before.page };
     const picked = candidates[this.lastPickCycleIdx];
     this.state.overlapCandidates = candidates.length > 1 ? candidates : [];
     this.state.inspector = picked.target;
@@ -2596,6 +2600,77 @@ export class GameStore {
     if (at?.kind !== 'fence') return;
     this.state.inspector = { ...at, single };
     this.emit();
+  }
+
+  setFencePage(page: 'size' | undefined): void {
+    const at = this.state.inspector;
+    if (at?.kind !== 'fence') return;
+    this.state.inspector = { ...at, page };
+    this.emit();
+  }
+
+  /** Opens the size page for an exhibit, at a side that has room beside it. */
+  inspectSizeOf(exhibitId: string): void {
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    if (!ex) return;
+    let any: FenceSpot | null = null;
+    for (const edge of ['s', 'e', 'n', 'w'] as const) {
+      const spots = ex.tiles.filter((t) => fenceAt(this.map, { ...t, edge })).map((t) => ({ x: t.x, y: t.y, edge }));
+      const spot = spots[Math.floor(spots.length / 2)];
+      if (!spot) continue;
+      any ??= spot;
+      if (planSide(this, ex, spot).problem) continue;
+      any = spot;
+      break;
+    }
+    if (any) this.setInspector({ kind: 'fence', ...any, page: 'size' });
+  }
+
+  /** What growing the exhibit would take: the tapped side, or all round. */
+  sizePlan(whole: boolean): { ex: ExhibitInfo; side: FenceSpot[]; plan: ExpandPlan } | null {
+    const at = this.state.inspector;
+    if (at?.kind !== 'fence') return null;
+    const home = this.map.getTile(at.x, at.y)?.exhibitId;
+    const ex = home && this.exhibits.find((e) => e.id === home);
+    if (!ex) return null;
+    return { ex, side: sideOf(ex, at), plan: whole ? planAllRound(this, ex) : planSide(this, ex, at) };
+  }
+
+  growExhibit(whole: boolean): boolean {
+    const found = this.sizePlan(whole);
+    const at = this.state.inspector;
+    if (!found || at?.kind !== 'fence') return false;
+    const { ex, plan } = found;
+    const econ = this.state.economy;
+    if (plan.problem) {
+      this.notify(plan.problem, 'warning');
+      return false;
+    }
+    if (!econ.unlimitedCash && econ.cash < plan.cost) {
+      this.notify(`Not enough funds (need $${plan.cost.toLocaleString()})`, 'error');
+      return false;
+    }
+    const key = `${ex.tiles[0].x},${ex.tiles[0].y}`;
+    this.undoable(this.takeSnapshot(), () => {
+      expandExhibit(this.map, ex, plan);
+      if (!econ.unlimitedCash) econ.cash -= plan.cost;
+      return true;
+    });
+    econ.totalSpentConstruction += plan.cost;
+    econ.currentMonthLedger.constructionCosts += plan.cost;
+    this.recomputeExhibits();
+    const now = this.exhibits.find((e) => e.tileKeys.has(key));
+    if (now && !now.hasGate) autoPlaceExhibitGate(this.map, now);
+    this.recomputeExhibitsWithFeedback();
+    // Keep hold of the same side, where it now stands
+    const [dx, dy] = at.edge === 'n' ? [0, -1] : at.edge === 's' ? [0, 1] : at.edge === 'w' ? [-1, 0] : [1, 0];
+    if (plan.tiles.some((t) => t.x === at.x + dx && t.y === at.y + dy)) this.state.inspector = { ...at, x: at.x + dx, y: at.y + dy };
+    if (!this.fenceReport()) this.inspectSizeOf(now?.id ?? ex.id);
+    this.state.overlapCandidates = [];
+    this.state.hasUnsavedChanges = true;
+    this.notify(`${ex.name} is ${plan.tiles.length} tiles bigger${plan.cost > 0 ? `, for $${plan.cost.toLocaleString()}` : ''}.`, 'success');
+    this.emit();
+    return true;
   }
 
   private applyFencePlan(plan: FencePlan, done: string): boolean {
@@ -3192,7 +3267,8 @@ export class GameStore {
     const step = this.undoSteps.pop();
     if (!step) return;
     const now = this.takeSnapshot();
-    const animals = this.animals.map((a) => ({ a, exhibitId: a.exhibitId, isEscaped: a.isEscaped, aiState: a.aiState }));
+    const animals = this.animals.map((a) => ({ a, exhibitId: a.exhibitId, isEscaped: a.isEscaped, aiState: a.aiState, x: a.x, y: a.y, targetX: a.targetX, targetY: a.targetY }));
+    const homes = this.exhibits;
     const put = (snap: UndoStep) => {
       this.map.restore(snap.tiles);
       this.scenery = snap.scenery.map((x) => ({ ...x }));
@@ -3202,6 +3278,22 @@ export class GameStore {
     this.state.pendingPlacement = null;
     this.stroke = null;
     put(step);
+    // Animals in ground that an exhibit gives up again step back inside
+    let moved = false;
+    for (const { a, exhibitId, isEscaped } of animals) {
+      if (!exhibitId || isEscaped || (a.exhibitId && !a.isEscaped)) continue;
+      const was = homes.find((e) => e.id === exhibitId);
+      const home = this.exhibits.find((e) => e.isTank === was?.isTank && e.tiles.some((t) => was?.tileKeys.has(`${t.x},${t.y}`)));
+      if (!home) continue;
+      const open = home.tiles.filter((t) => !home.solid.has(`${t.x},${t.y}`));
+      const spot = (open.length > 0 ? open : home.tiles).reduce((best, t) => (Math.hypot(t.x + 0.5 - a.x, t.y + 0.5 - a.y) < Math.hypot(best.x + 0.5 - a.x, best.y + 0.5 - a.y) ? t : best));
+      a.x = a.targetX = spot.x + 0.5;
+      a.y = a.targetY = spot.y + 0.5;
+      a.exhibitId = home.id;
+      a.isEscaped = false;
+      moved = true;
+    }
+    if (moved) this.recomputeExhibits();
     if (animals.some(({ a, exhibitId, isEscaped }) => exhibitId && !isEscaped && (!a.exhibitId || a.isEscaped))) {
       for (const { a, ...was } of animals) Object.assign(a, was);
       put(now);
@@ -3212,7 +3304,13 @@ export class GameStore {
     if (!this.state.economy.unlimitedCash) this.state.economy.cash += step.cost;
     this.state.undoCount = this.undoSteps.length;
     if (this.state.inspector?.kind === 'building' || this.state.inspector?.kind === 'exhibit' || this.state.inspector?.kind === 'scenery') this.state.inspector = null;
-    if (this.state.inspector?.kind === 'fence' && !this.fenceReport()) this.state.inspector = null;
+    const held = this.state.inspector;
+    if (held?.kind === 'fence' && !this.fenceReport()) {
+      // The fence went back a step
+      const [dx, dy] = held.edge === 'n' ? [0, 1] : held.edge === 's' ? [0, -1] : held.edge === 'w' ? [1, 0] : [-1, 0];
+      this.state.inspector = { ...held, x: held.x + dx, y: held.y + dy };
+      if (!this.fenceReport()) this.state.inspector = null;
+    }
     this.state.hasUnsavedChanges = true;
     this.notify('Undone.', 'info');
     this.emit();
