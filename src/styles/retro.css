@@ -488,3 +488,11 @@
 .zt-station-card { min-width: 104px; justify-content: center; }
 .zt-station-card .zt-swatch-sub { color: #a8e39a; }
 .zt-station-card.bad .zt-swatch-sub { color: #ffb09e; }
+
+/* Music list in the pause menu */
+.zt-piece-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+.zt-piece { min-height: 44px; padding: 5px 10px; text-align: left; display: flex; flex-direction: column; justify-content: center; gap: 1px; background: rgba(0, 0, 0, 0.28); border: 1px solid #5c4020; border-radius: 4px; color: #f3e6c4; font: inherit; cursor: pointer; }
+.zt-piece strong { font-size: 13px; }
+.zt-piece span { font-size: 11.5px; color: #cbb88e; }
+.zt-piece.on { border-color: #ffd866; background: rgba(255, 216, 102, 0.16); }
+.zt-piece.on strong { color: #ffe08a; }

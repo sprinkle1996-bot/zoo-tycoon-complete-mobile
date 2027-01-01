@@ -9,6 +9,7 @@ import {
   MAX_TANK_HEIGHT,
 } from '../world/enclosureHeights';
 import type { SoundManager } from '../audio/SoundManager';
+import { PIECES } from '../audio/Soundtrack';
 import { getShowStarRating } from '../core/StaffSystem';
 import {
   ALL_ANIMALS,
@@ -331,6 +332,9 @@ export class HudController {
     followKeyboard(this.root);
     this.root.addEventListener('click', this.onClick);
     this.root.addEventListener('input', this.onInput);
+    this.sound.soundtrack.onChange = () => {
+      if (document.getElementById('music-volume')) this.render(this.store.getState());
+    };
     this.root.addEventListener('keydown', this.onKeyDown);
     this.root.addEventListener('pointerdown', this.onSheetPointerDown);
     this.root.addEventListener('pointerup', this.onSheetPointerUp);
@@ -435,6 +439,30 @@ export class HudController {
     }
   };
 
+  private renderMusicSection(state: GameState): string {
+    const on = this.sound.isMusicOn();
+    const now = on && !state.isMuted ? this.sound.soundtrack.current() : null;
+    const volume = Math.round(this.sound.soundtrack.getVolume() * 100);
+    return `
+      <div class="zt-pause-section">
+        <h3>Music</h3>
+        <div class="zt-pause-row">
+          <span>${now ? `Playing: ${PIECES.find((p) => p.id === now)!.title}` : !on ? 'Music is off' : state.isMuted ? 'All sound is muted' : this.sound.soundtrack.failed ? 'That piece needs a connection the first time' : 'Follows what you look at'}</span>
+          <div class="zt-zoom-controls-inline">
+            <button type="button" id="btn-next-piece" class="zt-mini-btn secondary" data-action="next-piece">Next</button>
+            <button type="button" id="btn-pause-music" class="zt-mini-btn ${on ? '' : 'secondary'}" data-action="toggle-music">${on ? 'On' : 'Off'}</button>
+          </div>
+        </div>
+        <input type="range" id="music-volume" class="zt-range-slider" min="0" max="100" step="5" value="${volume}" aria-label="Music volume" />
+        <div class="zt-piece-list">
+          ${PIECES.map((p) => `
+            <button type="button" class="zt-piece ${p.id === now ? 'on' : ''}" data-action="play-piece" data-id="${p.id}" aria-pressed="${p.id === now}">
+              <strong>${p.title}</strong><span>${p.about}</span>
+            </button>`).join('')}
+        </div>
+      </div>`;
+  }
+
   private onInput = (e: Event): void => {
     const el = e.target as HTMLInputElement;
     if (!el) return;
@@ -455,6 +483,10 @@ export class HudController {
       if (clearBtn) {
         clearBtn.style.display = el.value.trim() ? 'inline-flex' : 'none';
       }
+      return;
+    }
+    if (el.id === 'music-volume') {
+      this.sound.soundtrack.setVolume(Number(el.value) / 100);
       return;
     }
     if (el.id === 'pause-zoom-slider') {
@@ -3745,14 +3777,10 @@ export class HudController {
             </div>
           </div>
 
+          ${this.renderMusicSection(state)}
+
           <div class="zt-pause-section">
             <h3>Settings (Audio &amp; Zoom)</h3>
-            <div class="zt-pause-row">
-              <span>Music</span>
-              <button type="button" id="btn-pause-music" class="zt-mini-btn ${this.sound.isMusicOn() ? '' : 'secondary'}" data-action="toggle-music">
-                ${this.sound.isMusicOn() ? 'On' : 'Off'}
-              </button>
-            </div>
             <div class="zt-pause-row">
               <span>All Sound</span>
               <button
@@ -4251,6 +4279,15 @@ export class HudController {
       }
       case 'toggle-map-tools':
         this.mapToolsOpen = !this.mapToolsOpen;
+        this.render(this.store.getState());
+        break;
+      case 'play-piece':
+      case 'next-piece':
+        if (this.store.getState().isMuted) {
+          this.sound.setMuted(false);
+          this.store.setMuted(false);
+        }
+        this.sound.playPiece(action === 'play-piece' ? target.dataset.id : undefined);
         this.render(this.store.getState());
         break;
       case 'toggle-music':

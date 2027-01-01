@@ -5,6 +5,7 @@ import './styles/retro.css';
 
 import { callForSpecies } from './audio/animalCalls';
 import { SoundManager } from './audio/SoundManager';
+import { lookAround } from './audio/lookAround';
 import { ALL_ANIMALS, ALL_BUILDINGS, ALL_SCENERY, ALL_STAFF } from './data/catalog';
 import { CameraController } from './engine/CameraController';
 import { GameStore } from './engine/GameStore';
@@ -72,6 +73,7 @@ function bootstrap(): void {
       playing: state.appView === 'PLAYING' && state.speed > 0,
       guests: store.guests.length,
       cold: store.map.getTile(2, 2)?.terrain === 'snow',
+      ...lookAround(store),
     });
   }, 300);
 

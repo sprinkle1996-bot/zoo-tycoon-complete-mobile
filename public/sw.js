@@ -1,4 +1,6 @@
-const CACHE_NAME = 'ztcc-mobile-v23';
+const CACHE_NAME = 'ztcc-mobile-v24';
+// The music is large and rarely changes, so it outlives updates. Rename this when a piece is re-recorded.
+const MUSIC_CACHE = 'ztcc-music-v1';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -25,7 +27,7 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))),
+        Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== MUSIC_CACHE).map((k) => caches.delete(k))),
       )
       .then(() => self.clients.claim()),
   );
@@ -39,6 +41,23 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   // The game asking whether there is a newer release
   if (url.searchParams.has('now')) return;
+
+  // Each piece is fetched the first time it plays, then kept
+  if (url.pathname.endsWith('.mp3')) {
+    event.respondWith(
+      caches.open(MUSIC_CACHE).then((cache) =>
+        cache.match(req).then(
+          (saved) =>
+            saved ||
+            fetch(req).then((response) => {
+              if (response.status === 200) cache.put(req, response.clone());
+              return response;
+            }),
+        ),
+      ),
+    );
+    return;
+  }
 
   // Page itself: newest build first, saved copy when offline. Otherwise updates show up one visit late.
   if (req.mode === 'navigate') {

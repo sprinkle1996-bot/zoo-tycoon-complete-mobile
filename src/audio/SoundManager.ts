@@ -1,3 +1,5 @@
+import { Soundtrack, type Scene } from './Soundtrack';
+
 const MUTE_STORAGE_KEY = 'ztcc_audio_muted_v1';
 const MUSIC_STORAGE_KEY = 'ztcc_music_on_v1';
 
@@ -7,17 +9,10 @@ export interface AmbienceMood {
   playing: boolean;
   guests: number;
   cold: boolean;
+  /** What is on screen, and what the zoo has: together they choose the music */
+  scene: Scene;
+  here: ReadonlySet<Scene>;
 }
-
-/** Four-bar chord loop (MIDI roots); the melody is improvised over it, so it never repeats exactly. */
-const TUNE_CHORDS = [
-  [48, 55, 64],
-  [45, 52, 60],
-  [41, 53, 57],
-  [43, 50, 59],
-] as const;
-const TUNE_SCALE = [72, 74, 76, 79, 81, 84] as const;
-const midiHz = (n: number): number => 440 * 2 ** ((n - 69) / 12);
 
 /**
  * iOS-Safari-safe Web Audio API retro sound effects manager.
@@ -41,14 +36,16 @@ export class SoundManager {
     }
 
     const unlock = () => {
-      this.ensureUnlocked();
-      window.removeEventListener('pointerdown', unlock, true);
-      window.removeEventListener('touchstart', unlock, true);
-      window.removeEventListener('keydown', unlock, true);
+      // Every time, not just the first: a phone call or another app can stop the sound
+      if (this.ctx?.state !== 'running') this.ensureUnlocked();
     };
-    window.addEventListener('pointerdown', unlock, true);
-    window.addEventListener('touchstart', unlock, true);
-    window.addEventListener('keydown', unlock, true);
+    // Phones only allow sound once the finger lifts, so the end of a touch counts too
+    for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(type, unlock, true);
+    // Silent while the game is in the background, and carries on where it was
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) void this.ctx?.suspend().catch(() => {});
+      else if (this.ctx) this.ensureUnlocked();
+    });
   }
 
   private ensureUnlocked(): AudioContext | null {
@@ -60,7 +57,7 @@ export class SoundManager {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state !== 'running') {
       void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
@@ -73,6 +70,8 @@ export class SoundManager {
     } catch {
       // Ignore storage quota errors in private browsing
     }
+    if (muted) void this.ctx?.suspend().catch(() => {});
+    else this.ensureUnlocked();
   }
 
   isMuted(): boolean {
@@ -249,9 +248,8 @@ export class SoundManager {
   private musicOn = true;
   private crowdGain: GainNode | null = null;
   private nextBirdAt = 0;
-  private nextNoteAt = 0;
-  private tuneStep = 0;
-  private melodyIdx = 2;
+  private mood: AmbienceMood | null = null;
+  readonly soundtrack = new Soundtrack();
 
   isMusicOn(): boolean {
     return this.musicOn;
@@ -259,12 +257,21 @@ export class SoundManager {
 
   setMusicOn(on: boolean): void {
     this.musicOn = on;
-    this.nextNoteAt = 0;
+    if (!on) this.soundtrack.stop();
     try {
       localStorage.setItem(MUSIC_STORAGE_KEY, on ? '1' : '0');
     } catch {
       // Private browsing: the choice lasts for this visit only
     }
+  }
+
+  /** Plays this piece now, or any other one. */
+  playPiece(id?: string): void {
+    const ctx = this.ensureUnlocked();
+    if (!ctx) return;
+    if (!this.musicOn) this.setMusicOn(true);
+    if (id) void this.soundtrack.play(ctx, id);
+    else this.soundtrack.skip(ctx, this.mood?.scene ?? 'park', this.mood?.here ?? new Set());
   }
 
   private tone(
@@ -318,8 +325,10 @@ export class SoundManager {
 
   /** Call a few times a second. Only makes sound after the first tap has unlocked audio. */
   tickAmbience(mood: AmbienceMood): void {
+    this.mood = mood;
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
+    if (this.musicOn && !this.muted && !document.hidden) this.soundtrack.tick(ctx, mood.scene, mood.here);
     const audible = mood.playing && !this.muted && !document.hidden;
     const now = ctx.currentTime;
     this.ensureCrowd(ctx).gain.setTargetAtTime(
@@ -327,10 +336,7 @@ export class SoundManager {
       now,
       0.8,
     );
-    if (!audible) {
-      this.nextNoteAt = 0;
-      return;
-    }
+    if (!audible) return;
 
     if (now >= this.nextBirdAt) {
       if (this.nextBirdAt > 0) {
@@ -341,37 +347,6 @@ export class SoundManager {
         }
       }
       this.nextBirdAt = now + 4 + Math.random() * 9;
-    }
-
-    if (this.musicOn) this.scheduleTune(now);
-  }
-
-  private scheduleTune(now: number): void {
-    const eighth = 0.27;
-    if (this.nextNoteAt < now) {
-      this.nextNoteAt = now + 0.1;
-      this.tuneStep = 0;
-    }
-    while (this.nextNoteAt < now + 0.9) {
-      const at = this.nextNoteAt;
-      const beat = this.tuneStep % 8;
-      const bar = Math.floor(this.tuneStep / 8);
-      const chord = TUNE_CHORDS[bar % TUNE_CHORDS.length];
-      // Every third pass drops the melody, so the park can be heard
-      const resting = Math.floor(bar / 8) % 3 === 2;
-      if (beat === 0) this.tone('triangle', midiHz(chord[0]), midiHz(chord[0]), at, 0.5, 0.03);
-      if (beat === 3 || beat === 6) {
-        const n = midiHz(chord[beat === 3 ? 1 : 2]);
-        this.tone('triangle', n, n, at, 0.24, 0.016);
-      }
-      if (!resting && (beat % 2 === 0 ? Math.random() < 0.62 : Math.random() < 0.24)) {
-        const step = Math.floor(Math.random() * 3) - 1;
-        this.melodyIdx = Math.max(0, Math.min(TUNE_SCALE.length - 1, this.melodyIdx + step));
-        const n = midiHz(TUNE_SCALE[this.melodyIdx]);
-        this.tone('sine', n, n, at, 0.32, 0.02, 0.004);
-      }
-      this.tuneStep++;
-      this.nextNoteAt += eighth;
     }
   }
 

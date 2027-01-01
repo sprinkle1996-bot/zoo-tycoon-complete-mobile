@@ -50,6 +50,7 @@ This is an unofficial fan project. It is not made or endorsed by Microsoft, whic
 - **Things that move:** volcanoes smoke, glow and erupt. Lava cracks pulse, hot springs steam, waterfalls and fountains run, wind pumps turn and flags wave.
 
 ### Made for phones
+- **Soundtrack:** eight original pieces that follow what you look at: savanna, rainforest, ice, tanks, dinosaurs and the everyday zoo. The pause menu has the volume and the full list. After changing the score, run `python3 music/compose.py` (numpy, scipy, ffmpeg) and rename `MUSIC_CACHE` in `public/sw.js`.
 - **Search all menus** from the magnifying glass in any build menu. It finds animals, items, ground, paths, staff and buildings by name or kind, copes with small spelling mistakes, and knows everyday words such as toilet, big cat or tree.
 - Drag to move, pinch to zoom, and turn the map smoothly to any of four sides.
 - Plants, rocks and toys go down with one tap. Bigger jobs show a preview to confirm.
@@ -79,7 +80,8 @@ TypeScript and Vite, drawn on a 2D canvas, with no runtime dependencies.
 | `src/world` | Map layouts, heights, aviaries, monorail and its track, breeding, marine shows, furnishing |
 | `src/render`, `src/renderer` | Ground, models, sprites and the map itself |
 | `src/ui`, `src/styles` | Menus, panels and their looks |
-| `src/audio` | Generated music, sound effects and animal calls |
+| `src/audio` | Music player, sound effects and animal calls |
+| `music` | The soundtrack's score and instruments, and the script that plays them into `public/music` |
 
 Animals, people, trees and buildings are small 3D models written in code and turned into shaded sprites in a background worker (`src/render/model3d.ts`, `spriteWorker.ts`). Ground and paths are drawn from patterns that run on from tile to tile (`groundTexture.ts`, `groundPatterns.ts`).
 
