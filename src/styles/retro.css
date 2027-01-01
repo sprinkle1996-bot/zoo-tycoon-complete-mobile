@@ -414,3 +414,10 @@
 .zt-update-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 104px); z-index: 70; width: max-content; max-width: calc(100vw - 20px); display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; background: var(--zt-panel-grad); border: 2px solid var(--zt-brass-500); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); color: var(--zt-text-light); font-size: 13.5px; font-weight: 700; line-height: 1.25; }
 .zt-update-bar button { flex: none; min-height: 44px; padding: 0 16px; border: 1px solid #6b4715; border-radius: 3px; background: linear-gradient(#ffe9a8, #e2b64c); color: #3b2508; font: inherit; font-weight: 800; }
 .zt-update-bar button.later { background: none; border-color: transparent; color: var(--zt-text-light); padding: 0 10px; }
+
+/* ---------- marine shows ---------- */
+.zt-show-card { display: grid; gap: 6px; background: var(--zt-well-bg); border: 1px solid var(--rt-edge); box-shadow: var(--rt-in); padding: 8px 10px; }
+.zt-show-card p { margin: 0; font-size: 12.5px; line-height: 1.35; }
+.zt-show-card .zt-star-head span { font-size: 12px; opacity: 0.85; white-space: nowrap; }
+.zt-show-card .zt-item-name { padding: 6px 10px; }
+.zt-show-card .zt-item-name:disabled { opacity: 0.5; }

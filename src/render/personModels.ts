@@ -113,3 +113,46 @@ export const STAFF_LOOKS: Record<StaffRole, PersonLook> = {
   scientist: { height: 33, skin: '#ecc49e', shirt: '#4d7896', pants: '#4a4a52', hair: '#8b8784', hairStyle: 'short', hat: 'none', coat: '#f1efe6', tool: 'clipboard' },
   marine_specialist: { height: 33, skin: '#a86c45', shirt: '#1f5f74', pants: '#1f5f74', hair: '#1c1512', hairStyle: 'long', hat: 'none', tool: 'bucket', shoes: '#e2a52e' },
 };
+
+/** Ready to dive: wetsuit, tank and mask. Used on the ladder and the dock. */
+export const SCUBA_LOOK: PersonLook = { height: 33, skin: '#a86c45', shirt: '#22303c', pants: '#22303c', hair: '#22303c', hairStyle: 'short', hat: 'hood', hatColor: '#22303c', shoes: '#f2b92e', backpack: '#f2b92e' };
+
+export const DIVER_COLORS = ['#f2b92e', '#ff6f9c', '#3fd0c8', '#ff8a3c'] as const;
+
+/** A scuba diver swimming forward, legs kicking. The ground point is under the belt. */
+export function buildDiverModel(variant: number, frame: number): Model {
+  const m = new Model();
+  const color = flat(DIVER_COLORS[variant % DIVER_COLORS.length]);
+  const suit = flat('#22303c');
+  const trim = flat('#3d5262');
+  const ph = frame < 0 ? 0.6 : (frame / PERSON_FRAMES) * Math.PI * 2;
+  const z = 10;
+  m.tube([[-5, 0, z], [1, 0, z + 0.3], [8, 0, z + 0.9]], [3.4, 3.9, 4.2], suit);
+  m.ball([8.5, 0, z + 0.9], [2.6, 5.2, 3.3], suit);
+  m.ball([-4, 0, z], [1.1, 3.9, 3.9], color);
+  // Head up a little, looking ahead
+  m.ball([14.2, 0, z + 2.6], [3.6, 3.3, 3.6], suit);
+  m.ball([15.7, 0, z + 2.3], [2.5, 2.7, 2.7], flat('#c08a62'));
+  m.ball([17, 0, z + 3.3], [1.4, 2.9, 1.7], flat('#8fe6f6'));
+  m.ball([16.4, 0, z + 3.3], [1.3, 3.2, 2.1], flat('#12181d'));
+  m.ball([17.6, 0, z + 1], [1.3, 1.5, 1.1], flat('#2c3238'));
+  m.tube([[17, 1.6, z + 1], [13, 4.4, z + 3], [8, 2, z + 7]], [0.6, 0.6, 0.6], flat('#2c3238'));
+  // Air
+  m.limb([-4, 0, z + 5.6], [7.5, 0, z + 6.3], 2.7, 2.7, color);
+  m.limb([7.5, 0, z + 6.3], [9.4, 0, z + 6.4], 1.3, 1.3, flat('#aeb8be'));
+  m.pair((s) => {
+    const k = Math.sin(ph + (s > 0 ? 0 : Math.PI));
+    const knee: Vec3 = [-12, s * 2.3, z - 0.5 + k * 1.9];
+    const foot: Vec3 = [-19, s * 2.4, z - 1 + k * 4];
+    m.limb([-5, s * 2, z], knee, 2.3, 1.9, suit);
+    m.limb(knee, foot, 1.8, 1.4, suit);
+    for (let i = 0; i < 4; i++) m.ball([foot[0] - 1.5 - i * 2.2, foot[1], foot[2] + k * 0.7 * i], [1.8, 1.7 + i * 0.5, 0.75], color);
+    const reach = Math.sin(ph * 0.5 + s) * 1.5;
+    const elbow: Vec3 = [11, s * 7, z - 1.6];
+    const hand: Vec3 = [s > 0 ? 17 + reach : 10, s * 7.4, z - 2.4 + reach * 0.4];
+    m.limb([8, s * 4.6, z + 0.6], elbow, 1.7, 1.4, suit);
+    m.limb(elbow, hand, 1.3, 1.1, trim);
+    m.ball(hand, 1.2, flat('#c08a62'));
+  });
+  return m;
+}

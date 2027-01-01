@@ -332,7 +332,7 @@ export function calculateSuitability(
     cleanFencePts -= 2;
     issues.push(
       animalConfig.tank
-        ? 'Add a Tank Portal so Marine Specialists can tend the tank.'
+        ? 'Add a Ladder so Marine Specialists can tend the tank.'
         : 'Add an Exhibit Gate so staff can enter.',
     );
   }

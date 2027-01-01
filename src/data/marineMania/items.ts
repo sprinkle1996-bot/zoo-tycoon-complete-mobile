@@ -36,8 +36,8 @@ export const MARINE_FENCES: readonly (FenceConfig & {
   },
   {
     id: 'tank_portal',
-    name: 'Tank Portal / Ramp',
-    shortName: 'Tank Portal',
+    name: 'Ladder & Dock',
+    shortName: 'Ladder',
     pack: 'marineMania',
     cost: 80,
     strength: 4,
@@ -47,7 +47,7 @@ export const MARINE_FENCES: readonly (FenceConfig & {
     postColor: '#1f4f63',
     isGate: true,
     isTankWall: true,
-    description: 'Marine Specialist access portal and ramp for hybrid Sea Lion exhibits.',
+    description: 'Marine Specialists climb this, stand on the little dock and dive in.',
   },
 ] as const;
 

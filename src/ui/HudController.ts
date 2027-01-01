@@ -60,6 +60,7 @@ import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS, ZOOKEEPER_PORTRAIT_SVG } from '
 import { BIOMES, biomeOfAnimal, biomesOf, type BiomeId } from '../data/biomes';
 import { BREEDING, careCost, DIETS, ENRICHMENT, exhibitGoals, HABITATS, mainSpecies, PERK_INFO, speciesName } from '../world/exhibitCare';
 import { ALL_ANIMALS as COMPLETE_ANIMALS } from '../data/animals';
+import { SHOWS, showsFor, type ShowKind } from '../world/marineShows';
 import { REEF_GROUPS, reefGroup } from '../data/marineMania/reefScenery';
 import { ICONS, speedArrows } from './Icons';
 import { fenceShortfall, planHeight, planSwap, type FenceNeeds, type FencePlan } from '../world/fenceUpgrade';
@@ -724,7 +725,7 @@ export class HudController {
 
     if (m.kind === 'name_exhibit') {
       const gateNote = m.isTank
-        ? 'A Tank Portal was added automatically. Give your new marine tank a name:'
+        ? 'A ladder and dock were added automatically. Give your new marine tank a name:'
         : 'An arched Exhibit Gate was placed automatically. Name your new exhibit (try "Xanadu"!):';
       return `
         <div class="zt-modal-backdrop" data-action="close-confirm-backdrop">
@@ -1242,6 +1243,28 @@ export class HudController {
     return { good: verdict.good, html };
   }
 
+  /** What is on at a tank, and what could be. */
+  private renderShows(ex: ExhibitInfo): string {
+    if (!ex.isTank) return '';
+    const kinds = showsFor(this.store.animals.filter((a) => a.exhibitId === ex.id && !a.isEgg));
+    if (kinds.length === 0) return '';
+    if (!ex.hasGrandstand) return '<p class="zt-care-note">These animals can put on a show. Place a Grandstand beside the tank to start.</p>';
+    const resting = (ex.showRest ?? 0) > 0;
+    const head = ex.show ? `Now showing: ${SHOWS[ex.show.kind].title}` : resting ? 'The animals are catching their breath' : 'Start a show';
+    return `
+      <div class="zt-show-card" id="tank-shows">
+        <div class="zt-star-head"><strong>${head}</strong><span>Rating ${ex.showRating}%</span></div>
+        ${
+          ex.show
+            ? `<p>${SHOWS[ex.show.kind].note}</p>`
+            : kinds
+                .map((k) => `<button type="button" id="show-${k}" class="zt-item-name" data-action="start-show" data-id="${ex.id}" data-kind="${k}" ${resting ? 'disabled' : ''}><span>${SHOWS[k].title}<small>${SHOWS[k].note}</small></span></button>`)
+                .join('')
+        }
+      </div>
+    `;
+  }
+
   /** How an exhibit's size suits the animals in it. */
   private roomNote(ex: ExhibitInfo): { good: boolean; text: string } {
     const herds = new Map<string, number>();
@@ -1336,13 +1359,14 @@ export class HudController {
           ${ex && sizing ? this.renderSizePage(ex) : `
           ${verdict ? `<div class="zt-fence-verdict ${verdict.good ? '' : 'bad'}" id="fence-verdict"><b>${verdict.good ? '✓' : '!'}</b><span>${escapeHtml(verdict.text)}</span></div>` : ''}
           ${ex && (fix || ex.damagedFenceCount > 0 || (ex.isElectrified && !ex.isPowered)) ? `<div class="zt-inspector-actions">${this.fenceButtons(ex, fix)}</div>` : ''}
+          ${ex && r.isTank ? this.renderExhibitHeightStepper(ex, Math.max(0, ...this.store.animals.filter((a) => a.exhibitId === ex.id).map((a) => ANIMAL_CATALOG[a.speciesId]?.minWaterDepth ?? 0)) || undefined, 'tank-height') : ''}
           <div class="zt-care-seg" role="group" aria-label="What to change">
             <button type="button" id="fence-scope-all" class="zt-seg-btn ${single ? '' : 'active'}" data-action="fence-scope" data-single="0">${ex ? (r.isTank ? 'Whole tank' : 'Whole enclosure') : 'Whole fence'}</button>
             <button type="button" id="fence-scope-one" class="zt-seg-btn ${single ? 'active' : ''}" data-action="fence-scope" data-single="1">This section</button>
           </div>
           ${
             gateOnly
-              ? '<p class="zt-care-note">This is the gate keepers use. It fits every fence, so there is nothing to swap here.</p>'
+              ? `<p class="zt-care-note">${r.isTank ? 'Specialists climb in here. The ladder fits every kind of glass' : 'This is the gate keepers use. It fits every fence'}, so there is nothing to swap here.</p>`
               : `<div class="zt-palette-strip zt-fence-strip" id="fence-choices" role="group" aria-label="Kinds of ${wall}">${cards}</div>
                  <p class="zt-care-note">Tap one to put it up ${single ? 'on this section' : (ex ? 'all the way round' : 'along the whole fence')}. Half the value of the old ${r.isTank ? 'walls' : 'fence'} comes off the price.</p>`
           }
@@ -1367,18 +1391,18 @@ export class HudController {
   }
 
   /** The same control for an exhibit that already stands. */
-  private renderExhibitHeightStepper(ex: ExhibitInfo, minDepth: number | undefined): string {
+  private renderExhibitHeightStepper(ex: ExhibitInfo, minDepth: number | undefined, idPrefix = 'exhibit-height'): string {
     const level = ex.isTank ? Math.round(ex.avgWaterDepth) : ex.fenceHeight;
     const max = ex.isTank ? MAX_TANK_HEIGHT : MAX_FENCE_HEIGHT;
     const cost = this.store.wallHeightChangeCost(ex, 1);
     return this.renderStepperRow({
-      idPrefix: 'exhibit-height',
+      idPrefix,
       caption: ex.isTank ? 'Tank height' : 'Fence height',
       value: ex.isTank ? `${level}` : fenceHeightInfo(level).name,
       note: ex.isTank
         ? minDepth
-          ? `These animals need ${minDepth} or more`
-          : 'Taller tanks hold deeper water'
+          ? `Goes up to ${MAX_TANK_HEIGHT}. These animals need ${minDepth} or more`
+          : `Goes up to ${MAX_TANK_HEIGHT}. Taller means deeper water`
         : this.fenceHeightNote(ex.lowestFencePx),
       down: level > 1 ? `data-action="exhibit-height" data-id="${ex.id}" data-delta="-1"` : null,
       up: level < max ? `data-action="exhibit-height" data-id="${ex.id}" data-delta="1"` : null,
@@ -2168,8 +2192,10 @@ export class HudController {
             ${ex.hasGrandstand ? `<span class="zt-badge" style="background:#dff0fa;color:#14567a;">Show Rating ${ex.showRating}%</span>` : ''}
           </div>
           ${fenceRow.good ? '' : fenceRow.html}
+          ${ex.isTank ? this.renderExhibitHeightStepper(ex, primaryCfg?.minWaterDepth) : ''}
+          ${this.renderShows(ex)}
           ${this.renderExhibitStars(ex)}
-          ${this.renderExhibitHeightStepper(ex, primaryCfg?.minWaterDepth)}
+          ${ex.isTank ? '' : this.renderExhibitHeightStepper(ex, primaryCfg?.minWaterDepth)}
           ${fenceRow.good ? fenceRow.html : ''}
           <div class="zt-height-row">
             <div class="zt-height-text"><strong>Size</strong><span class="${room.good ? '' : 'zt-fence-bad'}">${escapeHtml(room.text)}</span></div>
@@ -2651,7 +2677,7 @@ export class HudController {
                   <button type="button" id="fence-${f.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-fence" data-fence="${f.id}">
                     <span class="zt-sprite-frame"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                     <span class="zt-swatch-name">${f.shortName}</span>
-                    ${f.isGate ? `<span class="zt-swatch-sub">Move Portal</span>` : ''}
+                    ${f.isGate ? `<span class="zt-swatch-sub">Move / Place</span>` : ''}
                     <span class="zt-swatch-cost">$${f.cost}</span>
                   </button>
                 `;
@@ -4149,6 +4175,9 @@ export class HudController {
         break;
       case 'inspect-fence':
         this.store.inspectFenceOf(target.dataset.id!);
+        break;
+      case 'start-show':
+        this.store.startShow(target.dataset.id!, target.dataset.kind as ShowKind);
         break;
       case 'inspect-size':
         this.store.inspectSizeOf(target.dataset.id!);

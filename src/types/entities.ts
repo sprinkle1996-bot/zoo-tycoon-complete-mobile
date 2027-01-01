@@ -1,3 +1,5 @@
+import type { LiveShow } from '../world/marineShows';
+import type { TankEntry } from '../world/tankLadder';
 import type { ScenePerk } from '../data/base/scenery';
 import type { PathType, TerrainType, TileCoord } from './grid';
 
@@ -205,6 +207,15 @@ export interface StaffEntity {
   assignedExhibitId: string | null;
   assignedExhibitIds: string[];
   duties: StaffDuties;
+  /** Rounds done on the present dive. */
+  dives?: number;
+  /** Climbing into or out of a tank. */
+  entry?: TankEntry;
+  /** Tank a specialist is looking after or going to, and the one left last. */
+  boundFor?: string;
+  doneAt?: string;
+  /** Tank the player sent them to. */
+  calledTo?: string;
 }
 
 export interface LitterItem {
@@ -274,7 +285,11 @@ export interface ExhibitInfo {
   incubatorCount: number;
   hasGrandstand: boolean;
   showRating: number; // 0..100
+  /** Seconds the current show still has to go. */
   showActiveTimer: number;
+  show?: LiveShow;
+  /** Seconds until the animals are ready for another. */
+  showRest?: number;
   terrainCounts: Partial<Record<TerrainType, number>>;
   foliageCount: number;
   foliageById: Partial<Record<SceneryId, number>>;

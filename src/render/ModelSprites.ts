@@ -3,7 +3,7 @@ import type { CardinalEdge } from '../types/grid';
 import { WALK_FRAMES, type Pose } from './animalModels';
 import { footprintOf } from './buildingModels';
 import { rasterModel, toSprite, type Raster, type Sprite } from './model3d';
-import { PERSON_FRAMES, STAFF_LOOKS, type PersonLook } from './personModels';
+import { PERSON_FRAMES, SCUBA_LOOK, STAFF_LOOKS, type PersonLook } from './personModels';
 import { sceneryFootprint } from './sceneryModels';
 import { buildModel, type SpriteJob } from './spriteJobs';
 
@@ -213,6 +213,24 @@ export class ModelSprites {
 
   staff(role: StaffRole, dir: Dir4, frame: number): Sprite | null {
     return this.person(`staff_${role}`, STAFF_LOOKS[role], dir, frame);
+  }
+
+  /** Staff in diving gear, on their feet. */
+  scuba(dir: Dir4, frame: number): Sprite | null {
+    return this.person('scuba', SCUBA_LOOK, dir, frame);
+  }
+
+  /** Somebody swimming under water. */
+  diver(variant: number, dir: Dir4, frame: number): Sprite | null {
+    const f = frame < 0 ? 0 : frame % PERSON_FRAMES;
+    const first = `d|${variant}|${dir}|0`;
+    const wanted = this.cache.has(first) ? f : 0;
+    return this.get(`d|${variant}|${dir}|${wanted}`, first, () => ({ kind: 'diver', variant, frame: wanted, heading: HEADING[dir], scale: 1 }));
+  }
+
+  /** Something used only in shows. */
+  prop(id: string, front: CardinalEdge = 's'): Sprite | null {
+    return this.sceneryItem(id, front);
   }
 
   /** Another view of the same thing, to show until the right one is ready. */

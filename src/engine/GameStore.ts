@@ -3,6 +3,8 @@ import { MAP_LAYOUT_BY_ID, naturalScenery } from '../world/mapLayouts';
 import { covers, doorstep, plotOf, plotSize, plotTiles, type PlotRect, sceneryCovers, sceneryPlot, scenerySize } from '../world/footprints';
 import { careCost, exhibitGoals, HABITATS, mainSpecies, speciesName } from '../world/exhibitCare';
 import { planLandscape, type LandscapePlan } from '../world/landscaper';
+import type { ShowKind } from '../world/marineShows';
+import { ladderOf, wayRound } from '../world/tankLadder';
 import { expandExhibit, planAllRound, planSide, sideOf, type ExpandPlan } from '../world/expandExhibit';
 import {
   carryOut,
@@ -120,7 +122,7 @@ import {
   pickFenceFace,
 } from './IsoMath';
 import { markScenarioCompleted, type ZooSaveFile } from './SaveManager';
-import { SimulationEngine, createDefaultStaffDuties, findHomeExhibit, putInExhibit } from './Simulation';
+import { SimulationEngine, type SimCallbacks, createDefaultStaffDuties, findHomeExhibit, putInExhibit } from './Simulation';
 import { TileMap, type MapLayoutType, type MapSnapshot } from './TileMap';
 
 type StateListener = (state: GameState) => void;
@@ -1290,6 +1292,61 @@ export class GameStore {
     }
   }
 
+  /** Time since the last fixed step, in simulation seconds, for movement that has to look smooth. */
+  sinceLastStep(): number {
+    return this.state.speed > 0 ? this.simAccumulator * this.state.speed : 0;
+  }
+
+  /** Opens a show of the player's choice. */
+  startShow(exhibitId: string, kind: ShowKind): boolean {
+    const ex = this.exhibits.find((e) => e.id === exhibitId);
+    if (!ex || !ex.hasGrandstand || ex.show || (ex.showRest ?? 0) > 0) return false;
+    const date = this.state.date;
+    const ok = this.sim.startShow(ex, this.map, this.animals, this.guests, this.buildings, `Y${date.year}·M${date.month}·D${date.day}`, this.simCallbacks, kind);
+    if (ok && this.state.speed === 0) this.notify('The show starts as soon as the game is running.', 'info');
+    this.emit();
+    return ok;
+  }
+
+  private readonly simCallbacks: SimCallbacks = {
+    onRevenue: (kind, amount) => {
+      this.state.economy.cash += amount;
+      this.state.economy.currentMonthLedger[kind] += amount;
+    },
+    onNotify: (text, tone) => {
+      this.notify(text, tone);
+      if (tone === 'error' || tone === 'warning') {
+        this.pushMessage(text, 'alert');
+      } else if (tone === 'success') {
+        this.pushMessage(text, 'success');
+      }
+    },
+    onBirth: (speciesId, x, y, exhibitId) => {
+      const cfg = ANIMAL_CATALOG[speciesId];
+      const isEgg = Boolean(cfg?.hatchedFromEgg);
+      const babySex: 'M' | 'F' = Math.random() < 0.5 ? 'M' : 'F';
+      const baby = this.spawnAnimal(speciesId, x, y, exhibitId, !isEgg, isEgg, babySex);
+      let birthMsg = isEgg
+        ? `A new ${cfg.name} egg was laid!`
+        : `A baby ${cfg.name} was born!`;
+      if (
+        this.state.research.unlockedIds.includes('cons_endangered_animals') ||
+        this.state.research.unlockedIds.includes('conservation_breeding')
+      ) {
+        this.state.economy.cash += 500;
+        birthMsg += ' (+$500 Conservation Grant!)';
+      }
+      const births = this.state.scenario.objectives.find((o) => o.id === 'births');
+      if (births && this.state.scenario.status === 'active') births.current += 1;
+      this.showBanner(birthMsg, 'success', { kind: 'animal', animalId: baby.id });
+      this.notify(birthMsg, 'success');
+      this.exhibitsDirty = true;
+    },
+    onExhibitsDirty: () => {
+      this.exhibitsDirty = true;
+    },
+  };
+
   private tickFixed(simDt: number): void {
     if (this.exhibitsDirty) {
       this.recomputeExhibits();
@@ -1310,44 +1367,7 @@ export class GameStore {
       this.state.economy.admissionPrice,
       this.state.metrics.zooRating,
       dateLabel,
-      {
-        onRevenue: (kind, amount) => {
-          this.state.economy.cash += amount;
-          this.state.economy.currentMonthLedger[kind] += amount;
-        },
-        onNotify: (text, tone) => {
-          this.notify(text, tone);
-          if (tone === 'error' || tone === 'warning') {
-            this.pushMessage(text, 'alert');
-          } else if (tone === 'success') {
-            this.pushMessage(text, 'success');
-          }
-        },
-        onBirth: (speciesId, x, y, exhibitId) => {
-          const cfg = ANIMAL_CATALOG[speciesId];
-          const isEgg = Boolean(cfg?.hatchedFromEgg);
-          const babySex: 'M' | 'F' = Math.random() < 0.5 ? 'M' : 'F';
-          const baby = this.spawnAnimal(speciesId, x, y, exhibitId, !isEgg, isEgg, babySex);
-          let birthMsg = isEgg
-            ? `A new ${cfg.name} egg was laid!`
-            : `A baby ${cfg.name} was born!`;
-          if (
-            this.state.research.unlockedIds.includes('cons_endangered_animals') ||
-            this.state.research.unlockedIds.includes('conservation_breeding')
-          ) {
-            this.state.economy.cash += 500;
-            birthMsg += ' (+$500 Conservation Grant!)';
-          }
-          const births = this.state.scenario.objectives.find((o) => o.id === 'births');
-          if (births && this.state.scenario.status === 'active') births.current += 1;
-          this.showBanner(birthMsg, 'success', { kind: 'animal', animalId: baby.id });
-          this.notify(birthMsg, 'success');
-          this.exhibitsDirty = true;
-        },
-        onExhibitsDirty: () => {
-          this.exhibitsDirty = true;
-        },
-      },
+      this.simCallbacks,
     );
 
     // Advance split Research & Conservation program categories independently
@@ -2353,11 +2373,18 @@ export class GameStore {
       return worldToScreen(pos.x, pos.y + HALF_H + yOffsetWorld, cam, viewportW, viewportH, visualAngle);
     };
 
+    /** How far a tap is from somebody. Swimmers can be anywhere between the bed and the surface. */
+    const gapTo = (who: { x: number; y: number }, up: number): number => {
+      const sp = projectFloat(who.x, who.y, up);
+      const level = this.map.getTile(Math.floor(who.x), Math.floor(who.y))?.tankLevel ?? 0;
+      const slack = level * ELEV_STEP * 0.4 * cam.zoom;
+      return Math.hypot(sp.x - sx, Math.max(0, Math.abs(sp.y - sy) - slack));
+    };
+
     // 1. Animals (generous 30px hitbox centered on body)
     for (const a of this.animals) {
       if (a.insideOf) continue;
-      const sp = projectFloat(a.x, a.y, -10);
-      const dist = Math.hypot(sp.x - sx, sp.y - sy);
+      const dist = gapTo(a, -10);
       if (dist <= Math.max(30, 26 * cam.zoom)) {
         scored.push({
           candidate: {
@@ -2372,8 +2399,7 @@ export class GameStore {
 
     // 2. Staff (generous 28px hitbox)
     for (const s of this.staff) {
-      const sp = projectFloat(s.x, s.y, -12);
-      const dist = Math.hypot(sp.x - sx, sp.y - sy);
+      const dist = gapTo(s, -12);
       if (dist <= Math.max(28, 24 * cam.zoom)) {
         scored.push({
           candidate: {
@@ -2837,7 +2863,7 @@ export class GameStore {
         pending = {
           kind: 'fence_gate',
           itemId: tool.fenceId,
-          label: fCfg.isTankWall ? 'Move / Place Tank Portal' : 'Move / Place Exhibit Gate',
+          label: fCfg.isTankWall ? 'Move / Place Ladder' : 'Move / Place Exhibit Gate',
           cost: fCfg.cost,
           coord,
           valid: Boolean(hasFenceEdge),
@@ -2867,7 +2893,7 @@ export class GameStore {
         pending = {
           kind: 'fence_rect',
           itemId: tool.fenceId,
-          label: `${fCfg.shortName} ${w}×${h} (${w * h} tiles + ${fCfg.isTankWall ? 'Portal' : 'Gate'})`,
+          label: `${fCfg.shortName} ${w}×${h} (${w * h} tiles + ${fCfg.isTankWall ? 'Ladder' : 'Gate'})`,
           cost: est.cost,
           coord: start,
           endCoord: end,
@@ -3339,7 +3365,7 @@ export class GameStore {
     this.state.pendingPlacement = {
       kind: 'fence_gate',
       itemId: tool.fenceId,
-      label: fCfg.isTankWall ? 'Move / Place Tank Portal' : 'Move / Place Exhibit Gate',
+      label: fCfg.isTankWall ? 'Move / Place Ladder' : 'Move / Place Exhibit Gate',
       cost: fCfg.cost,
       coord: { x: edge.x, y: edge.y },
       edge: edge.edge,
@@ -3547,7 +3573,7 @@ export class GameStore {
         isTank: newlyCompletedExhibit.isTank,
       };
       this.notify(
-        `${newlyCompletedExhibit.isTank ? 'Marine Tank' : 'Exhibit'} completed (${newlyCompletedExhibit.tiles.length} tiles) with automatic ${newlyCompletedExhibit.isTank ? 'Tank Portal' : 'Exhibit Gate'}!`,
+        `${newlyCompletedExhibit.isTank ? 'Marine Tank' : 'Exhibit'} completed (${newlyCompletedExhibit.tiles.length} tiles) with automatic ${newlyCompletedExhibit.isTank ? 'Ladder' : 'Exhibit Gate'}!`,
         'success',
       );
     } else if (placed > 0 && removed > 0) {
@@ -3673,7 +3699,7 @@ export class GameStore {
         this.recomputeExhibits();
         this.notify(
           res.relocated
-            ? `Moved ${gateId === 'tank_portal' ? 'Tank Portal' : 'Exhibit Gate'}${res.exhibitName ? ` on ${res.exhibitName}` : ''}!`
+            ? `Moved ${gateId === 'tank_portal' ? 'Ladder' : 'Exhibit Gate'}${res.exhibitName ? ` on ${res.exhibitName}` : ''}!`
             : `Placed ${p.label}!`,
           'success',
         );
@@ -4222,8 +4248,9 @@ export class GameStore {
         : 'zookeeper';
 
     const gate = ex.gateCoord ?? ex.tiles[0];
-    const gx = gate.x + 0.5;
-    const gy = gate.y + 0.5;
+    const ladder = ladderOf(this.map, ex);
+    const gx = ladder?.foot.x ?? gate.x + 0.5;
+    const gy = ladder?.foot.y ?? gate.y + 0.5;
 
     let candidates = this.staff.filter((s) => s.role === desiredRole);
     if (candidates.length === 0 && desiredRole !== 'zookeeper') {
@@ -4236,10 +4263,22 @@ export class GameStore {
       return;
     }
 
+    const inTank = (s: StaffEntity) => this.map.getTile(Math.floor(s.x), Math.floor(s.y))?.exhibitId === exhibitId;
+    const busy = candidates.find((s) => s.role === 'marine_specialist' && (inTank(s) || s.boundFor === exhibitId));
+    if (busy) {
+      this.notify(`${busy.name} is already looking after ${ex.name}.`, 'info');
+      return;
+    }
     candidates.sort((a, b) => Math.hypot(a.x - gx, a.y - gy) - Math.hypot(b.x - gx, b.y - gy));
     const chosen = candidates[0];
-    chosen.targetX = gx;
-    chosen.targetY = gy;
+    if (chosen.role === 'marine_specialist') {
+      // Goes round other tanks, and climbs out of one first if need be
+      chosen.calledTo = exhibitId;
+    } else {
+      const next = ladder ? wayRound(this.map, this.exhibits, chosen, ladder.foot) : { x: gx, y: gy };
+      chosen.targetX = next.x;
+      chosen.targetY = next.y;
+    }
     chosen.actionTimer = 0.25;
     chosen.status = `Responding to ${ex.name}`;
     this.notify(`Dispatched ${chosen.name} to ${ex.name}!`, 'success');

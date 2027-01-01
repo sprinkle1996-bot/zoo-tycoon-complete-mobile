@@ -2,12 +2,13 @@ import type { BuildingId, SceneryId } from '../types/entities';
 import { buildAnimalModel, type Pose } from './animalModels';
 import { buildBuildingModel } from './buildingModels';
 import type { Model } from './model3d';
-import { buildPersonModel, type PersonLook } from './personModels';
+import { buildDiverModel, buildPersonModel, type PersonLook } from './personModels';
 import { buildSceneryModel } from './sceneryModels';
 
 type Subject =
   | { kind: 'animal'; id: string; pose: Pose; frame: number }
   | { kind: 'person'; look: PersonLook; frame: number }
+  | { kind: 'diver'; variant: number; frame: number }
   | { kind: 'scenery'; id: SceneryId }
   | { kind: 'building'; id: BuildingId };
 
@@ -20,6 +21,8 @@ export function buildModel(job: SpriteJob): Model {
       return buildAnimalModel(job.id, job.pose, job.frame);
     case 'person':
       return buildPersonModel(job.look, job.frame);
+    case 'diver':
+      return buildDiverModel(job.variant, job.frame);
     case 'scenery':
       return buildSceneryModel(job.id);
     case 'building':

@@ -1,6 +1,8 @@
 import { WALK_FRAMES } from './animalModels';
 import { modelSprites } from './ModelSprites';
+import type { Sprite } from './model3d';
 import { PERSON_FRAMES } from './personModels';
+import type { Act } from './TankActs';
 import { ANIMAL_CATALOG } from '../data/catalog';
 import { ELEV_STEP, HALF_H, mapToViewFloat, tileToWorld } from '../engine/IsoMath';
 import type { TileMap } from '../engine/TileMap';
@@ -231,7 +233,7 @@ export class CharacterSpriteRenderer {
     tankLevel: number,
     timeMs: number,
     isSelected: boolean,
-    inLiveShow: boolean,
+    act: Act | null,
     eggSprite: HTMLCanvasElement,
     drawSelectionRing: (ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, t: number) => void,
   ): void {
@@ -239,7 +241,7 @@ export class CharacterSpriteRenderer {
     const pos = tileToWorld(v.x - 0.5, v.y - 0.5, elevation);
     const cx = pos.x;
     const bedY = pos.y + HALF_H;
-    let footY = bedY;
+    const footY = bedY;
 
     if (isSelected && (animal.isEgg || tankLevel === 0)) drawSelectionRing(ctx, cx, footY, 18, timeMs);
 
@@ -254,6 +256,23 @@ export class CharacterSpriteRenderer {
       return;
     }
 
+    if (isSelected && tankLevel > 0) drawSelectionRing(ctx, cx, footY - tankLevel * ELEV_STEP * 0.5, 18, timeMs);
+    this.drawAnimalAt(ctx, animal, cx, bedY, tankLevel, rot, timeMs, act, null);
+  }
+
+  /** Draws an animal over a point on the ground or on the bed of its tank. */
+  drawAnimalAt(
+    ctx: CanvasRenderingContext2D,
+    animal: AnimalEntity,
+    cx: number,
+    bedY: number,
+    tankLevel: number,
+    rot: MapRotation,
+    timeMs: number,
+    act: Act | null,
+    paint: ((s: Sprite) => Sprite) | null,
+  ): void {
+    let footY = bedY;
     const cfg = ANIMAL_CATALOG[animal.speciesId];
     const h = hashString(animal.id);
 
@@ -276,13 +295,14 @@ export class CharacterSpriteRenderer {
     const isSwimming = animal.aiState === 'Swimming' || Boolean(cfg?.requiresTank);
     const isAgitated = animal.aiState === 'Angry' || animal.isEscaped;
 
-    const leap = inLiveShow ? Math.abs(Math.sin(timeMs * 0.009 + animal.x)) * 18 : 0;
+    const leap = act?.jump ?? 0;
     const swimming = isSwimming && !isSleeping;
     const walkFrame = moving || swimming ? Math.floor(modelSprites.time * (swimming ? 0.006 : 0.01) + (h % 7)) % WALK_FRAMES : -1;
     const pose = isSleeping ? 'sleep' : isGrazing && !moving ? 'graze' : 'walk';
-    const strideBob = inLiveShow ? -leap : swimming ? Math.sin(modelSprites.time * 0.0045 + h) * 1.8 : 0;
+    const strideBob = act ? 0 : swimming ? Math.sin(modelSprites.time * 0.0045 + h) * 1.8 : 0;
     const strideTilt = isAgitated ? Math.sin(modelSprites.time * 0.02 + h) * 0.045 : 0;
-    const sprite = modelSprites.animal(animal.speciesId, pose, dir, isSleeping ? -1 : walkFrame);
+    const plain = modelSprites.animal(animal.speciesId, pose, dir, isSleeping ? -1 : walkFrame);
+    const sprite = plain && paint ? paint(plain) : plain;
     const reach = sprite ? Math.max(8, Math.min(30, sprite.w * 0.3)) : 14;
 
     // In a tank, animals cruise between the bed and the surface, coming up now and then
@@ -290,10 +310,10 @@ export class CharacterSpriteRenderer {
       const water = tankLevel * ELEV_STEP - 4;
       const room = Math.max(0, water - (sprite ? sprite.ay * 0.8 : 16) * baseScale);
       const cruise = 0.5 + 0.5 * Math.sin(modelSprites.time * 0.00035 + (h % 100));
-      footY = bedY - (inLiveShow ? water : isSleeping ? room * 0.15 : room * (0.2 + cruise * 0.8));
+      const idle = isSleeping ? room * 0.15 : room * (0.2 + cruise * 0.8);
+      const up = act ? idle + (room * act.deep - idle) * act.weight + (leap > 0 ? (water - room) * Math.min(1, leap / 10) + leap : 0) : idle;
+      footY = bedY - up;
     }
-
-    if (isSelected && tankLevel > 0) drawSelectionRing(ctx, cx, footY, 18, timeMs);
 
     // Soft elliptical ground shadow (shrinks when leaping during marine shows)
     const leapFactor = Math.max(0.55, 1 - leap / 38);
@@ -307,7 +327,7 @@ export class CharacterSpriteRenderer {
     );
 
     // Animated swim / surface ripple rings for Marine Mania swimmers
-    if (isSwimming && !inLiveShow && tankLevel === 0) {
+    if (isSwimming && tankLevel === 0) {
       const ripplePhase = ((timeMs * 0.0012 + (h % 17) * 0.11) % 1);
       const rippleR = (10 + ripplePhase * 11) * baseScale;
       ctx.save();
@@ -319,19 +339,15 @@ export class CharacterSpriteRenderer {
       ctx.restore();
     }
 
+    const tilt = act ? act.tilt * act.weight * (dir === 'SE' || dir === 'NE' ? -1 : 1) : strideTilt;
+    // A swimmer turns about its middle, a walker about its feet
+    const pivot = act && sprite ? sprite.ay * 0.45 * baseScale : 0;
     ctx.save();
-    ctx.translate(cx, footY + strideBob);
-    if (strideTilt !== 0) ctx.rotate(strideTilt);
-    if (sprite) modelSprites.draw(ctx, sprite, 0, 0, baseScale);
+    ctx.translate(cx, footY + strideBob - pivot);
+    if (tilt !== 0) ctx.rotate(tilt);
+    if (sprite) modelSprites.draw(ctx, sprite, 0, pivot, baseScale);
     ctx.restore();
-
-    if (inLiveShow && leap > 6) {
-      ctx.strokeStyle = 'rgba(235, 252, 255, 0.85)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(cx, footY, 14, Math.PI, 0);
-      ctx.stroke();
-    }
+    if (act && act.weight > 0.5) return;
 
     const emote = resolveAnimalEmote(animal);
     if (emote) {

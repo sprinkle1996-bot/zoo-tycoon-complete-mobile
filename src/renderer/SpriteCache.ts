@@ -585,7 +585,7 @@ export class SpriteCache {
           ctx.stroke();
         }
       } else if (cfg.id === 'tank_portal') {
-        ctx.fillStyle = 'rgba(62, 190, 214, 0.85)';
+        ctx.fillStyle = 'rgba(92, 204, 240, 0.62)';
         ctx.beginPath();
         ctx.moveTo(x1, y1);
         ctx.lineTo(x2, y2);
@@ -593,9 +593,22 @@ export class SpriteCache {
         ctx.lineTo(x1, y1 - h);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = '#d9f8ff';
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
+        ctx.fillStyle = '#d9b077';
+        ctx.fillRect(18, 7, 26, 4);
+        for (const [color, wide] of [['#2f3c45', 4.4], ['#eef4f7', 2.2]] as const) {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = wide;
+          ctx.beginPath();
+          ctx.moveTo(22, 35);
+          ctx.lineTo(22, 3);
+          ctx.moveTo(34, 31);
+          ctx.lineTo(34, 1);
+          for (let y = 30; y > 8; y -= 6) {
+            ctx.moveTo(22, y);
+            ctx.lineTo(34, y - 3.6);
+          }
+          ctx.stroke();
+        }
       } else if (cfg.isTankWall) {
         const framed = cfg.id === 'tank_concrete';
         ctx.fillStyle = framed ? 'rgba(74, 180, 222, 0.66)' : 'rgba(92, 204, 240, 0.62)';

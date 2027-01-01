@@ -1000,6 +1000,8 @@ export function detectAndEvaluateExhibits(
         hasGrandstand,
         showRating: prevMatch ? prevMatch.showRating : 0,
         showActiveTimer: prevMatch ? prevMatch.showActiveTimer : 0,
+        show: prevMatch?.show,
+        showRest: prevMatch?.showRest,
         terrainCounts,
         foliageCount,
         foliageById,

@@ -32,6 +32,7 @@ import { BRIDGE_LIFT, type TileMap } from '../engine/TileMap';
 import { CharacterSpriteRenderer } from '../render/CharacterSprite';
 import { EnvironmentRenderer } from '../render/EnvironmentRenderer';
 import { modelSprites } from '../render/ModelSprites';
+import { TankActs } from '../render/TankActs';
 import { ParkAtmosphere } from '../render/ParkAtmosphere';
 import { SpriteFactory } from '../render/SpriteFactory';
 import type {
@@ -82,6 +83,11 @@ export class IsoRenderer {
   private spriteFactory: SpriteFactory;
   private characterRenderer: CharacterSpriteRenderer;
   private envRenderer: EnvironmentRenderer;
+  private readonly acts = new TankActs();
+  /** Glass beside the ladder is like the rest of its wall. */
+  private ladderGlass: 'plain' | 'armored' = 'armored';
+  /** How dark the water behind the wall being drawn is. */
+  private glassDark = 0;
   private readonly atmosphere = new ParkAtmosphere();
   private readonly shaper = new TerrainShaper();
   private readonly ground = new GroundCache();
@@ -319,7 +325,9 @@ export class IsoRenderer {
     if (this.zoomSteady >= 10 || this.groundDensity === 0) this.groundDensity = scale;
     const density = this.groundDensity;
     // While turning, sheets that are already there do for every angle
-    const isLaid = this.ground.draw(ctx, map, inView, rot, density, turn ? this.strained : density === scale, turn ? 1 : 2, turn ? turn.project : this.straight(map, rot), (g, t, gx, gy, grot) => {
+    const project = turn ? turn.project : this.straight(map, rot);
+    this.acts.prepare(map, store.exhibits, store.animals, store.staff, rot, project, store.sinceLastStep(), this.characterRenderer, timeMs);
+    const isLaid = this.ground.draw(ctx, map, inView, rot, density, turn ? this.strained : density === scale, turn ? 1 : 2, project, (g, t, gx, gy, grot) => {
       const q = tileQuad(gx, gy, viewCorners(t.corners, grot));
       this.drawTileGround(g, map, t, tileToWorld(gx, gy, t.elevation), q, 0, gx, gy, grot, false, 0, 0, false, NOTHING, 'still');
     });
@@ -447,9 +455,9 @@ export class IsoRenderer {
             for (const a of aList) {
               const vf = mapToViewFloat(a.x, a.y, map.width, map.height, rot);
               const ex = a.exhibitId ? exhibitMap.get(a.exhibitId) : undefined;
-              const inLiveShow = Boolean(
-                ex && ex.showActiveTimer > 0 && ANIMAL_CATALOG[a.speciesId]?.trainableForShows,
-              );
+              const act = ex?.show ? this.acts.actOf(a.id) : null;
+              // Performers that leap or shine are drawn over the water, with the rest of the show
+              if (act && act.weight >= 0.02 && (act.jump > 0.5 || act.glow !== undefined)) continue;
               const selected = state.inspector?.kind === 'animal' && state.inspector.animalId === a.id;
               entries.push({
                 z: computeIsoZIndex(vf.x, vf.y, 5),
@@ -463,7 +471,7 @@ export class IsoRenderer {
                     isTankWater ? tile.tankLevel : 0,
                     timeMs,
                     selected,
-                    inLiveShow,
+                    act,
                     this.sprites.dinoEggSprite,
                     this.drawSelectionRing,
                   )),
@@ -494,6 +502,25 @@ export class IsoRenderer {
 
           if (stList) {
             for (const st of stList) {
+              if (st.entry) continue;
+              if (isTankWater) {
+                // Under water: in diving gear, swimming
+                const seed = [...st.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7) % 97;
+                const deep = 0.45 + 0.38 * Math.sin(modelSprites.time * 0.00052 + seed);
+                const zone = { z: computeIsoZIndex(mapToViewFloat(st.x, st.y, map.width, map.height, rot).x, mapToViewFloat(st.x, st.y, map.width, map.height, rot).y, 5) };
+                const picked = state.inspector?.kind === 'staff' && state.inspector.staffId === st.id;
+                entries.push({
+                  ...zone,
+                  draw: () => {
+                    if (picked) {
+                      const p = project(st.x, st.y, tile.elevation + tile.tankLevel * deep);
+                      this.drawSelectionRing(ctx, p.x, p.y, 15, timeMs);
+                    }
+                    this.acts.drawDiver(ctx, st.x, st.y, st.targetX - st.x, st.targetY - st.y, tile, deep, 0, seed, 0.3 * Math.cos(modelSprites.time * 0.00052 + seed));
+                  },
+                });
+                continue;
+              }
               const vf = mapToViewFloat(st.x, st.y, map.width, map.height, rot);
               const selected = state.inspector?.kind === 'staff' && state.inspector.staffId === st.id;
               entries.push({
@@ -518,13 +545,14 @@ export class IsoRenderer {
           }
           for (const item of entries) item.draw();
         }
+        this.acts.drawUnder(ctx, tileKey);
 
         // The water itself goes over whatever is swimming in it
         if (isTankWater) {
           const surface = quad.map((p) => ({ x: p.x, y: p.y - tile.tankLevel * ELEV_STEP + 4 }));
           ctx.save();
           turn?.lay(ctx, tile.elevation + tile.tankLevel);
-          this.envRenderer.drawTankSurface(ctx, map, tile, surface, rot, shimmerPhase, timeMs);
+          this.envRenderer.drawTankSurface(ctx, map, tile, surface, rot, shimmerPhase, timeMs, this.acts.darkness(tile.exhibitId));
           ctx.restore();
           for (const s of scList ?? []) {
             if (!FLOATING.has(s.sceneryId)) continue;
@@ -532,6 +560,8 @@ export class IsoRenderer {
             this.drawSceneryPart(ctx, map, s, x, y, vx, vy, tile.elevation + tile.tankLevel, rot, timeMs, selected, false, 0, isLaid);
           }
         }
+
+        this.acts.drawOver(ctx, tileKey);
 
         // SubLayer 8: Front map-boundary fences (S/E)
         if (vy === viewH - 1) {
@@ -747,7 +777,7 @@ export class IsoRenderer {
       const ground = isTankWater ? 'sand' : tile.terrain;
       const sprite = this.sprites.getGroundTile(ground, viewX, viewY);
       const key = `${ground}${((viewX % PERIOD) + PERIOD) % PERIOD}_${((viewY % PERIOD) + PERIOD) % PERIOD}`;
-      const tint = isTankWater ? `rgba(0, 122, 158, ${(0.26 + tile.tankLevel * 0.04).toFixed(2)})` : undefined;
+      const tint = isTankWater ? `rgba(0, 122, 158, ${(0.26 + Math.min(7, tile.tankLevel) * 0.04).toFixed(2)})` : undefined;
       this.shaper.drawSurface(ctx, sprite, key, view, baseX, baseY, lights, tint);
     }
     if (hasRelief) this.drawCliffEdges(ctx, map, tile, quad, view, deck, rot);
@@ -1268,6 +1298,12 @@ export class IsoRenderer {
       h = seg.isPerimeterWall ? Math.max(h, tankH) : tankH;
     }
     const front = tile.tankLevel === 0 && Boolean(neighbor && neighbor.tankLevel > 0);
+    if (seg.isGate && cfg.isTankWall) {
+      const inside = tile.tankLevel > 0 ? tile : neighbor;
+      const beside = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].flatMap(([dx, dy]) => Object.values(map.getTile((inside?.x ?? 0) + dx, (inside?.y ?? 0) + dy)?.edges ?? {}));
+      this.ladderGlass = beside.some((e) => e?.fenceId === 'tank_plexiglass') ? 'plain' : 'armored';
+    }
+    this.glassDark = front ? this.acts.darkness(neighbor!.exhibitId) : 0;
     // On sloping ground a tank keeps a level rim: build from the lower end and let the ground hide the rest
     const flat = tileQuad(vx, vy, [0, 0, 0, 0]);
     const from = { n: 0, e: 1, s: 2, w: 3 }[edge];
@@ -1291,8 +1327,8 @@ export class IsoRenderer {
     const over = b.x > a.x ? 1.2 : -1.2;
     ctx.moveTo(a.x - over, a.y);
     ctx.lineTo(b.x + over, b.y);
-    ctx.lineTo(b.x + over, b.y - 200);
-    ctx.lineTo(a.x - over, a.y - 200);
+    ctx.lineTo(b.x + over, b.y - 320);
+    ctx.lineTo(a.x - over, a.y - 320);
     ctx.clip();
     this.drawFenceEdge(
       ctx,
@@ -1403,8 +1439,17 @@ export class IsoRenderer {
     }
 
     if (cfg.isTankWall) {
-      const kind = cfg.isGate ? 'door' : cfg.id === 'tank_concrete' ? 'armored' : 'plain';
-      this.envRenderer.drawTankGlass(ctx, x1, y1, x2, y2, h, kind, cfg.postColor, isTankFront);
+      if (isTankFront && this.glassDark > 0) {
+        ctx.fillStyle = `rgba(6, 14, 52, ${(0.5 * this.glassDark).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.lineTo(x2, y2 - h + 9);
+        ctx.lineTo(x1, y1 - h + 9);
+        ctx.closePath();
+        ctx.fill();
+      }
+      this.envRenderer.drawTankGlass(ctx, x1, y1, x2, y2, h, cfg.isGate ? this.ladderGlass : cfg.id === 'tank_plexiglass' ? 'plain' : 'armored', FENCE_CATALOG.tank_concrete.postColor, isTankFront, Boolean(cfg.isGate));
     } else if (seg.isGate) {
       // Classic Zoo Tycoon arched blue-steel Zookeeper Gate (just like photo-2.png!)
       const mx = (x1 + x2) * 0.5;

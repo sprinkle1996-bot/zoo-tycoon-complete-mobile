@@ -35,7 +35,7 @@
     "compatibleWith": ["narwhal", "harbor_porpoise"],
     "attractiveness": 86,
     "unlockCondition": "beginning",
-    "tank": { "minDepth": 4, "salinity": "salt", "showCapable": false }
+    "tank": { "minDepth": 4, "salinity": "salt", "showCapable": true }
   },
   {
     "id": "bluefin_tuna",
@@ -92,7 +92,7 @@
     "compatibleWith": ["pacific_walrus"],
     "attractiveness": 80,
     "unlockCondition": "3_months",
-    "tank": { "minDepth": 3, "salinity": "salt", "showCapable": false }
+    "tank": { "minDepth": 3, "salinity": "salt", "showCapable": true }
   },
   {
     "id": "giant_pacific_octopus",
@@ -111,7 +111,7 @@
     "compatibleWith": ["green_moray_eel"],
     "attractiveness": 84,
     "unlockCondition": "beginning",
-    "tank": { "minDepth": 3, "salinity": "salt", "showCapable": false }
+    "tank": { "minDepth": 3, "salinity": "salt", "showCapable": true }
   },
   {
     "id": "giant_squid",
@@ -187,7 +187,7 @@
     "compatibleWith": ["bottlenose_dolphin", "manta_ray", "west_indian_manatee", "bluefin_tuna", "atlantic_swordfish", "mermaid"],
     "attractiveness": 80,
     "unlockCondition": "beginning",
-    "tank": { "minDepth": 2, "salinity": "salt", "showCapable": false }
+    "tank": { "minDepth": 2, "salinity": "salt", "showCapable": true }
   },
   {
     "id": "hammerhead_shark",
@@ -206,7 +206,7 @@
     "compatibleWith": ["tiger_shark", "shortfin_mako_shark"],
     "attractiveness": 87,
     "unlockCondition": "3_months",
-    "tank": { "minDepth": 4, "salinity": "salt", "showCapable": false }
+    "tank": { "minDepth": 4, "salinity": "salt", "showCapable": true }
   },
   {
     "id": "harbor_porpoise",
@@ -225,7 +225,7 @@
     "compatibleWith": ["bottlenose_dolphin", "beluga"],
     "attractiveness": 77,
     "unlockCondition": "beginning",
-    "tank": { "minDepth": 3, "salinity": "salt", "showCapable": false }
+    "tank": { "minDepth": 3, "salinity": "salt", "showCapable": true }
   },
   {
     "id": "humpback_whale",
@@ -282,7 +282,7 @@
     "compatibleWith": ["green_sea_turtle", "bottlenose_dolphin", "bluefin_tuna", "atlantic_swordfish", "whale_shark", "mermaid"],
     "attractiveness": 84,
     "unlockCondition": "beginning",
-    "tank": { "minDepth": 3, "salinity": "salt", "showCapable": false }
+    "tank": { "minDepth": 3, "salinity": "salt", "showCapable": true }
   },
   {
     "id": "narwhal",
@@ -301,7 +301,7 @@
     "compatibleWith": ["beluga", "bowhead_whale"],
     "attractiveness": 91,
     "unlockCondition": "research",
-    "tank": { "minDepth": 4, "salinity": "salt", "showCapable": false }
+    "tank": { "minDepth": 4, "salinity": "salt", "showCapable": true }
   },
   {
     "id": "orca",
@@ -339,7 +339,7 @@
     "compatibleWith": ["elephant_seal"],
     "attractiveness": 83,
     "unlockCondition": "3_months",
-    "tank": { "minDepth": 3, "salinity": "salt", "showCapable": false }
+    "tank": { "minDepth": 3, "salinity": "salt", "showCapable": true }
   },
   {
     "id": "shortfin_mako_shark",
@@ -358,7 +358,7 @@
     "compatibleWith": ["hammerhead_shark", "tiger_shark"],
     "attractiveness": 89,
     "unlockCondition": "research",
-    "tank": { "minDepth": 4, "salinity": "salt", "showCapable": false }
+    "tank": { "minDepth": 4, "salinity": "salt", "showCapable": true }
   },
   {
     "id": "southern_sea_otter",
@@ -415,7 +415,7 @@
     "compatibleWith": ["hammerhead_shark", "shortfin_mako_shark"],
     "attractiveness": 90,
     "unlockCondition": "6_months",
-    "tank": { "minDepth": 4, "salinity": "salt", "showCapable": false }
+    "tank": { "minDepth": 4, "salinity": "salt", "showCapable": true }
   },
   {
     "id": "west_indian_manatee",
@@ -434,7 +434,7 @@
     "compatibleWith": ["green_sea_turtle"],
     "attractiveness": 85,
     "unlockCondition": "3_months",
-    "tank": { "minDepth": 2, "salinity": "brackish", "showCapable": false }
+    "tank": { "minDepth": 2, "salinity": "brackish", "showCapable": true }
   },
   {
     "id": "barracuda",
@@ -510,6 +510,6 @@
     "compatibleWith": ["manta_ray", "green_sea_turtle"],
     "attractiveness": 96,
     "unlockCondition": "research",
-    "tank": { "minDepth": 5, "salinity": "salt", "showCapable": false }
+    "tank": { "minDepth": 5, "salinity": "salt", "showCapable": true }
   }
 ]

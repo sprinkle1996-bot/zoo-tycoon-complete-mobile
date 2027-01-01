@@ -132,7 +132,7 @@ export class EnvironmentRenderer {
 
     if (seed % 5 === 0) {
       const sway = Math.sin(timeMs * 0.0018 + tile.x + tile.y) * 3;
-      const tall = 8 + tile.tankLevel * 5;
+      const tall = 8 + Math.min(6, tile.tankLevel) * 5;
       ctx.strokeStyle = 'rgba(46, 132, 82, 0.8)';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -226,6 +226,7 @@ export class EnvironmentRenderer {
     rot: MapRotation,
     shimmerPhase: number,
     timeMs: number,
+    dark = 0,
   ): void {
     const [t, r, b, l] = quad;
     for (const bubble of sampleTankBubbles(tile.x, tile.y, tile.tankLevel, timeMs)) {
@@ -234,7 +235,8 @@ export class EnvironmentRenderer {
       ctx.arc(t.x + bubble.offsetX, r.y + bubble.offsetY, bubble.radius, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = 'rgba(52, 186, 216, 0.24)';
+    // For a show in the dark the whole tank goes blue-black
+    ctx.fillStyle = dark > 0 ? `rgba(${Math.round(52 - 46 * dark)}, ${Math.round(186 - 172 * dark)}, ${Math.round(216 - 160 * dark)}, ${(0.24 + 0.5 * dark).toFixed(2)})` : 'rgba(52, 186, 216, 0.24)';
     ctx.beginPath();
     for (const p of quad) ctx.lineTo(p.x, p.y);
     ctx.closePath();
@@ -273,9 +275,10 @@ export class EnvironmentRenderer {
     x2: number,
     y2: number,
     h: number,
-    kind: 'plain' | 'armored' | 'door',
+    kind: 'plain' | 'armored',
     postColor: string,
     isFront: boolean,
+    ladder: boolean,
   ): void {
     const left = Math.min(x1, x2);
     const top = Math.min(y1, y2) - h;
@@ -296,7 +299,37 @@ export class EnvironmentRenderer {
       this.paintTankGlass(own, x1, y1, x2, y2, h, kind, postColor, sand, isFront);
       this.panes.set(key, pane);
     }
+    // The ladder is on the outside: in front of the near glass, behind the far glass
+    if (ladder && !isFront) this.drawLadder(ctx, x1, y1, x2, y2, h);
     ctx.drawImage(pane, left - PANE_PAD, top - PANE_PAD, pane.width / 2, pane.height / 2);
+    if (ladder && isFront) this.drawLadder(ctx, x1, y1, x2, y2, h);
+  }
+
+  /** Steel ladder up the middle of a wall section, its rails curving over the top. */
+  private drawLadder(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, h: number): void {
+    const at = (f: number) => ({ x: x1 + (x2 - x1) * f, y: y1 + (y2 - y1) * f });
+    const a = at(0.34);
+    const b = at(0.66);
+    const over = h + 13;
+    for (const [color, wide] of [['#2f3c45', 4], ['#dfe8ed', 2.2]] as const) {
+      ctx.strokeStyle = color;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = wide * 0.72;
+      ctx.beginPath();
+      for (let up = 5; up < h + 2; up += 6.5) {
+        ctx.moveTo(a.x, a.y - up);
+        ctx.lineTo(b.x, b.y - up);
+      }
+      ctx.stroke();
+      ctx.lineWidth = wide;
+      ctx.beginPath();
+      for (const p of [a, b]) {
+        ctx.moveTo(p.x, p.y + 1);
+        ctx.lineTo(p.x, p.y - over);
+      }
+      ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
   }
 
   /** Every tank wall is glass: plain acrylic, thick glass in a steel frame, or the keepers' door in either. */
@@ -307,7 +340,7 @@ export class EnvironmentRenderer {
     x2: number,
     y2: number,
     h: number,
-    kind: 'plain' | 'armored' | 'door',
+    kind: 'plain' | 'armored',
     postColor: string,
     sand: number,
     isFront: boolean,
@@ -397,31 +430,6 @@ export class EnvironmentRenderer {
     ctx.lineTo(x2, y2 - h);
     ctx.lineTo(x2, y2);
     ctx.stroke();
-
-    if (kind === 'door') {
-      // A glass hatch in a bright frame, with a handle
-      const a = along(0.2);
-      const b = along(0.8);
-      const up = Math.max(8, Math.min(h - 3, 34));
-      ctx.fillStyle = 'rgba(120, 236, 246, 0.2)';
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.lineTo(b.x, b.y - up);
-      ctx.lineTo(a.x, a.y - up);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#1b4a5c';
-      ctx.lineWidth = 3.4;
-      ctx.stroke();
-      ctx.strokeStyle = '#8ff0f4';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      const grip = along(0.68);
-      ctx.strokeStyle = '#f2d06a';
-      ctx.lineWidth = 2;
-      line(grip.x, grip.y - up * 0.42, grip.x, grip.y - up * 0.6);
-    }
   }
 
   /**

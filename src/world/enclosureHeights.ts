@@ -14,7 +14,7 @@ export const MAX_FENCE_HEIGHT = FENCE_HEIGHTS.length;
 
 /** Tank height is also its water depth. One level is as tall as one step of terrain. */
 export const DEFAULT_TANK_HEIGHT = 4;
-export const MAX_TANK_HEIGHT = 6;
+export const MAX_TANK_HEIGHT = 12;
 
 export function fenceHeightInfo(level: number | undefined): (typeof FENCE_HEIGHTS)[number] {
   return FENCE_HEIGHTS[Math.max(1, Math.min(MAX_FENCE_HEIGHT, level ?? DEFAULT_FENCE_HEIGHT)) - 1];

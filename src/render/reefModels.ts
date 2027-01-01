@@ -1,8 +1,12 @@
 import type { SceneryId } from '../types/entities';
 import { flat, mix, Model, noise3, rgb, type Paint, type Vec3 } from './model3d';
+import { buildPersonModel, type PersonLook } from './personModels';
 import { boulders, crags, logY, planks, stone } from './sceneryParts';
 
 type R = () => number;
+const KEEPER: PersonLook = { height: 33, skin: '#d9a078', shirt: '#2f9fb8', pants: '#1f4f66', hair: '#5b3a22', hairStyle: 'short', hat: 'cap', hatColor: '#f2b92e', shoes: '#f4f4ee' };
+const FROGMAN: PersonLook = { height: 33, skin: '#c98d62', shirt: '#22303c', pants: '#22303c', hair: '#22303c', hairStyle: 'short', hat: 'hood', hatColor: '#22303c', shoes: '#ff6f9c', backpack: '#ff6f9c' };
+const person = (look: PersonLook) => buildPersonModel(look, -1);
 const TAU = Math.PI * 2;
 
 const reefRock: Paint = (x, y, z) => (noise3(x * 0.17, y * 0.17, z * 0.17) > 0.68 ? rgb('#d77f9a') : stone('#8f8a96', '#5a8f86')(x, y, z));
@@ -440,6 +444,69 @@ export function drawReefItem(id: SceneryId, m: Model, r: R): Model | null {
       logY(m, 28, 54, 44, 10, 4.4, marble);
       m.ball([74, 42, 9], [8, 10, 6], marble);
       mixedReef(m, r, [[78, -36, 4], [20, -80, 4], [-82, 20, 4], [78, 72, 4], [6, 42, 6], [-76, -84, 3], [30, 30, 5]], 20);
+      return m;
+    }
+
+    // ---------------------------------------------------------------- props for shows, never sold
+    case 'show_boat':
+    case 'show_crane': {
+      const white: Paint = (_x, _y, z) => (z > 8 ? rgb('#d8432f') : z > 6.4 ? rgb('#1f4f66') : rgb('#f6f4ec'));
+      for (let i = 0; i <= 12; i++) {
+        const y = -34 + i * 5.6;
+        const w = 15 * Math.pow(Math.sin(Math.min(1, 0.2 + i * 0.13) * Math.PI * 0.5), 0.8);
+        for (const s of [-1, 1]) m.ball([s * w, y, 5.5], [3.4, 4.6, 6], white);
+        m.ball([0, y, 2.5], [w, 4.4, 2.6], flat('#c89c62'));
+      }
+      for (const x of [-7, 0, 7]) m.ball([x, 35, 6], [6, 2.6, 6], white);
+      m.box([-12, 8, 6], [12, 15, 9], planks('#b98a52', '#7d562e', 4, 'x'));
+      if (id === ('show_boat' as SceneryId)) {
+        m.add(person(KEEPER), [0, -6, 4], 1);
+        m.limb([4.5, -10.5, 23], [12, -14, 33], 1.5, 1.2, flat('#d9a078'));
+        m.ball([14, -15, 35], [1.4, 4.4, 1.9], flat('#9fb4c4'));
+        for (const y of [20, 27]) { m.limb([2, y, 4], [2, y, 12], 4, 4.8, flat('#dfe6ea')); for (let k = 0; k < 5; k++) m.ball([(r() - 0.5) * 7 + 2, y + (r() - 0.5) * 6, 13.5], [1.2, 3, 1.2], flat('#8fa6b8')); }
+      } else {
+        for (const s of [-1, 1]) m.limb([s * 9, -4, 6], [2, 0, 46], 1.8, 1.5, flat('#f2b92e'));
+        m.limb([-2, 0, 46], [40, 0, 50], 2, 1.6, flat('#f2b92e'));
+        m.ball([40, 0, 49], 3, flat('#4d5f6c'));
+        m.add(person(KEEPER), [-3, 20, 4], 1);
+        m.limb([0, -16, 6], [0, -12, 14], 5.5, 5.5, flat('#5f6a70'));
+      }
+      return m;
+    }
+    case 'show_bell': {
+      const brass: Paint = (x, y, z) => (z % 17 < 1.7 || (Math.atan2(y, x) * 5 + 40) % 5.24 < 0.3 ? rgb('#8a5f24') : mix(rgb('#f0c062'), rgb('#c08a34'), noise3(x * 0.2, y * 0.2, z * 0.2)));
+      m.column([0, 0, 7], 23, 20, brass, 20, 22);
+      m.ball([0, 0, 27], [22.5, 22.5, 21], brass);
+      for (const a of [0, 1.57, -1.57]) {
+        const [cx, cy] = [Math.cos(a), Math.sin(a)];
+        const wide = Math.abs(cx) > 0.5;
+        m.ball([cx * 21, cy * 21, 24], [wide ? 3 : 11.5, wide ? 11.5 : 3, 11.5], flat('#6f4a1a'));
+        m.ball([cx * 22.4, cy * 22.4, 24], [wide ? 2.4 : 9.4, wide ? 9.4 : 2.4, 9.4], (_x, _y, z) => mix(rgb('#ffe9a0'), rgb('#8fe6f6'), Math.max(0, (z - 20) / 14)));
+        // Faces at the window
+        for (const k of wide ? [-3.6, 3.8] : [0]) { const p: Vec3 = wide ? [cx * 24.2, k, 22.5] : [k, cy * 24.2, 22.5]; m.ball(p, [1.6, 2.5, 2.9], flat(k > 0 ? '#8e5a3a' : '#e6b48c')); m.ball([p[0], p[1], p[2] + 2.4], [1.5, 2.6, 1.5], flat(k > 0 ? '#1d1612' : '#8a5a2e')); m.ball([p[0], p[1], p[2] - 4.2], [1.5, 3.4, 2.2], flat(k > 0 ? '#e0782f' : '#2f9fb8')); }
+      }
+      for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU; m.ball([Math.cos(a) * 20, Math.sin(a) * 20, 4], [5, 5, 3.6], flat('#4d565c')); }
+      m.tube([[0, -5, 46], [0, -5, 53], [0, 5, 53], [0, 5, 46]], [1.8, 1.8, 1.8, 1.8], flat('#8a5f24'));
+      return m;
+    }
+    case 'show_cage': {
+      const steel = flat('#aebac2');
+      m.box([-19, -19, 0], [19, 19, 2], flat('#5f6a72'));
+      m.add(person(FROGMAN), [0, 0, 2], 1.12);
+      for (const z of [2, 24, 46]) for (const [a, b] of [[[-19, -19], [19, -19]], [[19, -19], [19, 19]], [[19, 19], [-19, 19]], [[-19, 19], [-19, -19]]] as const) m.limb([a[0], a[1], z], [b[0], b[1], z], 1.3, 1.3, steel);
+      for (let i = 0; i < 6; i++) { const k = -19 + i * 7.6; for (const [x, y] of [[k, -19], [k, 19], [-19, k], [19, k]] as const) m.limb([x, y, 0], [x, y, 46], 0.85, 0.85, steel); }
+      for (const s of [-1, 1]) m.limb([s * 19, s * 19, 46], [0, 0, 56], 0.9, 0.9, steel);
+      for (const s of [-1, 1]) m.limb([0, s * 21, 40], [0, s * 21, 46], 4.6, 4.6, flat('#f2b92e'));
+      return m;
+    }
+    case 'show_stand': {
+      m.column([0, 0, 0], 21, 6, flat('#f4f4ee'), 20, 21);
+      m.column([0, 0, 1.5], 21.8, 2.4, flat('#d8432f'), 20, 21.8);
+      m.column([0, 0, 6], 19, 1, planks('#d9b077', '#9a7040', 5, 'x'), 20, 19);
+      m.add(person(KEEPER), [0, 0, 7], 1);
+      m.limb([1, -5.5, 30], [5, -10, 43], 1.5, 1.2, flat('#2f9fb8'));
+      m.ball([5.4, -10.5, 44.5], 1.5, flat('#d9a078'));
+      m.limb([-13, 10, 7], [-13, 10, 14], 4, 4.6, flat('#dfe6ea'));
       return m;
     }
 

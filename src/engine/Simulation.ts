@@ -1,5 +1,7 @@
 import { DIETS, ENRICHMENT, starGiving, starThrill } from '../world/exhibitCare';
 import { distanceTo, frontDoor } from '../world/footprints';
+import { castFor, performance, SHOW_REST, showClock, SHOWS, showsFor, type ShowKind } from '../world/marineShows';
+import { entryDone, entryPose, ladderOf, startEntry, wayRound } from '../world/tankLadder';
 import { fenceHeightNeeded, maxCliffStep } from '../world/enclosureHeights';
 import { evaluateGuestLowNeedThought, rollDonationBoxAmount } from '../core/GuestAI';
 import { findDrtCaptureTarget, getTourGuideDonationMultiplier } from '../core/StaffSystem';
@@ -182,6 +184,40 @@ export function putInExhibit(animal: AnimalEntity, home: ExhibitInfo): void {
   animal.happiness = Math.max(animal.happiness, 50);
 }
 
+/** Finds open water for a show: clear of walls and large items, and close to the audience. */
+function findStage(ex: ExhibitInfo, map: TileMap, buildings: readonly PlacedBuilding[]): { x: number; y: number; r: number } {
+  const wet = ex.tiles.filter((c) => TERRAIN_MAP[map.getTile(c.x, c.y)?.terrain ?? 'grass'].isWater);
+  const keys = new Set(wet.map((c) => `${c.x},${c.y}`));
+  const stands = buildings.filter((b) => b.buildingId === 'show_grandstand');
+  let best = { x: ex.tiles[0].x + 0.5, y: ex.tiles[0].y + 0.5, r: 1.2 };
+  let most = -Infinity;
+  for (const c of wet) {
+    // Largest square of open water round this tile
+    let open = 0;
+    let free = 0;
+    for (let k = 1; k <= 4; k++) {
+      let water = true;
+      let clear = true;
+      for (let d = -k; d <= k; d++) {
+        for (const [x, y] of [[c.x + d, c.y - k], [c.x + d, c.y + k], [c.x - k, c.y + d], [c.x + k, c.y + d]]) {
+          if (!keys.has(`${x},${y}`)) water = false;
+          if (ex.solid.has(`${x},${y}`)) clear = false;
+        }
+      }
+      if (!water) break;
+      open = k;
+      if (clear && free === k - 1) free = k;
+    }
+    const near = stands.reduce((m, b) => Math.min(m, Math.hypot(b.x - c.x, b.y - c.y)), 30);
+    const score = open * 2 + free * 1.5 - (ex.solid.has(`${c.x},${c.y}`) ? 3 : 0) - near * 0.22;
+    if (score > most) {
+      most = score;
+      best = { x: c.x + 0.5, y: c.y + 0.5, r: Math.max(1.2, Math.min(3.1, open - 0.1)) };
+    }
+  }
+  return best;
+}
+
 export class SimulationEngine {
   private guestSpawnTimer = 0;
   private guestIdSeq = 1;
@@ -204,7 +240,7 @@ export class SimulationEngine {
     dateLabel: string,
     callbacks: SimCallbacks,
   ): void {
-    this.updateExhibitsAndShows(dt, exhibits, animals, guests, dateLabel, callbacks);
+    this.updateExhibitsAndShows(dt, map, exhibits, animals, guests, buildings, dateLabel, callbacks);
     this.updateAnimals(dt, map, exhibits, animals, guests, litter, callbacks);
     this.updateGuestSpawning(
       dt,
@@ -231,11 +267,74 @@ export class SimulationEngine {
     this.updateStaff(dt, map, exhibits, animals, guests, staff, buildings, litter, dateLabel, callbacks);
   }
 
+  /** Opens a show. Without a kind, one that the animals in the tank can do is picked. */
+  startShow(
+    ex: ExhibitInfo,
+    map: TileMap,
+    animals: readonly AnimalEntity[],
+    guests: GuestEntity[],
+    buildings: readonly PlacedBuilding[],
+    dateLabel: string,
+    callbacks: SimCallbacks,
+    wanted?: ShowKind,
+  ): boolean {
+    const residents = animals.filter((a) => a.exhibitId === ex.id);
+    const kinds = showsFor(residents);
+    const kind = wanted && kinds.includes(wanted) ? wanted : kinds[Math.floor(Math.random() * kinds.length)];
+    const cast = kind ? castFor(kind, residents) : [];
+    if (!kind || cast.length === 0) return false;
+    ex.show = { kind, t: 0, cast, ...findStage(ex, map, buildings) };
+    ex.showActiveTimer = SHOWS[kind].seconds;
+    let spectators = 0;
+    for (const g of guests) {
+      if (Math.hypot(g.x - ex.show.x, g.y - ex.show.y) > 12) continue;
+      g.happiness = clamp(g.happiness + 12 + ex.showRating * 0.1, 0, 100);
+      g.fun = clamp(g.fun + 24, 0, 100);
+      g.emote = 'happy';
+      g.emoteTimer = 6;
+      pushGuestThought(g, `${SHOWS[kind].title} at ${ex.name} was amazing! (${ex.showRating}% rating!)`, dateLabel, 'good');
+      spectators++;
+    }
+    const tickets = Math.max(60, spectators * 24);
+    callbacks.onRevenue('admissions', tickets);
+    callbacks.onNotify(`Marine Show in ${ex.name}: ${SHOWS[kind].title}! Rating ${ex.showRating}% (+$${tickets})`, 'success');
+    return true;
+  }
+
+  /** Moves a performer along its choreography. Returns false if it isn't in a show. */
+  private perform(animal: AnimalEntity, exhibit: ExhibitInfo | null, dt: number): boolean {
+    const show = exhibit?.show;
+    const i = show ? show.cast.indexOf(animal.id) : -1;
+    if (!show || i < 0) return false;
+    const u = Math.max(0, showClock(show));
+    const to = performance(show, i, u);
+    const next = performance(show, i, u + 0.3);
+    const dx = show.x + to.x - animal.x;
+    const dy = show.y + to.y - animal.y;
+    const dist = Math.hypot(dx, dy);
+    const step = (showClock(show) < 0 ? 3 : 6) * dt;
+    const k = dist <= step ? 1 : step / dist;
+    animal.x += dx * k;
+    animal.y += dy * k;
+    // Look where it is going next
+    animal.targetX = show.x + next.x;
+    animal.targetY = show.y + next.y;
+    const [hx, hy] = [animal.targetX - animal.x, animal.targetY - animal.y];
+    if (Math.hypot(hx, hy) > 0.02) animal.facingDir = hx + hy >= 0 ? (hx - hy >= 0 ? 'SE' : 'SW') : hx - hy >= 0 ? 'NE' : 'NW';
+    animal.aiState = 'Swimming';
+    animal.insideOf = undefined;
+    animal.energy = Math.max(animal.energy, 30);
+    animal.wanderTimer = 0;
+    return true;
+  }
+
   private updateExhibitsAndShows(
     dt: number,
+    map: TileMap,
     exhibits: ExhibitInfo[],
     animals: readonly AnimalEntity[],
     guests: GuestEntity[],
+    buildings: readonly PlacedBuilding[],
     dateLabel: string,
     callbacks: SimCallbacks,
   ): void {
@@ -248,33 +347,18 @@ export class SimulationEngine {
         ex.waterCleanliness = clamp(ex.waterCleanliness - decay + filterRecovery, 15, 100);
 
         // Live Marine Show cycles when Grandstand + trainable performers are present
-        if (ex.hasGrandstand && ex.showRating > 0) {
-          if (ex.showActiveTimer > 0) {
-            ex.showActiveTimer = Math.max(0, ex.showActiveTimer - dt);
-          } else if (Math.random() < dt * 0.06) {
-            ex.showActiveTimer = 9;
-            let spectators = 0;
-            const center = ex.tiles[Math.floor(ex.tiles.length / 2)];
-            for (const g of guests) {
-              if (center && Math.hypot(g.x - center.x, g.y - center.y) <= 12) {
-                g.happiness = clamp(g.happiness + 12 + ex.showRating * 0.1, 0, 100);
-                g.fun = clamp(g.fun + 24, 0, 100);
-                pushGuestThought(
-                  g,
-                  `Amazing Marine Show in ${ex.name}! (${ex.showRating}% rating!)`,
-                  dateLabel,
-                  'good',
-                );
-                spectators++;
-              }
-            }
-            const ticketBonus = Math.max(40, spectators * 14);
-            callbacks.onRevenue('admissions', ticketBonus);
-            callbacks.onNotify(
-              `Marine Show in ${ex.name}! Rating ${ex.showRating}% (+$${ticketBonus})`,
-              'success',
-            );
+        if (ex.show) {
+          ex.show.t += dt;
+          ex.showActiveTimer = Math.max(0, SHOWS[ex.show.kind].seconds - ex.show.t);
+          if (ex.showActiveTimer === 0 || !ex.show.cast.some((id) => ex.animalIds.includes(id))) {
+            ex.show = undefined;
+            ex.showActiveTimer = 0;
+            ex.showRest = SHOW_REST;
           }
+        } else if ((ex.showRest ?? 0) > 0) {
+          ex.showRest = Math.max(0, (ex.showRest ?? 0) - dt);
+        } else if (ex.hasGrandstand && ex.showRating > 0 && Math.random() < dt * 0.08) {
+          this.startShow(ex, map, animals, guests, buildings, dateLabel, callbacks);
         }
       }
 
@@ -538,6 +622,7 @@ export class SimulationEngine {
       }
 
       // 9. Movement & swimming (pauses while Sleeping)
+      if (this.perform(animal, exhibit, dt)) continue;
       if (animal.aiState === 'Sleeping' || animal.insideOf) continue;
 
       animal.wanderTimer -= dt;
@@ -1432,7 +1517,27 @@ export class SimulationEngine {
           ? new Set(member.assignedExhibitIds)
           : null;
 
-      const arrived = moveToward(member, 1.95, dt);
+      if (member.entry) {
+        const climb = member.entry;
+        climb.t += dt;
+        const on = entryPose(climb).at;
+        const spot = on === 'ladder' ? climb.ladder.rung : climb.ladder.dock;
+        member.x = member.targetX = spot.x;
+        member.y = member.targetY = spot.y;
+        if (entryDone(climb)) {
+          member.entry = undefined;
+          member.actionTimer = 0.1;
+          if (!climb.into) {
+            member.x = member.targetX = climb.ladder.foot.x;
+            member.y = member.targetY = climb.ladder.foot.y;
+            member.actionTimer = 2.5;
+          }
+        }
+        continue;
+      }
+      const afloat = map.getTile(Math.floor(member.x), Math.floor(member.y));
+      const swims = Boolean(afloat && afloat.tankLevel > 0 && TERRAIN_MAP[afloat.terrain].isWater);
+      const arrived = moveToward(member, swims ? 1.35 : 1.95, dt);
       member.actionTimer -= dt;
       if (!arrived || member.actionTimer > 0) continue;
 
@@ -1719,17 +1824,37 @@ export class SimulationEngine {
         const dinoPool = exhibits.filter((e) => e.isElectrified && (!assignedSet || assignedSet.has(e.id)));
         this.wanderStaffNearExhibits(member, map, dinoPool);
       } else if (member.role === 'marine_specialist') {
-        const nearTank = exhibits.find(
-          (e) =>
-            e.isTank &&
-            (!assignedSet || assignedSet.has(e.id)) &&
-            e.tiles.some((tc) => Math.hypot(tc.x + 0.5 - member.x, tc.y + 0.5 - member.y) <= 3.2),
-        );
-        if (nearTank) {
-          if (duties.cleanExhibits) {
-            nearTank.waterCleanliness = clamp(nearTank.waterCleanliness + 24, 0, 100);
+        const here = map.getTile(Math.floor(member.x), Math.floor(member.y));
+        const allowed = (e: ExhibitInfo) => e.isTank && (!assignedSet || assignedSet.has(e.id));
+        const tank = swims ? exhibits.find((e) => e.id === here?.exhibitId) : undefined;
+        if (tank) {
+          const ladder = ladderOf(map, tank);
+          const others = exhibits.filter((e) => e !== tank && allowed(e) && e.animalIds.length > 0);
+          if (member.calledTo === tank.id) member.calledTo = undefined;
+          const called = member.calledTo !== undefined && exhibits.some((e) => e.id === member.calledTo);
+          // With more than one tank to look after, nobody stays down for ever
+          if (called || !allowed(tank) || ((member.dives ?? 0) >= 7 && others.length > 0) || tank.animalIds.length === 0) {
+            if (ladder && Math.hypot(ladder.dock.x - member.x, ladder.dock.y - member.y) > 0.1) {
+              member.targetX = ladder.dock.x;
+              member.targetY = ladder.dock.y;
+              member.status = `Leaving ${tank.name}`;
+              continue;
+            }
+            member.dives = 0;
+            member.doneAt = tank.id;
+            member.boundFor = undefined;
+            member.status = `Climbing out of ${tank.name}`;
+            if (ladder) member.entry = startEntry(ladder, false, Math.round(tank.avgWaterDepth));
+            else if (others.length > 0) {
+              const spot = others[0].tiles[0];
+              member.targetX = spot.x + 0.5;
+              member.targetY = spot.y + 0.5;
+            } else member.actionTimer = 3;
+            continue;
           }
-          const tankAnimals = animals.filter((a) => a.exhibitId === nearTank.id && !a.isEscaped);
+
+          if (duties.cleanExhibits) tank.waterCleanliness = clamp(tank.waterCleanliness + 24, 0, 100);
+          const tankAnimals = animals.filter((a) => a.exhibitId === tank.id && !a.isEscaped);
           let trainedTarget: AnimalEntity | null = null;
           for (const ma of tankAnimals) {
             if (duties.feedAnimals) {
@@ -1745,37 +1870,44 @@ export class SimulationEngine {
               trainedTarget = ma;
             }
           }
-          if (tankAnimals.length > 0) {
-            member.status = trainedTarget
-              ? `Training ${trainedTarget.name}`
-              : `Caring for ${nearTank.name}`;
-            member.actionTimer = 1.6;
-            callbacks.onExhibitsDirty();
-            continue;
-          }
+          member.dives = (member.dives ?? 0) + 1;
+          this.swimOn(member, tank, map, trainedTarget, tankAnimals);
+          callbacks.onExhibitsDirty();
+          continue;
         }
 
-        const tanks = exhibits.filter(
-          (e) => e.isTank && e.animalIds.length > 0 && (!assignedSet || assignedSet.has(e.id)),
-        );
+        const wanted = member.calledTo ? exhibits.find((e) => e.isTank && e.id === member.calledTo) : undefined;
+        const tanks = wanted ? [wanted] : exhibits.filter((e) => allowed(e) && e.animalIds.length > 0);
         if (tanks.length > 0) {
-          tanks.sort((a, b) => {
-            const aNeeds =
-              (a.waterCleanliness < 80 ? 30 : 0) +
-              (duties.trainAnimals && a.hasGrandstand && a.showRating < 85 ? 40 : 0);
-            const bNeeds =
-              (b.waterCleanliness < 80 ? 30 : 0) +
-              (duties.trainAnimals && b.hasGrandstand && b.showRating < 85 ? 40 : 0);
-            return bNeeds - aNeeds;
-          });
-          const pick = tanks[0];
-          const spot = pick.gateCoord ?? pick.tiles[0];
-          if (spot) {
-            member.targetX = spot.x + 0.5;
-            member.targetY = spot.y + 0.5;
-            member.status = `Heading to ${pick.name}`;
+          const ladders = new Map(tanks.map((e) => [e, ladderOf(map, e)]));
+          const footGap = (e: ExhibitInfo) => {
+            const l = ladders.get(e);
+            return l ? Math.hypot(l.foot.x - member.x, l.foot.y - member.y) : Infinity;
+          };
+          const needs = (e: ExhibitInfo) =>
+            (e.waterCleanliness < 80 ? 30 : 0) +
+            (duties.trainAnimals && e.hasGrandstand && e.showRating < 85 ? 40 : 0) +
+            animals.reduce((n, a) => (a.exhibitId === e.id ? Math.max(n, 100 - Math.min(a.hunger, a.health)) : n), 0) * 0.6 -
+            // Somebody is down there, or on the way
+            (staff.some((o) => o !== member && o.role === 'marine_specialist' && o.boundFor === e.id) ? 35 : 0);
+          // At the foot of a ladder, perhaps because the player asked: go in there
+          // but not straight back into the one just left
+          const rest = tanks.length > 1 ? tanks.filter((e) => e.id !== member.doneAt) : tanks;
+          const pick = rest.find((e) => footGap(e) < 0.3) ?? [...rest].sort((a, b) => needs(b) - needs(a) || footGap(a) - footGap(b))[0];
+          member.boundFor = pick.id;
+          const ladder = ladders.get(pick);
+          if (ladder && footGap(pick) < 0.3) {
+            member.entry = startEntry(ladder, true, Math.round(pick.avgWaterDepth));
+            member.dives = 0;
+            member.status = `Climbing into ${pick.name}`;
             continue;
           }
+          const goal = ladder?.foot ?? { x: pick.tiles[0].x + 0.5, y: pick.tiles[0].y + 0.5 };
+          const next = ladder ? wayRound(map, exhibits, member, goal) : goal;
+          member.targetX = next.x;
+          member.targetY = next.y;
+          member.status = `Heading to ${pick.name}`;
+          continue;
         }
 
         member.status = 'Idle — checking Salt Water Tanks';
@@ -1860,6 +1992,33 @@ export class SimulationEngine {
     }
   }
 
+  /** Sends a diver to the next thing to see to in a tank. */
+  private swimOn(member: StaffEntity, tank: ExhibitInfo, map: TileMap, pupil: AnimalEntity | null, animals: readonly AnimalEntity[]): void {
+    const wet = tank.tiles.filter((c) => {
+      const t = map.getTile(c.x, c.y);
+      return t && TERRAIN_MAP[t.terrain].isWater && (!tank.show || Math.hypot(c.x + 0.5 - tank.show.x, c.y + 0.5 - tank.show.y) > tank.show.r + 0.9);
+    });
+    const friend = pupil ?? animals[Math.floor(Math.random() * animals.length)];
+    member.actionTimer = 0.5 + Math.random() * 0.9;
+    if (!tank.show && friend && (pupil || Math.random() < 0.6)) {
+      const side = Math.random() * Math.PI * 2;
+      const x = friend.targetX + Math.cos(side) * 0.9;
+      const y = friend.targetY + Math.sin(side) * 0.9;
+      const t = map.getTile(Math.floor(x), Math.floor(y));
+      if (t?.exhibitId === tank.id && TERRAIN_MAP[t.terrain].isWater) {
+        member.targetX = x;
+        member.targetY = y;
+        member.status = pupil ? `Training ${friend.name} underwater` : `Diving with ${friend.name}`;
+        return;
+      }
+    }
+    const spot = wet[Math.floor(Math.random() * wet.length)];
+    if (!spot) return;
+    member.targetX = spot.x + 0.25 + Math.random() * 0.5;
+    member.targetY = spot.y + 0.25 + Math.random() * 0.5;
+    member.status = tank.show ? 'Watching over the show' : Math.random() < 0.5 ? `Scrubbing the glass of ${tank.name}` : `Checking the reef in ${tank.name}`;
+  }
+
   private clearNearbyWaste(litter: LitterItem[], x: number, y: number): void {
     for (let li = litter.length - 1; li >= 0; li--) {
       if (litter[li].isAnimalWaste && Math.hypot(litter[li].x - x, litter[li].y - y) <= 4.5) {
@@ -1874,7 +2033,12 @@ export class SimulationEngine {
     exhibits: readonly ExhibitInfo[],
   ): void {
     const ex = exhibits[Math.floor(Math.random() * exhibits.length)];
-    if (ex && ex.gateCoord) {
+    const ladder = ex && ladderOf(map, ex);
+    if (ladder) {
+      const next = wayRound(map, exhibits, member, ladder.foot);
+      member.targetX = next.x;
+      member.targetY = next.y;
+    } else if (ex && ex.gateCoord) {
       member.targetX = ex.gateCoord.x + 0.5;
       member.targetY = ex.gateCoord.y + 0.5;
     } else {
