@@ -42,11 +42,12 @@ This is an unofficial fan project. It is not made or endorsed by Microsoft, whic
 ### Running the zoo
 - **Guests** come in families, pick exhibits to visit, and go home when their money runs out.
 - **Five kinds of staff:** zookeepers, maintenance workers, tour guides, dinosaur scientists and marine specialists. Only those who look after animals go into exhibits, and they use the gate. Guides lead groups deeper into the zoo.
-- **Monorail:** place two or more stations and the track finds its own way. Guests ride when it beats walking.
+- **Monorail:** place two or more stations. The track finds its own way, or you build it yourself: tap from station to station or along the way you want, then raise, lower or remove any part. It never goes through an enclosure. Guests ride when it beats walking.
 - **Research and conservation:** 12 projects that unlock items, buildings and animals.
 - **Finances:** twelve months of income, costs and bank balance. In free play you can add money or make it unlimited at any time.
 - **Undo** takes back the last 12 building steps, unless animals would lose their home.
 - **Saves** stay on your device, with autosave and a file you can export and import. Zoos from older versions still load.
+- **Things that move:** volcanoes smoke, glow and erupt. Lava cracks pulse, hot springs steam, waterfalls and fountains run, wind pumps turn and flags wave.
 
 ### Made for phones
 - **Search all menus** from the magnifying glass in any build menu. It finds animals, items, ground, paths, staff and buildings by name or kind, copes with small spelling mistakes, and knows everyday words such as toilet, big cat or tree.
@@ -75,7 +76,7 @@ TypeScript and Vite, drawn on a 2D canvas, with no runtime dependencies.
 | `src/data` | Species, items, buildings, fences, ground, paths, biomes, scenarios |
 | `src/engine` | The zoo's state, map, rules, simulation, camera and saves |
 | `src/core` | Guests, staff and research |
-| `src/world` | Map layouts, heights, aviaries, monorail, breeding, marine shows, furnishing |
+| `src/world` | Map layouts, heights, aviaries, monorail and its track, breeding, marine shows, furnishing |
 | `src/render`, `src/renderer` | Ground, models, sprites and the map itself |
 | `src/ui`, `src/styles` | Menus, panels and their looks |
 | `src/audio` | Generated music, sound effects and animal calls |

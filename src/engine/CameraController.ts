@@ -5,7 +5,9 @@ import type { TileCoord } from '../types/grid';
 import { computeStraightFenceLine } from './ExhibitManager';
 import type { GameStore } from './GameStore';
 import {
+  ELEV_STEP,
   mapToViewFloat,
+  tileToWorld,
   normalizeAngleRad,
   pickNearestFenceEdge,
   pickTileAtScreen,
@@ -15,6 +17,8 @@ import {
   worldToTileFloat,
   type CanonicalFenceEdge,
 } from './IsoMath';
+import { STATION } from '../world/monorail';
+import { beamPx, berth, platformPx } from '../world/railWays';
 
 interface TrackedPointer {
   id: number;
@@ -53,6 +57,9 @@ export class CameraController {
   private mode: 'idle' | 'pan' | 'paint' | 'fence_drag' | 'fence_line' | 'pinch' = 'idle';
   private movedBeyondTap = false;
   private lastPaintedKey: string | null = null;
+  /** Track touched in this stroke, and how far above the ground the finger follows it. */
+  private stroked = new Set<string>();
+  private lift = 0;
   private fenceAnchorTile: TileCoord | null = null;
 
   // Single / Line fence stroke state
@@ -185,6 +192,37 @@ export class CameraController {
       this.store.getState().mapRotation,
       this.store.getVisualRotationOffset(),
     );
+  }
+
+  /** Tile of the track or station under a finger. They are high up, so it isn't the ground that is touched. */
+  private pickTrack(sx: number, sy: number): TileCoord | null {
+    const { map, camera } = this.store;
+    const { width, height } = this.renderer.getViewportSize();
+    const rot = this.store.getState().mapRotation;
+    let best: TileCoord | null = null;
+    let least = Infinity;
+    const near = (c: TileCoord, px: number, reach: number) => {
+      const v = mapToViewFloat(c.x + 0.5, c.y + 0.5, map.width, map.height, rot);
+      const p = tileToWorld(v.x, v.y, px / ELEV_STEP);
+      const d = Math.hypot((p.x - camera.x) * camera.zoom + width / 2 - sx, ((p.y - camera.y) * camera.zoom + height / 2 - sy) * 1.5) / reach;
+      if (d >= 1 || d >= least) return;
+      least = d;
+      best = { x: c.x, y: c.y };
+    };
+    const ground = (c: TileCoord) => Math.max(...(map.getTile(c.x, c.y)?.corners ?? [0])) * ELEV_STEP;
+    const size = Math.max(16, 22 * camera.zoom);
+    for (const p of this.store.railSetup.track.values()) near(p, ground(p) + beamPx(p.level), size);
+    for (const b of this.store.buildings) {
+      if (b.buildingId !== STATION) continue;
+      const px = platformPx(this.store.stationLevel(b));
+      for (const c of berth(b)) for (const h of [px + 8, px * 0.5]) near(c, ground(c) + h, size * 1.3);
+    }
+    return best;
+  }
+
+  /** What a tap with the track tool means: the track itself if that was touched, otherwise the ground. */
+  private aimTrack(sx: number, sy: number): TileCoord | null {
+    return this.pickTrack(sx, sy) ?? this.pickTile(sx, sy);
   }
 
   private pickFenceEdge(sx: number, sy: number): CanonicalFenceEdge | null {
@@ -327,6 +365,25 @@ export class CameraController {
       return;
     }
 
+    if (tool.kind === 'track') {
+      const c = this.aimTrack(pt.x, pt.y);
+      // Laying goes by taps, or by dragging on from an open end. Other drags move the map
+      const grab = c && this.store.trackEnds().some((e) => Math.abs(e.x - c.x) + Math.abs(e.y - c.y) <= 1);
+      const onTrack = c && this.store.railSetup.track.has(`${c.x},${c.y}`);
+      this.stroked.clear();
+      if (!c || (tool.job === 'lay' ? !grab : !onTrack)) {
+        this.mode = 'pan';
+        return;
+      }
+      this.mode = 'paint';
+      // Started on the beam itself, the finger keeps to the height of the beam
+      const level = this.store.trackEnds().find((e) => e.x === c.x && e.y === c.y)?.level;
+      this.lift = level && this.pickTrack(pt.x, pt.y) ? beamPx(level) : 0;
+      this.store.beginToolStroke(c);
+      this.paintIfNew(c);
+      return;
+    }
+
     const tile = this.pickTile(pt.x, pt.y);
     this.store.setHoveredTile(tile);
 
@@ -428,6 +485,14 @@ export class CameraController {
       return;
     }
 
+    if (this.mode === 'paint' && this.store.getState().activeTool.kind === 'track') {
+      if (!this.movedBeyondTap) return;
+      const tool = this.store.getState().activeTool;
+      const c = tool.kind === 'track' && tool.job === 'lay' ? this.pickTile(pt.x, pt.y + this.lift * this.store.camera.zoom) : this.pickTrack(pt.x, pt.y);
+      if (c) this.paintIfNew(c);
+      return;
+    }
+
     if (this.mode === 'paint') {
       const tile = this.pickTile(pt.x, pt.y);
       this.store.setHoveredTile(tile);
@@ -493,6 +558,14 @@ export class CameraController {
             this.store.stagePlacement(tile);
             this.sound.playClick();
           }
+        }
+      } else if (tool.kind === 'track') {
+        const c = this.aimTrack(tracked.x, tracked.y);
+        if (c) {
+          this.stroked.clear();
+          this.lastPaintedKey = null;
+          this.store.beginToolStroke(c);
+          this.paintIfNew(c);
         }
       } else if (tool.kind === 'scenery') {
         const tile = this.pickTile(tracked.x, tracked.y);
@@ -715,6 +788,13 @@ export class CameraController {
     this.lastPaintedKey = key;
 
     const tool = this.store.getState().activeTool;
+    if (tool.kind === 'track') {
+      // Once for each stroke, however the finger wobbles
+      if (this.stroked.has(key)) return;
+      this.stroked.add(key);
+      if (this.store.applyActiveToolAt(coord)) this.sound.playPaint('path');
+      return;
+    }
     const changed = this.store.applyActiveToolAt(coord);
     if (
       changed &&

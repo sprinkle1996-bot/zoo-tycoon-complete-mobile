@@ -1,3 +1,4 @@
+import { posing } from './posing';
 import type { BuildingId, SceneryId } from '../types/entities';
 import { buildAnimalModel, type Pose } from './animalModels';
 import { buildBuildingModel } from './buildingModels';
@@ -13,9 +14,10 @@ type Subject =
   | { kind: 'building'; id: BuildingId };
 
 /** Everything needed to draw one sprite, in a form that can be sent to another thread. */
-export type SpriteJob = Subject & { heading: number; scale: number };
+export type SpriteJob = Subject & { heading: number; scale: number; /** A picture for a menu, where nothing moves. */ still?: true };
 
 export function buildModel(job: SpriteJob): Model {
+  posing.still = Boolean(job.still);
   switch (job.kind) {
     case 'animal':
       return buildAnimalModel(job.id, job.pose, job.frame);

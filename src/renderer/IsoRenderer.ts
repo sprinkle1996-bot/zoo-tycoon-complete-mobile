@@ -33,8 +33,11 @@ import { CharacterSpriteRenderer } from '../render/CharacterSprite';
 import { EnvironmentRenderer } from '../render/EnvironmentRenderer';
 import { modelSprites } from '../render/ModelSprites';
 import { type AviaryKind, drawAviaryRoof, drawAviaryWall } from '../render/AviaryArt';
+import { drawCinder, drawCrater, drawMotion, isMoving } from '../render/Motion';
 import { type Bystander, RailArt } from '../render/RailArt';
-import { PLATFORM_PX } from '../world/monorail';
+import { sceneryScale } from '../render/sceneryModels';
+import { STATION } from '../world/monorail';
+import { beamPx, platformPx } from '../world/railWays';
 import { TankActs } from '../render/TankActs';
 import { ParkAtmosphere } from '../render/ParkAtmosphere';
 import { SpriteFactory } from '../render/SpriteFactory';
@@ -95,6 +98,8 @@ export class IsoRenderer {
   /** Aviary panelling for the wall being drawn: how high it goes, and from where up. */
   private panel: { kind: AviaryKind; from: number; h: number } | null = null;
   private rails = new RailArt();
+  /** Stations whose platform is higher or lower than in the usual picture. */
+  private looks = new Map<string, string>();
   private roofs: ReadonlyMap<string, ExhibitInfo> = new Map();
   /** Close enough to see threads of mesh. */
   private fineLines = true;
@@ -342,19 +347,26 @@ export class IsoRenderer {
     const density = this.groundDensity;
     // While turning, sheets that are already there do for every angle
     const project = turn ? turn.project : this.straight(map, rot);
+    this.looks.clear();
+    for (const b of store.buildings) {
+      const px = b.buildingId === STATION ? beamPx(store.stationLevel(b)) - beamPx(5) : 0;
+      if (px !== 0) this.looks.set(b.id, `${STATION}@${px}`);
+    }
     this.goers = store.staff.filter((m) => m.role !== 'tour_guide' && m.way && m.way.length > 0);
     this.acts.prepare(map, store.exhibits, store.animals, store.staff, rot, project, store.sinceLastStep(), this.characterRenderer, timeMs);
     const platforms: Bystander[] = [];
     for (const g of store.guests) {
       if (!g.rail || g.rail.train !== undefined) continue;
       const picked = state.inspector?.kind === 'guest' && state.inspector.guestId === g.id;
+      const home = store.buildings.find((b) => b.id === g.rail!.at);
+      const stand = home ? store.stationLevel(home) : 5;
       platforms.push({
         x: g.x, y: g.y, stationId: g.rail.at,
         draw: () => {
           const v = mapToViewFloat(g.x, g.y, map.width, map.height, rot);
           ctx.save();
           turn?.carry(ctx, (v.x - v.y) * HALF_W, (v.x + v.y) * HALF_H);
-          this.characterRenderer.drawGuest(ctx, map, rot, g, map.heightAt(g.x, g.y) + PLATFORM_PX / ELEV_STEP, timeMs, picked, this.drawSelectionRing);
+          this.characterRenderer.drawGuest(ctx, map, rot, g, map.heightAt(g.x, g.y) + platformPx(stand) / ELEV_STEP, timeMs, picked, this.drawSelectionRing);
           ctx.restore();
         },
       });
@@ -369,6 +381,13 @@ export class IsoRenderer {
       for (const { tile, vx, vy } of spots) {
         const { x, y } = tile;
 
+        /** Whether this is the tile of a plot nearest to the viewer, so that all of what stands there is in. */
+        const isFront = (px: number, py: number, w: number, h: number) => {
+          const east = edgeNeighborDelta(viewEdgeToMapEdge('e', rot));
+          const south = edgeNeighborDelta(viewEdgeToMapEdge('s', rot));
+          const inside = (qx: number, qy: number) => qx >= px && qx < px + w && qy >= py && qy < py + h;
+          return !inside(x + east.x, y + east.y) && !inside(x + south.x, y + south.y);
+        };
         const isMarineTank = Boolean(tile.exhibitId && exhibitMap.get(tile.exhibitId)?.isTank);
         const isTankWater = isMarineTank && TERRAIN_MAP[tile.terrain].isWater;
         // Dry land inside a tank is a deck at the water's surface
@@ -456,6 +475,10 @@ export class IsoRenderer {
             if (isTankWater && FLOATING.has(s.sceneryId)) continue;
             const selected = state.inspector?.kind === 'scenery' && state.inspector.itemId === s.id;
             this.drawSceneryPart(ctx, map, s, x, y, vx, vy, tile.elevation, rot, timeMs, selected, showTileGrid, asleepIn.get(s.id) ?? 0, isLaid);
+            if (isMoving(s.sceneryId) && !s.small) {
+              const { w, h } = scenerySize(s);
+              if (isFront(s.x, s.y, w, h)) drawMotion(ctx, project, { id: s.sceneryId, x: s.x + w / 2, y: s.y + h / 2, ground: tile.elevation, facing: s.facing ?? 0, scale: sceneryScale(s.sceneryId) }, modelSprites.time);
+            }
           }
         }
 
@@ -465,7 +488,12 @@ export class IsoRenderer {
         if (bldg) {
           const selected = state.inspector?.kind === 'building' && state.inspector.buildingId === bldg.id;
           this.drawBuildingPart(ctx, map, bldg, x, y, vx, vy, tile.elevation, rot, selected ? timeMs : null);
+          if (isMoving(bldg.buildingId)) {
+            const plot = plotOf(bldg);
+            if (isFront(plot.x, plot.y, plot.w, plot.h)) drawMotion(ctx, project, { id: bldg.buildingId, x: plot.x + plot.w / 2, y: plot.y + plot.h / 2, ground: tile.elevation, facing: bldg.facing ?? 0, scale: 1 }, modelSprites.time);
+          }
         }
+
 
         // SubLayer 5: Characters (Animals, Guests, Staff) strictly sorted by isometric depth zIndex = (vx + vy) * 10 + 5
         const aList = animalMap.get(tileKey);
@@ -625,6 +653,16 @@ export class IsoRenderer {
       }
     }
 
+    if (map.volcano) {
+      const { x, y } = map.volcano;
+      // It comes out of the opening, level with the lowest of the rim
+      const rim = Math.min(...[[1, 0], [0, 1], [-1, 0], [0, -1]].map(([dx, dy]) => [3, 4, 5, 6, 7, 8, 9].reduce((top, d) => Math.max(top, map.getTile(x + dx * d, y + dy * d)?.elevation ?? 0), 0)));
+      const at = project(x + 0.5, y + 0.5, rim);
+      if (Math.abs(at.x - camera.x) < halfW + 260 && at.y - camera.y > -halfH - 120 && at.y - camera.y < halfH + 420) drawCrater(ctx, project, { x: x + 0.5, y: y + 0.5 }, rim - 0.5, modelSprites.time);
+    }
+
+    if (state.activeTool.kind === 'track') this.rails.drawEnds(ctx, map, store.trackEnds(), state.activeTool.job === 'lay' ? state.activeTool.from : null, timeMs);
+
     // Marks and previews lie on the ground, so they simply turn with it
     if (turn) {
       ctx.save();
@@ -761,6 +799,20 @@ export class IsoRenderer {
     ctx.stroke();
   }
 
+  /** The cracks in volcanic ash breathe, in slow waves over the ground, and let go of a spark here and there. */
+  private drawHotGround(ctx: CanvasRenderingContext2D, tile: TileData, viewX: number, viewY: number, deck: number, rot: MapRotation): void {
+    const t = modelSprites.time;
+    const wave = 0.5 + 0.5 * Math.sin(t * 0.0017 + tile.x * 0.75 + tile.y * 0.5) * Math.cos(t * 0.0009 - tile.y * 0.6);
+    const view = viewCorners(tile.corners, rot);
+    const period = (v: number) => ((v % 6) + 6) % 6;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.1 + wave * 0.9;
+    this.shaper.drawSurface(ctx, this.sprites.getGlow(viewX, viewY), `glow${period(viewX)}_${period(viewY)}`, view, (viewX - viewY) * HALF_W, (viewX + viewY) * HALF_H - deck * ELEV_STEP);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    if (this.fineLines) drawCinder(ctx, tileToWorld(viewX, viewY, tile.elevation + 1), tile.x * 31 + tile.y * 57, t);
+  }
+
   private drawTileGround(
     ctx: CanvasRenderingContext2D,
     map: TileMap,
@@ -782,6 +834,7 @@ export class IsoRenderer {
     const cfg = TERRAIN_MAP[tile.terrain];
     if (layer === 'moving') {
       if (cfg.isWater) this.envRenderer.drawAnimatedWaterTile(ctx, map, tile, pos, rot, shimmerPhase);
+      if (tile.terrain === 'volcanic_ash' && !tile.path) this.drawHotGround(ctx, tile, viewX, viewY, deck, rot);
       this.drawGroundMarks(ctx, tile, quad, showGrid, highlightedExhibitIds);
       return;
     }
@@ -882,6 +935,8 @@ export class IsoRenderer {
       featherEdge(eTile, pR.x, pR.y, pB.x, pB.y, -0.6, -0.7);
       featherEdge(sTile, pB.x, pB.y, pL.x, pL.y, 0.6, -0.7);
     }
+
+    if (tile.terrain === 'volcanic_ash' && !tile.path && layer !== 'still') this.drawHotGround(ctx, tile, viewX, viewY, deck, rot);
 
     if (cfg.isWater && layer !== 'still') {
       this.envRenderer.drawAnimatedWaterTile(
@@ -1076,14 +1131,14 @@ export class IsoRenderer {
     const centre = this.plotCentre(map, plot, elevation, rot);
     if (this.turn) {
       if (!openS || !openE) return;
-      this.drawTurnedBlock(ctx, centre, elevation, rot, (view) => modelSprites.building(b.buildingId, mapEdgeToViewEdge(FACING_EDGE[b.facing ?? 0], view)));
+      this.drawTurnedBlock(ctx, centre, elevation, rot, (view) => modelSprites.building(this.looks.get(b.id) ?? b.buildingId, mapEdgeToViewEdge(FACING_EDGE[b.facing ?? 0], view)));
       return;
     }
     if (selectedMs !== null && !next('n') && !next('w')) {
       this.drawSelectionRing(ctx, centre.x, centre.y, 20 + 14 * Math.max(plot.w, plot.h), selectedMs);
     }
     if (!openS && !openE) return;
-    const sprite = modelSprites.building(b.buildingId, mapEdgeToViewEdge(FACING_EDGE[b.facing ?? 0], rot));
+    const sprite = modelSprites.building(this.looks.get(b.id) ?? b.buildingId, mapEdgeToViewEdge(FACING_EDGE[b.facing ?? 0], rot));
     if (!sprite) return;
     if (plot.w * plot.h === 1) {
       this.drawIsoDropShadow(ctx, centre.x + 8, centre.y + 3, 22, 10.5, 0.24);

@@ -1,3 +1,4 @@
+import { posing } from './posing';
 import type { SceneryId } from '../types/entities';
 import { flat, mix, Model, noise3, rgb, type Paint, type Vec3 } from './model3d';
 import { buildPersonModel, type PersonLook } from './personModels';
@@ -265,7 +266,7 @@ export function drawReefItem(id: SceneryId, m: Model, r: R): Model | null {
         m.limb([x, y, 3], [x + 2, y, h], w, w * 0.62, crust);
         m.ball([x + 2, y, h + w * 0.42], [w * 0.5, w * 0.5, 2.4], flat('#ff8a3c'));
         m.ball([x + 2, y, h + w * 0.55], [w * 0.3, w * 0.3, 2], flat('#ffe08a'));
-        for (let i = 0; i < 7; i++) m.ball([x + 2 + (r() - 0.5) * i * 2, y + (r() - 0.5) * i * 2, h + 7 + i * 3.6], 2 + i * 0.5, flat(i % 2 ? '#5f6a70' : '#848f94'));
+        if (posing.still) for (let i = 0; i < 7; i++) m.ball([x + 2 + (r() - 0.5) * i * 2, y + (r() - 0.5) * i * 2, h + 7 + i * 3.6], 2 + i * 0.5, flat(i % 2 ? '#5f6a70' : '#848f94'));
       }
       for (let i = 0; i < 16; i++) { const a = r() * 1.9 - 0.9; const d = 26 + r() * 9; const x = Math.cos(a) * d; const y = Math.sin(a) * d; const h = 7 + r() * 8; m.limb([x, y, 0], [x + 1, y, h], 1.1, 1.1, flat('#f2ece0')); m.ball([x + 1, y, h + 1], 1.9, flat('#e0403c')); }
       return m;
@@ -515,7 +516,7 @@ export function drawReefItem(id: SceneryId, m: Model, r: R): Model | null {
       boulders(m, r, reefRock, [[0, 0, 15, 7]]);
       m.column([0, 0, 4], 7, 7, flat('#4a5f6c'), 14, 6);
       m.ball([0, 0, 11], [4.4, 4.4, 1.4], flat('#a8f0ff'));
-      bubbles(m, r, [0, 0, 12], 40, 42, 19);
+      if (posing.still) bubbles(m, r, [0, 0, 12], 40, 42, 19);
       return m;
     case 'float_rings':
       for (const [x, y, c, d, lift] of [[-7, -7, '#f0503c', '#ffffff', 2.6], [8, 2, '#ffd23c', '#3f8fd8', 2.6], [-6, 12, '#4fc86a', '#ffffff', 2.6]] as const) for (let i = 0; i < 26; i++) { const a = (i / 26) * TAU; m.ball([x + Math.cos(a) * 8, y + Math.sin(a) * 8, lift], 2.5, flat(Math.floor(i / 3.3) % 2 ? c : d)); }

@@ -60,6 +60,8 @@ export interface PlacedBuilding {
   monthlyRevenue?: number;
   /** Which way the front looks: 0 south, 1 east, 2 north, 3 west. */
   facing?: Facing;
+  /** Height of a monorail station, where the player has chosen one. */
+  railLevel?: number;
 }
 
 export type Facing = 0 | 1 | 2 | 3;

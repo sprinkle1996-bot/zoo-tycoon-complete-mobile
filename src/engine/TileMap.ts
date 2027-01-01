@@ -36,12 +36,15 @@ export class TileMap {
   height: number;
   entranceCenter: TileCoord;
   fountainCenter: TileCoord | null;
+  /** Crater of a smoking mountain, on maps that have one. */
+  volcano: TileCoord | null = null;
   private tiles: TileData[];
 
   constructor(width = 60, height = 60, layout: MapLayoutType = 'freeform') {
     this.width = width;
     this.height = height;
     this.entranceCenter = { x: Math.floor(width / 2), y: height - EXTERIOR_BORDER - 1 };
+    this.volcano = null;
     this.fountainCenter = null;
     this.tiles = new Array<TileData>(width * height);
     this.resetLayout(width, height, layout);
@@ -142,6 +145,7 @@ export class TileMap {
     this.height = oh + back;
     this.entranceCenter = { x: this.entranceCenter.x + side, y: this.entranceCenter.y + back };
     if (this.fountainCenter) this.fountainCenter = { x: this.fountainCenter.x + side, y: this.fountainCenter.y + back };
+    if (this.volcano) this.volcano = { x: this.volcano.x + side, y: this.volcano.y + back };
     this.tiles = new Array<TileData>(this.width * this.height);
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
@@ -229,6 +233,7 @@ export class TileMap {
     this.width = width;
     this.height = height;
     this.entranceCenter = { x: Math.floor(width / 2), y: height - EXTERIOR_BORDER - 1 };
+    this.volcano = null;
     this.tiles = new Array<TileData>(width * height);
 
     const baseTerrain: TerrainType = def?.base ?? (layout === 'beach_resort_zoo' ? 'sand' : 'grass');

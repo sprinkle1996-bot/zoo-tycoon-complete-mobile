@@ -344,6 +344,7 @@ export const MAP_LAYOUTS: readonly MapLayoutDef[] = [
     shape: (c) => {
       const cx = c.ex + c.w * 0.04;
       const cy = c.h * 0.27;
+      c.map.volcano = craterOf(c.map);
       const rim = 4.5 + c.w * 0.02 + Math.max(0, c.w - 100) * 0.03;
       each(c, (t, x, y) => {
         const d = Math.hypot(x - cx, y - cy) + (c.noise(x, y, 5, 60) - 0.5) * 2.4;
@@ -475,6 +476,23 @@ function valueNoise(x: number, y: number, seed: number): number {
 }
 
 /** Shapes a map. Returns the block moves to make once slopes have been smoothed. */
+/** Where the crater of the Old Volcano map is when it is made. */
+const craterOf = (map: TileMap) => ({ x: Math.round(map.entranceCenter.x + map.width * 0.04), y: Math.round(map.height * 0.27) });
+
+/** Finds the crater in saves from before it smoked: water low inside a high rim, where that map has it. */
+export function findCrater(map: TileMap): { x: number; y: number } | null {
+  const c = craterOf(map);
+  const mid = map.getTile(c.x, c.y);
+  if (!mid || !TERRAIN_MAP[mid.terrain].isWater) return null;
+  let high = 0;
+  for (let i = 0; i < 8; i++) {
+    let top = 0;
+    for (let d = 3; d < 16; d++) top = Math.max(top, map.getTile(Math.round(c.x + Math.cos(i * 0.785) * d), Math.round(c.y + Math.sin(i * 0.785) * d))?.elevation ?? 0);
+    if (top >= mid.elevation + 4) high++;
+  }
+  return high >= 6 ? c : null;
+}
+
 export function applyLayout(map: TileMap, def: MapLayoutDef): { x: number; y: number; by: number }[] {
   const w = map.width;
   const h = map.height;

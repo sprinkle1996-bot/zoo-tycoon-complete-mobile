@@ -469,3 +469,18 @@
 .zt-sale-tick.on { background: var(--rt-btn-on); color: #2b1d0e; }
 .zt-sale-tick.on i { background: #2f6b2a; color: #fff; }
 .zt-sale-tick:disabled { opacity: 0.55; }
+
+/* ---------- monorail track ---------- */
+.zt-rail-setup { display: grid; gap: 7px; margin-bottom: 7px; }
+.zt-rail-setup .zt-care-note { color: var(--zt-text-light); }
+.zt-rail-setup .zt-height-row { margin-top: 0; }
+.zt-rail-row { display: flex; gap: 7px; }
+.zt-rail-row .zt-action-btn { flex: 1 1 0; min-height: 44px; }
+.zt-track-pill { width: min(460px, 100%); display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; gap: 7px; padding: 7px 8px; }
+.zt-track-pill .zt-seg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 44px; padding: 0 4px; }
+.zt-track-pill .zt-seg-btn svg { width: 17px; height: 17px; }
+.zt-track-foot { display: flex; align-items: center; gap: 7px; }
+.zt-track-foot > span { flex: 1 1 auto; min-width: 0; font-size: 12.5px; line-height: 1.3; text-align: left; }
+.zt-track-foot button { flex: none; min-height: 44px; padding: 0 12px !important; }
+@media (min-width: 800px) { .zt-rail-setup { grid-template-columns: 1fr 1fr; align-items: center; } .zt-rail-setup .zt-care-note { grid-column: 1 / -1; } }
+@media (max-width: 360px) { .zt-track-pill .zt-seg-btn svg { display: none; } }

@@ -1,3 +1,4 @@
+import { posing } from './posing';
 import { BUILDING_CATALOG } from '../data/catalog';
 import type { BuildingId } from '../types/entities';
 import { buildAnimalModel } from './animalModels';
@@ -399,40 +400,7 @@ const BUILDERS: Record<string, (m: Model) => void> = {
     m.pair((s) => m.limb([18, 18 + s * 5, 9], [4, 18 + s * 5, 12], 0.9, 0.9, flat(WOOD)));
   },
 
-  monorail_station: (m) => {
-    const wall = plaster('#efe7d3');
-    const red = flat('#d8432f');
-    slab(m, 43, 65, '#c9c2b2');
-    // Hall under the platform
-    m.box([-4, -28, 1.5], [33, 62, 62], wall);
-    m.box([-4.5, -28.5, 1.5], [33.6, 62.5, 8], flat('#8d8577'));
-    m.box([33, -28, 48], [34.4, 62, 58], red);
-    for (const y of [-14, 8, 50]) { m.box([33, y - 6, 14], [34, y + 6, 40], flat('#8a8172')); m.box([33.2, y - 5, 15], [34.5, y + 5, 39], glass('#7fb4cc')); }
-    m.box([33, 20, 1.5], [34.6, 38, 40], flat('#5a6a74'));
-    m.box([33.4, 21.5, 1.5], [35.2, 28.6, 38], glass('#8fc4dc'));
-    m.box([33.4, 29.4, 1.5], [35.2, 36.5, 38], glass('#8fc4dc'));
-    m.slope(33, 44, 16, 42, 46, 42, 2, red);
-    // A round sign with a little train on it
-    m.ball([35, -3, 53], [1.4, 8.4, 8.4], flat('#ffffff'));
-    m.ball([35.8, -3, 53], [1.4, 7, 7], flat('#2f74c0'));
-    m.box([36.6, -7.5, 50], [38, 1.5, 55.5], flat('#ffffff'));
-    m.box([36.9, -6.6, 52.6], [38.3, 0.6, 54.4], flat('#243a4a'));
-    // Stairs up the side
-    for (let i = 0; i < 12; i++) m.box([40 - i * 3.9, -62, 1.5], [44 - i * 3.9, -34, 6 + i * 5.3], flat(i % 2 ? '#b9b2a2' : '#cbc4b4'));
-    m.pair((s) => m.limb([43, -48 + s * 13.4, 15], [-2, -48 + s * 13.4, 76], 0.9, 0.9, flat('#5a6a74')));
-    // Platform, with the track along its back edge
-    for (const y of [-56, 0, 56]) m.box([-30, y - 3, 0], [-15, y + 3, 56], flat('#b5afa2'));
-    m.box([-9, -33, 62], [40, 66, 70.5], flat('#a8a294'));
-    m.box([-9, -66, 62], [-3, 66, 70.5], flat('#a8a294'));
-    m.box([-8, -33, 70.5], [39, 65, 71], (x, y) => (((Math.floor(x / 7.5 + 50) + Math.floor(y / 7.5 + 50)) % 2) ? rgb('#ddd5c2') : rgb('#cfc6b1')));
-    m.box([-9.2, -66, 70.5], [-6, 66, 71.2], flat('#f2c83c'));
-    for (let y = -32; y <= 65; y += 9.7) m.limb([39, y, 70], [39, y, 82], 0.6, 0.6, flat('#5a6a74'));
-    m.limb([39, -33, 82], [39, 65, 82], 0.9, 0.9, red);
-    m.limb([39, 65, 82], [-2, 65, 82], 0.9, 0.9, red);
-    for (const y of [-12, 40]) { m.box([28, y - 9, 74.5], [34, y + 9, 76], boards('#a9764a', 2)); m.box([33, y - 9, 76], [34.4, y + 9, 82], boards('#a9764a', 2)); }
-    m.column([31, 15, 71], 4.6, 5, flat('#8a5a34'), 8);
-    m.ball([31, 15, 80], [5.4, 5.4, 4.6], leafy('#3a6a24', '#8fc04a'));
-  },
+  monorail_station: (m) => station(m, 0),
   reptile_house: (m) => {
     slab(m, 43, 65, '#c9b98f');
     m.box([-40, -60, 1.5], [14, 60, 32], plaster('#d2b178'));
@@ -732,6 +700,7 @@ const BUILDERS: Record<string, (m: Model) => void> = {
     m.column([0, 0, 0], 7, 4, carved('#c3bba8'), 10, 6);
     m.column([0, 0, 4], 1, 74, flat('#e9e6dc'), 8);
     m.ball([0, 0, 79], 2, flat('#e8c14e'));
+    if (posing.still) {
     for (let k = 0; k < 26; k++) {
       const y = 1 + k;
       const x = Math.sin(k * 0.42) * 2.2;
@@ -740,6 +709,7 @@ const BUILDERS: Record<string, (m: Model) => void> = {
     m.ball([1.4, 14, 65.4], [1, 4.4, 4.4], flat('#e8b83c'));
     m.ball([2.2, 14, 64.6], [0.8, 2.2, 1.8], flat('#5a3a24'));
     for (const dy of [-2.6, 0, 2.6]) m.ball([2.2, 14 + dy, 67.6], 0.9, flat('#5a3a24'));
+    }
     flowers(m, -6, 6, -6, 6, 5, ['#e23f5a', '#ffffff', '#3f86c0'], 14, 1.6);
   },
   topiary_elephant: (m) => {
@@ -763,7 +733,7 @@ const BUILDERS: Record<string, (m: Model) => void> = {
     m.column([0, 0, 25], 9.4, 0.5, waterPaint, 12);
     m.column([0, 0, 25], 1.8, 10, carved('#d9cfb4'), 8);
     m.column([0, 0, 34], 2, 3, carved('#d9cfb4'), 10, 6);
-    for (let i = 0; i < 8; i++) {
+    if (posing.still) for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       const w = flat('#c4ecf6');
       m.tube([[Math.cos(a) * 9.6, Math.sin(a) * 9.6, 24], [Math.cos(a) * 12.4, Math.sin(a) * 12.4, 18], [Math.cos(a) * 13.6, Math.sin(a) * 13.6, 8]], [0.7, 0.8, 0.9], w);
@@ -903,9 +873,59 @@ export function footprintOf(id: BuildingId): readonly [number, number] {
   return BUILDING_CATALOG[id]?.footprint ?? [1, 1];
 }
 
+/** A monorail station. `up` is how much higher or lower than usual its platform is. */
+function station(m: Model, up: number): void {
+  const wall = plaster('#efe7d3');
+  const red = flat('#d8432f');
+  const top = 62 + up;
+  /** Doors and windows get smaller where there is little room under the platform. */
+  const k = Math.min(1, top / 62 + 0.12);
+  slab(m, 43, 65, '#c9c2b2');
+  // Hall under the platform
+  m.box([-4, -28, 1.5], [33, 62, top], wall);
+  m.box([-4.5, -28.5, 1.5], [33.6, 62.5, 8 * k], flat('#8d8577'));
+  for (let z = 62; z < top - 12; z += 24) m.box([-4.4, -28.4, z], [33.4, 62.4, z + 3], flat('#d8ceb6'));
+  m.box([33, -28, top - 14 * k], [34.4, 62, top - 4], red);
+  for (const y of [-14, 8, 50]) { m.box([33, y - 6, 14 * k], [34, y + 6, 40 * k], flat('#8a8172')); m.box([33.2, y - 5, 15 * k], [34.5, y + 5, 39 * k], glass('#7fb4cc')); }
+  m.box([33, 20, 1.5], [34.6, 38, 40 * k], flat('#5a6a74'));
+  m.box([33.4, 21.5, 1.5], [35.2, 28.6, 38 * k], glass('#8fc4dc'));
+  m.box([33.4, 29.4, 1.5], [35.2, 36.5, 38 * k], glass('#8fc4dc'));
+  if (up >= 0) m.slope(33, 44, 16, 42, 46, 42, 2, red);
+  // A round sign with a little train on it
+  m.ball([35, -3, top - 9 * k], [1.4, 8.4 * k, 8.4 * k], flat('#ffffff'));
+  m.ball([35.8, -3, top - 9 * k], [1.4, 7 * k, 7 * k], flat('#2f74c0'));
+  m.box([36.6, -3 - 4.5 * k, top - 12 * k], [38, -3 + 4.5 * k, top - 6.5 * k], flat('#ffffff'));
+  m.box([36.9, -3 - 3.6 * k, top - 9.4 * k], [38.3, -3 + 3.6 * k, top - 7.6 * k], flat('#243a4a'));
+  // Stairs up the side
+  const rise = (58.3 + up) / 11;
+  for (let i = 0; i < 12; i++) m.box([40 - i * 3.9, -62, 1.5], [44 - i * 3.9, -34, 6 + i * rise], flat(i % 2 ? '#b9b2a2' : '#cbc4b4'));
+  m.pair((s) => m.limb([43, -48 + s * 13.4, 15], [-2, -48 + s * 13.4, 76 + up], 0.9, 0.9, flat('#5a6a74')));
+  // Platform, with the track along its back edge
+  for (const y of [-56, 0, 56]) m.box([-30, y - 3, 0], [-15, y + 3, 56 + up], flat('#b5afa2'));
+  m.box([-9, -33, top], [40, 66, 70.5 + up], flat('#a8a294'));
+  m.box([-9, -66, top], [-3, 66, 70.5 + up], flat('#a8a294'));
+  m.box([-8, -33, 70.5 + up], [39, 65, 71 + up], (x, y) => (((Math.floor(x / 7.5 + 50) + Math.floor(y / 7.5 + 50)) % 2) ? rgb('#ddd5c2') : rgb('#cfc6b1')));
+  m.box([-9.2, -66, 70.5 + up], [-6, 66, 71.2 + up], flat('#f2c83c'));
+  for (let y = -32; y <= 65; y += 9.7) m.limb([39, y, 70 + up], [39, y, 82 + up], 0.6, 0.6, flat('#5a6a74'));
+  m.limb([39, -33, 82 + up], [39, 65, 82 + up], 0.9, 0.9, red);
+  m.limb([39, 65, 82 + up], [-2, 65, 82 + up], 0.9, 0.9, red);
+  for (const y of [-12, 40]) { m.box([28, y - 9, 74.5 + up], [34, y + 9, 76 + up], boards('#a9764a', 2)); m.box([33, y - 9, 76 + up], [34.4, y + 9, 82 + up], boards('#a9764a', 2)); }
+  m.column([31, 15, 71 + up], 4.6, 5, flat('#8a5a34'), 8);
+  m.ball([31, 15, 80 + up], [5.4, 5.4, 4.6], leafy('#3a6a24', '#8fc04a'));
+}
+
+/** Model units in a pixel of height. */
+const UNITS = 71 / 61;
+
 export function buildBuildingModel(id: BuildingId): Model {
   const m = new Model();
-  const build = BUILDERS[id];
+  // Stations come at different heights: "monorail_station@12" is twelve pixels above the usual one
+  const [kind, px] = id.split('@');
+  if (px) {
+    station(m, Number(px) * UNITS);
+    return m;
+  }
+  const build = BUILDERS[kind];
   if (build) build(m);
   else m.box([-14, -14, 0], [14, 14, 24], plaster('#cfc6b0'));
   return m;

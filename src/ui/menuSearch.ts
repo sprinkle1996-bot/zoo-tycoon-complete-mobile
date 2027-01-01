@@ -35,7 +35,7 @@ const ALSO: readonly [RegExp, string][] = [
   [/restroom/, 'toilet bathroom washroom loo wc'],
   [/trash|compost/, 'rubbish garbage litter bin'],
   [/bench|picnic/, 'seat chair sit'],
-  [/monorail/, 'train railway station transport'],
+  [/monorail/, 'train railway station transport track rail'],
   [/gate/, 'door entrance'],
   [/glass/, 'window'],
   [/ladder/, 'dock stairs'],

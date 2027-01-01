@@ -49,6 +49,8 @@ export interface ZooSaveFile {
   mapWidth: number;
   mapHeight: number;
   entranceCenter: TileCoord;
+  /** Crater of a smoking mountain. Left out in older saves, null where there is none. */
+  volcano?: TileCoord | null;
   date: GameDate;
   economy: EconomyStats;
   scenario: ScenarioProgress;
@@ -68,6 +70,8 @@ export interface ZooSaveFile {
   animals: AnimalEntity[];
   scenery: PlacedScenery[];
   buildings: PlacedBuilding[];
+  /** The monorail's track. Older saves let it build itself. */
+  rail?: import('../world/track').SavedRailPlan;
   staff: StaffEntity[];
   litter: LitterItem[];
 }
@@ -145,6 +149,7 @@ export function serializeZoo(store: GameStore): ZooSaveFile {
     mapWidth: store.map.width,
     mapHeight: store.map.height,
     entranceCenter: { ...store.map.entranceCenter },
+    volcano: store.map.volcano && { ...store.map.volcano },
     date: { ...state.date },
     economy: {
       ...state.economy,
@@ -182,6 +187,7 @@ export function serializeZoo(store: GameStore): ZooSaveFile {
     animals: store.animals.map((a) => ({ ...a })),
     scenery: store.scenery.map((s) => ({ ...s })),
     buildings: store.buildings.map((b) => ({ ...b })),
+    rail: store.savedRail(),
     staff: store.staff.map((st) => ({ ...st })),
     litter: store.litter.map((l) => ({ ...l })),
   };

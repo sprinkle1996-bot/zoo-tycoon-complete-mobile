@@ -1,29 +1,26 @@
-import { BUILDING_CATALOG } from '../data/catalog';
 import { TERRAIN_MAP } from '../data/terrain';
 import { ELEV_STEP } from '../engine/IsoMath';
 import type { TileMap } from '../engine/TileMap';
 import type { ExhibitInfo, GuestEntity, PlacedBuilding } from '../types/entities';
 import type { TileCoord } from '../types/grid';
-import { around, doorstep, plotOf, plotTiles } from './footprints';
+import { around, doorstep, plotOf } from './footprints';
+import { beamPx, berth, BLOCKED, builtOn, DIRS, findWay, headingOf, key, lowestAt, STATION, tileCosts } from './railWays';
+import { chainsOf, levelOf, newRailPlan, type RailPlan } from './track';
+
+export { STATION } from './railWays';
 
 /**
- * The monorail. Players only place stations; the track finds its own way between them, high above paths, fences
- * and water. Two stations get a shuttle, three or more a loop.
+ * The monorail. Players place stations, and either let the track find its own way between them or build it
+ * themselves. It never goes through an enclosure. Two stations get a shuttle, three or more a loop.
  */
-export const STATION = 'monorail_station';
-/** Height of the top of the beam and of the platforms over the ground, in world pixels. */
-export const BEAM_PX = 58;
-export const PLATFORM_PX = 61;
 export const SEATS = 24;
 const TOP_SPEED = 3.6;
 const PULL = 1.5;
 const DWELL = 3.4;
 export const CARS = 3;
 export const CAR_GAP = 1.02;
-/** Steepest the track gets, in pixels for each tile. */
-const GRADE = 9;
-
-const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+/** Slope the track likes to keep to, in pixels for each tile. */
+const GRADE = 12;
 
 export interface RailPoint { x: number; y: number; /** World pixels above sea level. */ z: number; /** Distance from the start. */ s: number }
 export interface RailStop {
@@ -44,7 +41,10 @@ export interface RailLine {
   /** Ground it runs over outside the stations, and how that was when it was laid. */
   over: TileCoord[];
   lie: string;
+  /** The tiles it runs over in order, as it was planned. */
+  course: Node[];
 }
+interface Node extends TileCoord { level: number; /** Station whose platform this is, by its place in the line. */ stop?: number; middle?: boolean }
 export interface Train {
   s: number;
   v: number;
@@ -53,16 +53,6 @@ export interface Train {
   at: number | null;
   wait: number;
   riders: number;
-}
-
-const key = (x: number, y: number) => `${x},${y}`;
-
-/** The three tiles of a station the track runs over, and the way along them. */
-function berth(b: PlacedBuilding): TileCoord[] {
-  const r = plotOf(b);
-  const f = b.facing ?? 0;
-  if (f === 0 || f === 2) return [0, 1, 2].map((i) => ({ x: r.x + i, y: f === 0 ? r.y : r.y + 1 }));
-  return [0, 1, 2].map((i) => ({ x: f === 1 ? r.x : r.x + 1, y: r.y + i }));
 }
 
 /** Where people can stand on the platform. */
@@ -124,120 +114,30 @@ function roundTrip(spots: readonly TileCoord[]): number[] {
   return order;
 }
 
-/** Cheapest way for the track from one tile to another. It keeps clear of roofs, tall tanks and buildings, and of itself. */
-function findWay(map: TileMap, cost: Float32Array, from: TileCoord, heading: number, to: TileCoord, arriving: number): TileCoord[] {
-  const margin = 14;
-  const x0 = Math.max(1, Math.min(from.x, to.x) - margin);
-  const y0 = Math.max(1, Math.min(from.y, to.y) - margin);
-  const w = Math.min(map.width - 2, Math.max(from.x, to.x) + margin) - x0 + 1;
-  const h = Math.min(map.height - 2, Math.max(from.y, to.y) + margin) - y0 + 1;
-  const n = w * h * 4;
-  const best = new Float32Array(n).fill(Infinity);
-  const back = new Int32Array(n).fill(-1);
-  const heap: [number, number][] = [];
-  const push = (c: number, i: number) => {
-    heap.push([c, i]);
-    for (let k = heap.length - 1; k > 0;) {
-      const p = (k - 1) >> 1;
-      if (heap[p][0] <= heap[k][0]) break;
-      [heap[p], heap[k]] = [heap[k], heap[p]];
-      k = p;
-    }
-  };
-  const pop = (): [number, number] => {
-    const top = heap[0];
-    const last = heap.pop()!;
-    if (heap.length > 0) {
-      heap[0] = last;
-      for (let k = 0; ;) {
-        const l = k * 2 + 1;
-        const m = l + 1 < heap.length && heap[l + 1][0] < heap[l][0] ? l + 1 : l;
-        if (m >= heap.length || heap[m][0] >= heap[k][0]) break;
-        [heap[m], heap[k]] = [heap[k], heap[m]];
-        k = m;
-      }
-    }
-    return top;
-  };
-  const at = (x: number, y: number, d: number) => ((y - y0) * w + (x - x0)) * 4 + d;
-  const guess = (x: number, y: number) => Math.abs(x - to.x) + Math.abs(y - to.y);
-  const start = at(from.x, from.y, heading);
-  best[start] = 0;
-  push(guess(from.x, from.y), start);
-  let end = -1;
-  while (heap.length > 0) {
-    const [, i] = pop();
-    const d = i % 4;
-    const cell = (i - d) / 4;
-    const x = (cell % w) + x0;
-    const y = Math.floor(cell / w) + y0;
-    if (x === to.x && y === to.y && d === arriving) {
-      end = i;
-      break;
-    }
-    const sofar = best[i];
-    for (let nd = 0; nd < 4; nd++) {
-      if (nd === (d + 2) % 4) continue;
-      const nx = x + DIRS[nd][0];
-      const ny = y + DIRS[nd][1];
-      if (nx < x0 || ny < y0 || nx >= x0 + w || ny >= y0 + h) continue;
-      const c = sofar + cost[ny * map.width + nx] + (nd === d ? 0 : 1.7);
-      const j = at(nx, ny, nd);
-      if (c >= best[j]) continue;
-      best[j] = c;
-      back[j] = i;
-      push(c + guess(nx, ny), j);
-    }
-  }
-  const way: TileCoord[] = [];
-  for (let i = end; i >= 0; i = back[i]) {
-    const cell = (i - (i % 4)) / 4;
-    way.push({ x: (cell % w) + x0, y: Math.floor(cell / w) + y0 });
-  }
-  return way.reverse();
-}
-
-function tileCosts(map: TileMap, buildings: readonly PlacedBuilding[]): Float32Array {
-  const cost = new Float32Array(map.width * map.height);
-  for (const t of map.getAllTiles()) {
-    const tank = t.tankLevel > 0 ? (t.tankLevel * ELEV_STEP > BEAM_PX - 14 ? 90 : 2) : 0;
-    cost[t.y * map.width + t.x] = t.isExterior ? 400 : 1 + (t.roofPx ? 90 : 0) + tank + (t.isLocked ? 6 : 0) + (t.exhibitId ? 0.5 : 0) + (t.path ? 0.35 : 0);
-  }
-  for (const b of buildings) {
-    const cfg = BUILDING_CATALOG[b.buildingId];
-    const low = cfg?.serviceType === 'bench' || cfg?.serviceType === 'trash' || cfg?.serviceType === 'donation';
-    for (const c of plotTiles(plotOf(b))) if (map.inBounds(c.x, c.y)) cost[c.y * map.width + c.x] += b.buildingId === STATION ? 120 : low ? 0.5 : 12;
-  }
-  return cost;
-}
-
 /** Everything under the track that could be in its way. */
 function lieOf(map: TileMap, over: readonly TileCoord[], buildings: readonly PlacedBuilding[]): string {
-  const built = new Set(buildings.flatMap((b) => plotTiles(plotOf(b)).map((c) => key(c.x, c.y))));
+  const on = builtOn(buildings);
   return over
     .map((c) => {
       const t = map.getTile(c.x, c.y);
-      return t ? `${Math.max(...t.corners)}${t.roofPx ? 'r' : ''}${t.tankLevel * ELEV_STEP > BEAM_PX - 14 ? 't' : ''}${built.has(key(c.x, c.y)) ? 'b' : ''}` : '-';
+      return t ? `${Math.max(...t.corners)}${t.exhibitId ? 'x' : ''}${lowestAt(map, c.x, c.y, on)}` : '-';
     })
     .join();
 }
 
-const headingOf = (a: TileCoord, b: TileCoord) => DIRS.findIndex(([dx, dy]) => dx === Math.sign(b.x - a.x) && dy === Math.sign(b.y - a.y));
-
-export function layLine(map: TileMap, buildings: readonly PlacedBuilding[]): RailLine | null {
-  const stations = buildings.filter((b) => b.buildingId === STATION);
-  if (stations.length < 2) return null;
+/** The automatic line past these stations, or null if there is no way round what is in between. */
+function autoCourse(map: TileMap, buildings: readonly PlacedBuilding[], plan: RailPlan, stations: readonly PlacedBuilding[]): { nodes: Node[]; order: PlacedBuilding[]; loop: boolean } | null {
   const berths = stations.map(berth);
-  const middle = berths.map((b) => b[1]);
   const loop = stations.length > 2;
-  const order = loop ? roundTrip(middle) : [0, 1];
+  const order = loop ? roundTrip(berths.map((b) => b[1])) : [0, 1];
   const n = order.length;
   const run = (k: number, flip: number) => (flip ? [...berths[order[k]]].reverse() : berths[order[k]]);
   const cost = tileCosts(map, buildings);
-  /** An end that something stands right in front of is a poor way out. */
+  const costAt = (x: number, y: number) => (map.inBounds(x, y) ? cost[y * map.width + x] : BLOCKED);
+  /** An end that something stands right in front of is a poor way out, and one that is walled in is none. */
   const shut = (p: TileCoord, q: TileCoord) => {
-    const [x, y] = [q.x * 2 - p.x, q.y * 2 - p.y];
-    return !map.inBounds(x, y) || cost[y * map.width + x] > 10 ? 24 : 0;
+    if (costAt(q.x * 2 - p.x, q.y * 2 - p.y) < 10) return 0;
+    return DIRS.some(([dx, dy]) => costAt(q.x + dx, q.y + dy) < BLOCKED) ? 24 : 2000;
   };
   const link = (k: number, fa: number, fb: number): number => {
     const a = run(k, fa);
@@ -266,14 +166,11 @@ export function layLine(map: TileMap, buildings: readonly PlacedBuilding[]): Rai
     }
   }
 
-  const nodes: (TileCoord & { stop?: number })[] = [];
-  const marks: number[] = [];
+  const on = builtOn(buildings);
+  const nodes: Node[] = [];
   for (let k = 0; k < n; k++) {
     const here = run(k, flips[k]);
-    here.forEach((c, i) => {
-      if (i === 1) marks[k] = nodes.length;
-      nodes.push({ ...c, stop: k });
-    });
+    here.forEach((c, i) => nodes.push({ ...c, stop: k, middle: i === 1, level: levelOf(plan, stations[order[k]]) }));
     if (!loop && k === n - 1) break;
     const next = run((k + 1) % n, flips[(k + 1) % n]);
     const freed: [number, number][] = [];
@@ -287,30 +184,115 @@ export function layLine(map: TileMap, buildings: readonly PlacedBuilding[]): Rai
     for (const [i, c] of freed) cost[i] = c;
     if (way.length < 2) return null;
     for (const c of way.slice(1, -1)) {
-      nodes.push(c);
+      nodes.push({ ...c, level: Math.max(plan.level, lowestAt(map, c.x, c.y, on)) });
       // Later stretches rather not run on top of this one
       cost[c.y * map.width + c.x] += 30;
     }
   }
+  return { nodes, order: order.map((k) => stations[k]), loop };
+}
 
+/** Stations that track could join, as far as enclosures and the zoo's wall allow: the largest such group. */
+function withinReach(map: TileMap, buildings: readonly PlacedBuilding[], stations: readonly PlacedBuilding[]): PlacedBuilding[] {
+  const cost = tileCosts(map, buildings);
+  const { width: w, height: h } = map;
+  const part = new Int32Array(w * h);
+  let parts = 0;
+  const stack: number[] = [];
+  const members = new Map<number, Set<PlacedBuilding>>();
+  for (const s of stations) {
+    const b = berth(s);
+    for (const end of [b[0], b[2]]) {
+      for (const [dx, dy] of DIRS) {
+        const x = end.x + dx;
+        const y = end.y + dy;
+        if (!map.inBounds(x, y) || cost[y * w + x] === BLOCKED) continue;
+        const start = y * w + x;
+        if (!part[start]) {
+          part[start] = ++parts;
+          stack.push(start);
+          while (stack.length > 0) {
+            const i = stack.pop()!;
+            const ix = i % w;
+            for (const j of [ix > 0 ? i - 1 : -1, ix < w - 1 ? i + 1 : -1, i - w, i + w]) {
+              if (j < 0 || j >= w * h || part[j] || cost[j] === BLOCKED) continue;
+              part[j] = parts;
+              stack.push(j);
+            }
+          }
+        }
+        const group = members.get(part[start]) ?? new Set();
+        group.add(s);
+        members.set(part[start], group);
+      }
+    }
+  }
+  return [...members.values()].sort((a, b) => b.size - a.size).map((g) => stations.filter((s) => g.has(s)))[0] ?? [];
+}
+
+/** The track as it builds itself, past as many stations as it can reach. */
+export function autoLine(map: TileMap, buildings: readonly PlacedBuilding[], plan: RailPlan): RailLine | null {
+  const all = buildings.filter((b) => b.buildingId === STATION);
+  if (all.length < 2) return null;
+  const build = (stations: readonly PlacedBuilding[]) => {
+    const c = stations.length > 1 ? autoCourse(map, buildings, plan, stations) : null;
+    return c && makeLine(map, buildings, plan, c.nodes, c.order, c.loop);
+  };
+  const group = withinReach(map, buildings, all);
+  const line = build(group);
+  if (line || group.length < 2) return line;
+  // A station at a dead end can spoil the round trip: try without each of them, then just two
+  for (const s of group) {
+    const without = group.length > 2 && build(group.filter((o) => o !== s));
+    if (without) return without;
+  }
+  const pairs = group.flatMap((a, i) => group.slice(i + 1).map((b) => [a, b])).sort((p, q) => gapOf(q[0], q[1]) - gapOf(p[0], p[1]));
+  for (const pair of pairs.slice(0, 12)) {
+    const two = build(pair);
+    if (two) return two;
+  }
+  return null;
+}
+
+/** All hand-built track: the line that trains run on comes first, if there is one. */
+function manualLines(map: TileMap, buildings: readonly PlacedBuilding[], plan: RailPlan): { main: RailLine | null; rest: RailLine[] } {
+  const on = builtOn(buildings);
+  const chains = chainsOf(plan, buildings).sort((a, b) => b.stations.length - a.stations.length || b.tiles.length - a.tiles.length);
+  const lines = chains.map((chain) => {
+    const stop = new Map<string, { k: number; middle: boolean }>();
+    chain.stations.forEach((s, k) => berth(s).forEach((c, i) => stop.set(key(c.x, c.y), { k, middle: i === 1 })));
+    const nodes = chain.tiles.map((c): Node => {
+      const s = stop.get(key(c.x, c.y));
+      if (s) return { ...c, stop: s.k, middle: s.middle, level: levelOf(plan, chain.stations[s.k]) };
+      return { ...c, level: Math.max(plan.track.get(key(c.x, c.y))?.level ?? plan.level, lowestAt(map, c.x, c.y, on)) };
+    });
+    return makeLine(map, buildings, plan, nodes, chain.stations, chain.loop);
+  });
+  const runs = lines.length > 0 && lines[0].stops.length > 1;
+  return { main: runs ? lines[0] : null, rest: runs ? lines.slice(1) : lines };
+}
+
+/** Turns a course of tiles into smooth track. */
+function makeLine(map: TileMap, buildings: readonly PlacedBuilding[], _plan: RailPlan, nodes: Node[], stations: readonly PlacedBuilding[], loop: boolean): RailLine {
   // Level at the stations, and no steeper than a train can take in between
   const m = nodes.length;
-  const ground = nodes.map((c) => {
-    const t = map.getTile(c.x, c.y)!;
-    return Math.max(...t.corners) * ELEV_STEP;
-  });
-  const z = ground.map((g) => g + BEAM_PX);
+  const ground = nodes.map((c) => Math.max(...(map.getTile(c.x, c.y)?.corners ?? [0])) * ELEV_STEP);
+  const wish = nodes.map((c, i) => ground[i] + beamPx(c.level));
+  const z = [...wish];
   for (let round = 0; round < (loop ? 2 : 1); round++) {
     for (let i = 0; i < m; i++) if (loop || i > 0) z[i] = Math.max(z[i], z[(i - 1 + m) % m] - GRADE);
     for (let i = m - 1; i >= 0; i--) if (loop || i < m - 1) z[i] = Math.max(z[i], z[(i + 1) % m] - GRADE);
   }
-  for (let i = 0; i < m; i++) if (nodes[i].stop !== undefined) z[i] = ground[i] + BEAM_PX;
+  for (let i = 0; i < m; i++) if (nodes[i].stop !== undefined) z[i] = wish[i];
   for (let round = 0; round < 2; round++) {
-    for (let i = 0; i < m; i++) if (nodes[i].stop === undefined && (loop || i > 0)) z[i] = Math.min(z[i], z[(i - 1 + m) % m] + GRADE * 1.6);
-    for (let i = m - 1; i >= 0; i--) if (nodes[i].stop === undefined && (loop || i < m - 1)) z[i] = Math.min(z[i], z[(i + 1) % m] + GRADE * 1.6);
+    for (let i = 0; i < m; i++) if (nodes[i].stop === undefined && (loop || i > 0)) z[i] = Math.min(z[i], z[(i - 1 + m) % m] + GRADE * 1.2);
+    for (let i = m - 1; i >= 0; i--) if (nodes[i].stop === undefined && (loop || i < m - 1)) z[i] = Math.min(z[i], z[(i + 1) % m] + GRADE * 1.2);
   }
+  // Never into the ground, even beside a cliff
+  for (let i = 0; i < m; i++) if (nodes[i].stop === undefined) z[i] = Math.max(z[i], ground[i] + beamPx(1));
 
-  const line: RailLine = { points: [], length: 0, loop, stops: [], pieces: new Map(), pylons: new Map(), over: nodes.filter((c) => c.stop === undefined).map(({ x, y }) => ({ x, y })), lie: '' };
+  const on = builtOn(buildings);
+  const line: RailLine = { points: [], length: 0, loop, stops: [], pieces: new Map(), pylons: new Map(), over: nodes.filter((c) => c.stop === undefined).map(({ x, y }) => ({ x, y })), lie: '', course: nodes };
   line.lie = lieOf(map, line.over, buildings);
   const pts = line.points;
   const add = (x: number, y: number, h: number) => {
@@ -326,16 +308,18 @@ export function layLine(map: TileMap, buildings: readonly PlacedBuilding[]): Rai
     const mid = { x: c.x + 0.5, y: c.y + 0.5, z: z[i] };
     const before = loop || i > 0 ? between((i - 1 + m) % m, i) : { ...mid };
     const after = loop || i < m - 1 ? between(i, (i + 1) % m) : { ...mid };
-    // The ends of a shuttle line stick out a little
-    if (!loop && i === 0) { before.x -= (after.x - mid.x) * 1; before.y -= (after.y - mid.y) * 1; }
+    // Open ends stick out to the edge of their tile
+    if (!loop && i === 0) {
+      if (m === 1) before.x -= 0.5;
+      else { before.x -= after.x - mid.x; before.y -= after.y - mid.y; }
+    }
     if (!loop && i === m - 1) { after.x += mid.x - before.x; after.y += mid.y - before.y; }
     const first = Math.max(0, pts.length - 1);
     add(before.x, before.y, before.z);
     const straight = Math.abs(before.x + after.x - 2 * mid.x) + Math.abs(before.y + after.y - 2 * mid.y) < 1e-6;
-    if (marks.includes(i)) {
+    if (c.middle && c.stop !== undefined) {
       add(mid.x, mid.y, mid.z);
-      const k = marks.indexOf(i);
-      line.stops.push({ station: stations[order[k]], s: pts[pts.length - 1].s, door: doorOf(map, stations[order[k]]) });
+      line.stops.push({ station: stations[c.stop], s: pts[pts.length - 1].s, door: doorOf(map, stations[c.stop]) });
     } else if (straight) add(mid.x, mid.y, mid.z);
     else for (let q = 1; q < 7; q++) {
       const u = q / 7;
@@ -347,8 +331,8 @@ export function layLine(map: TileMap, buildings: readonly PlacedBuilding[]): Rai
     line.pieces.set(k, [...(line.pieces.get(k) ?? []), [first, pts.length - 1]]);
     since++;
     const t = map.getTile(c.x, c.y);
-    const open = t && !t.path && !t.roofPx && t.tankLevel === 0 && !TERRAIN_MAP[t.terrain].isWater && !buildings.some((b) => b.buildingId !== STATION && plotTiles(plotOf(b)).some((q) => q.x === c.x && q.y === c.y));
-    if (c.stop === undefined && since >= 3 && (open || since >= 6) && !t?.roofPx) {
+    const open = t && !t.path && !TERRAIN_MAP[t.terrain].isWater && !on.has(k);
+    if (c.stop === undefined && since >= 3 && (open || since >= 6)) {
       since = 0;
       line.pylons.set(k, { ...mid, s: 0 });
     }
@@ -374,41 +358,73 @@ export function pointAt(line: RailLine, s: number): RailPoint {
 }
 
 export class Monorail {
+  /** The line trains run on. */
   line: RailLine | null = null;
+  /** Hand-built track that no train can use yet. */
+  rest: RailLine[] = [];
   trains: Train[] = [];
+  /** How the player wants it built. */
+  setup: RailPlan = newRailPlan();
   private exhibitsFor: readonly ExhibitInfo[] | null = null;
   private stamp = '';
   private walked = -1;
+  private walls = 0;
+
+  /** All track there is, for drawing. */
+  get lines(): RailLine[] {
+    return this.line ? [this.line, ...this.rest] : this.rest;
+  }
 
   /** Lays the track again if stations or what is in the way have changed. */
   refresh(map: TileMap, exhibits: readonly ExhibitInfo[], buildings: readonly PlacedBuilding[], ground = this.walked): void {
+    const plan = this.setup;
     let stamp = `${map.width}`;
-    for (const b of buildings) if (b.buildingId === STATION) stamp += `|${b.id},${b.x},${b.y},${b.facing ?? 0}`;
+    let stations = 0;
+    for (const b of buildings) {
+      if (b.buildingId !== STATION) continue;
+      stations++;
+      stamp += `|${b.id},${b.x},${b.y},${b.facing ?? 0},${b.railLevel ?? ''}`;
+    }
+    stamp += `/${plan.mode},${plan.level},${plan.rev}`;
     const calm = exhibits === this.exhibitsFor && ground === this.walked;
     if (calm && stamp === this.stamp) return;
     const moved = stamp !== this.stamp;
+    const walls = exhibits.reduce((n, e) => n * 7 + e.tiles.length + (e.tiles[0]?.x ?? 0) * 3, 1) % 1e9;
+    const opened = walls !== this.walls;
+    this.walls = walls;
     this.exhibitsFor = exhibits;
     this.walked = ground;
     this.stamp = stamp;
-    if (!stamp.includes('|')) {
+    if (stations === 0 && plan.track.size === 0) {
       this.line = null;
+      this.rest = [];
       this.trains = [];
       return;
     }
     if (!moved) {
-      // The track stays where it is unless something has come in its way
-      if (!this.line) return;
-      if (this.line.lie === lieOf(map, this.line.over, buildings)) {
-        for (const s of this.line.stops) s.door = doorOf(map, s.station);
+      // The track stays where it is unless something has come in its way, or a way may have opened
+      const whole = !opened || plan.mode === 'manual' || (this.line?.stops.length ?? 0) === stations || stations < 2;
+      if (whole && this.lines.every((l) => l.lie === lieOf(map, l.over, buildings))) {
+        for (const l of this.lines) for (const s of l.stops) s.door = doorOf(map, s.station);
         return;
       }
     }
-    this.line = layLine(map, buildings);
+    const was = this.line;
+    if (plan.mode === 'manual') {
+      const { main, rest } = manualLines(map, buildings, plan);
+      this.line = main;
+      this.rest = rest;
+    } else {
+      this.line = autoLine(map, buildings, plan);
+      this.rest = [];
+    }
     const { line } = this;
     if (!line) {
       this.trains = [];
       return;
     }
+    // Trains run on where the line they are on hasn't changed its course
+    if (was && was.loop === line.loop && was.length === line.length && was.stops.map((s) => s.station.id).join() === line.stops.map((s) => s.station.id).join()) return;
     const count = line.loop ? Math.max(1, Math.min(line.stops.length, 5, Math.round(line.length / 42))) : 1;
     this.trains = Array.from({ length: count }, (_, i) => {
       const at = Math.floor((i * line.stops.length) / count);
@@ -481,7 +497,7 @@ export class Monorail {
         }
         t.wait -= dt;
         if (t.wait <= 0 && !this.blocked(i)) {
-          if (!line.loop) t.dir = t.at === 0 ? 1 : -1;
+          if (!line.loop && (t.at === 0 || t.at === n - 1)) t.dir = t.at === 0 ? 1 : -1;
           t.at = null;
         }
       }

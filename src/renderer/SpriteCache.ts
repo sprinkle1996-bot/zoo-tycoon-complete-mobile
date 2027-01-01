@@ -1,3 +1,4 @@
+import { glowOf } from '../render/Motion';
 import { GROUND_SURFACES, PATH_SURFACES, surfaceCanvas, surfacePixels, type Surface, type SurfaceTile } from '../render/groundPatterns';
 import { drawAviaryWall } from '../render/AviaryArt';
 import { PERIOD, renderGroundTile } from '../render/groundTexture';
@@ -170,6 +171,15 @@ export class SpriteCache {
       this.groundTiles.set(key, tile);
     }
     return tile;
+  }
+
+  private glows = new Map<HTMLCanvasElement, HTMLCanvasElement>();
+  /** The glowing cracks in a tile of volcanic ash. */
+  getGlow(viewX: number, viewY: number): HTMLCanvasElement {
+    const tile = this.getGroundTile('volcanic_ash', viewX, viewY);
+    let glow = this.glows.get(tile);
+    if (!glow) this.glows.set(tile, (glow = glowOf(tile)));
+    return glow;
   }
 
   private canvasToCachedUrl(key: string, canvas: HTMLCanvasElement | undefined): string {

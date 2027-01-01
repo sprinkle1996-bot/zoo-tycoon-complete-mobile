@@ -1,12 +1,14 @@
 import type { BiomeId } from '../data/biomes';
-import { MAP_LAYOUT_BY_ID, naturalScenery } from '../world/mapLayouts';
+import { findCrater, MAP_LAYOUT_BY_ID, naturalScenery } from '../world/mapLayouts';
 import { covers, doorstep, plotOf, plotSize, plotTiles, type PlotRect, sceneryCovers, sceneryPlot, scenerySize } from '../world/footprints';
 import { careCost, exhibitGoals, HABITATS, mainSpecies, speciesName } from '../world/exhibitCare';
 import { planLandscape, type LandscapePlan } from '../world/landscaper';
 import type { ShowKind } from '../world/marineShows';
 import { isAviaryFence } from '../world/aviary';
 import { ground } from '../world/flight';
-import type { Monorail } from '../world/monorail';
+import { type Monorail, STATION } from '../world/monorail';
+import { MAX_STATION, MIN_STATION } from '../world/railWays';
+import { adopt, bendTrack, layTo, levelOf, newRailPlan, openEnds, packPlan, type RailPlan, removeTrack, type SavedRailPlan, settleTrack, shiftTrack, tidyTrack, unpackPlan } from '../world/track';
 import { DAYS_PER_SECOND, FIRST_BIRTH_GRANTS, laysEggs } from '../world/breeding';
 import { herdsIn, offerFor, priceFor, saleOf, staysBecause } from '../world/trade';
 import { expandExhibit, planAllRound, planSide, sideOf, type ExpandPlan } from '../world/expandExhibit';
@@ -138,6 +140,7 @@ interface UndoStep {
   tiles: MapSnapshot;
   scenery: PlacedScenery[];
   buildings: PlacedBuilding[];
+  rail: SavedRailPlan;
   /** Money to hand back; negative when the change paid a refund. */
   cost: number;
 }
@@ -538,6 +541,7 @@ export class GameStore {
   private lastBuildingTap: TileCoord | null = null;
   /** The exhibit item put down last with the tool in hand, or the one being moved. */
   private itemInHand: string | null = null;
+  private railPlan: RailPlan = newRailPlan();
   private undoSteps: UndoStep[] = [];
   /** Undo step shared by the current drag. */
   private stroke: UndoStep | null = null;
@@ -874,6 +878,8 @@ export class GameStore {
     this.staff = [];
     this.scenery = [];
     this.buildings = [];
+    this.railPlan = newRailPlan();
+    this.railTold = '';
     this.litter = [];
     this.floatingFeedback = [];
     this.sim = new SimulationEngine();
@@ -911,6 +917,8 @@ export class GameStore {
     this.staff = [];
     this.scenery = [];
     this.buildings = [];
+    this.railPlan = newRailPlan();
+    this.railTold = '';
     this.litter = [];
     this.floatingFeedback = [];
     this.sim = new SimulationEngine();
@@ -967,6 +975,7 @@ export class GameStore {
       save.tiles,
       Boolean(save.slopes),
     );
+    this.map.volcano = save.volcano === undefined ? findCrater(this.map) : save.volcano;
     this.animals = save.animals.map((a, idx) => ({
       ...a,
       sex: a.sex ?? (idx % 2 === 0 ? 'M' : 'F'),
@@ -982,6 +991,8 @@ export class GameStore {
       itemPrice: b.itemPrice ?? BUILDING_CATALOG[b.buildingId]?.pricePerUse ?? 0,
       monthlyRevenue: b.monthlyRevenue ?? 0,
     }));
+    this.railPlan = unpackPlan(save.rail, this.railPlan.rev + 1);
+    this.railTold = '';
     this.staff = save.staff.map((st) => {
       const assignedList = Array.isArray(st.assignedExhibitIds)
         ? [...st.assignedExhibitIds]
@@ -1271,6 +1282,10 @@ export class GameStore {
       this.exhibits,
     );
     this.exhibitsDirty = false;
+    if (this.railPlan.mode === 'manual') {
+      const gone = tidyTrack(this.map, this.railPlan, this.buildings);
+      if (gone > 0) this.notify(`${gone} tile${gone === 1 ? '' : 's'} of monorail track had to go, because enclosures can't have track through them. Lay it again around them.`, 'warning');
+    } else if (this.state?.appView === 'PLAYING') this.reportRail();
     this.refreshMetricsAndObjectives();
   }
 
@@ -1324,8 +1339,168 @@ export class GameStore {
   /** Time since the last fixed step, in simulation seconds, for movement that has to look smooth. */
   /** The monorail as it runs now. Track shows as soon as the second station is down, also while the game is paused. */
   rail(): Monorail {
+    this.sim.rail.setup = this.railPlan;
     this.sim.rail.refresh(this.map, this.exhibits, this.buildings);
     return this.sim.rail;
+  }
+
+  /** Lets the track build itself, or hands it to the player as it stands. */
+  setRailMode(mode: RailPlan['mode']): void {
+    const plan = this.railPlan;
+    if (plan.mode === mode) return;
+    this.undoable(this.takeSnapshot(), () => {
+      const line = this.rail().line;
+      plan.mode = mode;
+      if (mode === 'manual') {
+        if (line) adopt(plan, this.buildings, line.course, line.loop);
+        else plan.track.clear();
+      } else {
+        plan.track.clear();
+        if (this.state.activeTool.kind === 'track') this.state.activeTool = { kind: 'pan' };
+      }
+      plan.rev++;
+      this.state.hasUnsavedChanges = true;
+      this.reportRail();
+      this.emit();
+      return true;
+    });
+  }
+
+  /** Height of the automatic track, and of every station that has none of its own. */
+  setRailLevel(level: number): void {
+    const plan = this.railPlan;
+    const to = Math.max(MIN_STATION, Math.min(MAX_STATION, level));
+    if (to === plan.level) return;
+    this.undoable(this.takeSnapshot(), () => {
+      plan.level = to;
+      // In automatic mode everything goes along
+      if (plan.mode === 'auto') for (const b of this.buildings) b.railLevel = undefined;
+      for (const b of this.buildings) if (b.buildingId === STATION && b.railLevel === undefined) settleTrack(plan, this.buildings, b);
+      plan.rev++;
+      this.state.hasUnsavedChanges = true;
+      this.emit();
+      return true;
+    });
+  }
+
+  savedRail(): SavedRailPlan {
+    return packPlan(this.railPlan);
+  }
+
+  get railSetup(): Readonly<RailPlan> {
+    return this.railPlan;
+  }
+
+  stationLevel(b: PlacedBuilding): number {
+    return levelOf(this.railPlan, b);
+  }
+
+  setStationLevel(id: string, level: number): void {
+    const b = this.buildings.find((x) => x.id === id && x.buildingId === STATION);
+    const to = Math.max(MIN_STATION, Math.min(MAX_STATION, level));
+    if (!b || to === this.stationLevel(b)) return;
+    this.undoable(this.takeSnapshot(), () => {
+      b.railLevel = to;
+      settleTrack(this.railPlan, this.buildings, b);
+      this.state.hasUnsavedChanges = true;
+      this.emit();
+      return true;
+    });
+  }
+
+  clearTrack(): void {
+    if (this.railPlan.track.size === 0) return;
+    this.undoable(this.takeSnapshot(), () => {
+      this.railPlan.track.clear();
+      this.railPlan.rev++;
+      this.dropRailCursor();
+      this.state.hasUnsavedChanges = true;
+      this.notify('All track cleared. Undo brings it back.', 'info');
+      this.emit();
+      return true;
+    });
+  }
+
+  /** Places where hand-built track can go on. */
+  trackEnds(): ReturnType<typeof openEnds> {
+    return this.railPlan.mode === 'manual' ? openEnds(this.railPlan, this.buildings) : [];
+  }
+
+  dropRailCursor(): void {
+    const tool = this.state.activeTool;
+    if (tool.kind === 'track' && tool.from) this.state.activeTool = { ...tool, from: null };
+  }
+
+  /** Says so if stations are left off the line, once for each way things stand. */
+  private railTold = '';
+  private reportRail(): void {
+    const stations = this.buildings.filter((b) => b.buildingId === STATION).length;
+    const on = this.rail().line?.stops.length ?? 0;
+    const now = this.railPlan.mode === 'auto' && stations > 1 && on < stations ? `${stations}/${on}` : '';
+    if (now !== this.railTold && now) {
+      const text = on === 0
+        ? 'The monorail has no way between your stations without going through enclosures. Leave a gap, or move a station.'
+        : `${stations - on} monorail station${stations - on === 1 ? '' : 's'} can't be reached without going through enclosures.`;
+      this.pushMessage(text, 'info');
+      this.notify(text, 'warning');
+    }
+    this.railTold = now;
+  }
+
+  /** A finger that slides along says the same thing only once in a while. */
+  private trackWarned = { text: '', at: 0 };
+  private warnTrack(text: string): void {
+    const now = performance.now();
+    if (text === this.trackWarned.text && now - this.trackWarned.at < 2500) return;
+    this.trackWarned = { text, at: now };
+    this.notify(text, 'warning');
+  }
+
+  private applyTrack(coord: TileCoord): boolean {
+    const tool = this.state.activeTool;
+    if (tool.kind !== 'track') return false;
+    const plan = this.railPlan;
+    if (tool.job === 'lay') {
+      const before = this.rail().line?.stops.length ?? 0;
+      const looped = this.rail().line?.loop ?? false;
+      const res = layTo(this.map, this.buildings, plan, tool.from, coord);
+      this.state.activeTool = { ...tool, from: res.from };
+      if (res.problem) this.warnTrack(res.problem);
+      if (res.changed) {
+        this.state.hasUnsavedChanges = true;
+        const after = this.rail().line?.stops.length ?? 0;
+        if (after > before || (this.rail().line?.loop && !looped)) {
+          this.notify(this.rail().line!.loop ? 'The loop is closed. Trains go all the way round.' : `${after} stations connected. The train is running.`, 'success');
+          this.emitSfx('victory');
+        }
+      }
+      this.emit();
+      return res.changed;
+    }
+    let changed = false;
+    if (tool.job === 'remove') changed = removeTrack(plan, [coord]);
+    else {
+      const by = tool.job === 'up' ? 1 : -1;
+      const station = this.buildings.find((b) => b.buildingId === STATION && covers(b, coord.x, coord.y));
+      if (station) {
+        const to = this.stationLevel(station) + by;
+        if (to < MIN_STATION || to > MAX_STATION) this.notify(by > 0 ? 'The station is as high as it goes.' : 'The station is as low as it goes.', 'warning');
+        else {
+          station.railLevel = to;
+          settleTrack(plan, this.buildings, station);
+          changed = true;
+        }
+      } else {
+        const res = bendTrack(this.map, plan, this.buildings, coord, by);
+        if (res.problem) this.warnTrack(res.problem);
+        changed = res.changed;
+      }
+    }
+    if (changed) {
+      this.state.hasUnsavedChanges = true;
+      this.emit();
+    }
+    return changed;
   }
 
   sinceLastStep(): number {
@@ -1397,6 +1572,7 @@ export class GameStore {
       if (s.entry) for (const p of [s.entry.ladder.foot, s.entry.ladder.rung, s.entry.ladder.dock]) move(p);
     }
     for (const list of [this.scenery, this.buildings, this.litter, this.floatingFeedback]) for (const p of list) move(p);
+    shiftTrack(this.railPlan, dx, dy);
     // Exhibits are found again by where they were: names, care and shows carry over
     this.exhibits = this.exhibits.map((e) => {
       const tiles = e.tiles.map((c) => ({ x: c.x + dx, y: c.y + dy }));
@@ -1524,6 +1700,7 @@ export class GameStore {
     const date = this.state.date;
     const dateLabel = `Y${date.year}·M${date.month}·D${date.day}`;
 
+    this.sim.rail.setup = this.railPlan;
     this.sim.step(
       simDt,
       this.map,
@@ -3160,6 +3337,7 @@ export class GameStore {
       if (this.buildings.some((b) => covers(b, c.x, c.y)) || this.scenery.some((s) => sceneryCovers(s, c.x, c.y))) {
         return plot.w * plot.h > 1 ? 'Something is in the way.' : 'Tile is already occupied.';
       }
+      if (!onPath && this.railPlan.track.has(`${c.x},${c.y}`)) return 'The monorail track runs here.';
       if (TERRAIN_MAP[t.terrain].isWater) return 'Place on dry land.';
       if (t.path && !onPath) return 'Place beside paths rather than on top.';
       // A fence may not run through the middle
@@ -3439,6 +3617,7 @@ export class GameStore {
       tiles: this.map.snapshot(this.undoSteps[this.undoSteps.length - 1]?.tiles),
       scenery: this.scenery.map((s) => ({ ...s })),
       buildings: this.buildings.map((b) => ({ ...b })),
+      rail: packPlan(this.railPlan),
       cost: 0,
     };
   }
@@ -3474,6 +3653,8 @@ export class GameStore {
       this.map.restore(snap.tiles);
       this.scenery = snap.scenery.map((x) => ({ ...x }));
       this.buildings = snap.buildings.map((x) => ({ ...x }));
+      this.railPlan = unpackPlan(snap.rail, this.railPlan.rev + 1);
+      this.dropRailCursor();
       this.recomputeExhibits();
     };
     this.state.pendingPlacement = null;
@@ -4862,7 +5043,7 @@ export class GameStore {
       }
     }
 
-    let didRemoveEntity = false;
+    let didRemoveEntity = this.railPlan.mode === 'manual' && removeTrack(this.railPlan, coords);
     let refund = 0;
     for (const c of coords) {
       const tile = this.map.getTile(c.x, c.y);
@@ -4983,6 +5164,8 @@ export class GameStore {
       }
       return res.changed;
     }
+
+    if (tool.kind === 'track') return this.applyTrack(coord);
 
     if (tool.kind === 'bulldoze') {
       return this.executeBulldozeAt(coord, tool.brushSize, false);

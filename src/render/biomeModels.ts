@@ -1,3 +1,4 @@
+import { posing } from './posing';
 import type { SceneryId } from '../types/entities';
 import { flat, mix, Model, noise3, rgb, type Paint, type Vec3 } from './model3d';
 import { bark, boulders, canopy, crags, den, fronds, leaves, logY, planks, setDetail, shingles, stone, straw } from './sceneryParts';
@@ -629,7 +630,7 @@ export function drawBiomeItem(id: SceneryId, m: Model, r: () => number): Model {
       return m;
     case 'hot_spring':
       pool(m, r, 42, 42, flat('#c98a4a'), (x, y) => { const d = Math.hypot(x, y) + noise3(x * 0.2, y * 0.2, 1) * 8; return d > 33 ? rgb('#f0a23c') : d > 27 ? rgb('#f4dc6a') : mix(rgb('#3fb8b4'), rgb('#9cecdc'), noise3(x * 0.2, y * 0.2, 2)); }, stone('#a08a78'), 7);
-      for (const [x, y, z, s] of [[-6, 6, 15, 6], [8, -8, 22, 5], [-2, 0, 32, 7], [5, 7, 43, 6]] as const) m.ball([x, y, z], [s, s, s * 0.6], flat('#eef4f4'));
+      if (posing.still) for (const [x, y, z, s] of [[-6, 6, 15, 6], [8, -8, 22, 5], [-2, 0, 32, 7], [5, 7, 43, 6]] as const) m.ball([x, y, z], [s, s, s * 0.6], flat('#eef4f4'));
       return m;
     case 'feed_barn': {
       const wall = planks('#c9a25f', '#8f6c38', 6);
@@ -647,7 +648,7 @@ export function drawBiomeItem(id: SceneryId, m: Model, r: () => number): Model {
       const pipe = flat('#5f9ab8');
       for (const x of [-9, 9]) m.tube([[x, -38, 0], [x, -38, 46], [x, -22, 62], [x, 0, 67], [x, 22, 62], [x, 38, 46], [x, 38, 0]], [2.2, 2.2, 2.2, 2.2, 2.2, 2.2, 2.2], pipe);
       for (const y of [-38, -22, 0, 22, 38]) m.limb([-9, y, y === 0 ? 67 : Math.abs(y) === 22 ? 62 : 46], [9, y, y === 0 ? 67 : Math.abs(y) === 22 ? 62 : 46], 1.4, 1.4, pipe);
-      for (let i = 0; i < 90; i++) m.ball([(r() - 0.5) * 26, (r() - 0.5) * 64, 8 + r() * 50], 0.8 + r() * 0.7, flat(i % 2 ? '#dff4fc' : '#ffffff'));
+      if (posing.still) for (let i = 0; i < 90; i++) m.ball([(r() - 0.5) * 26, (r() - 0.5) * 64, 8 + r() * 50], 0.8 + r() * 0.7, flat(i % 2 ? '#dff4fc' : '#ffffff'));
       m.ball([0, 0, 0], [18, 34, 1.6], water('#6fb8d4', '#c4ecf8'));
       return m;
     }
@@ -668,7 +669,7 @@ export function drawBiomeItem(id: SceneryId, m: Model, r: () => number): Model {
       const steel = flat('#8f9aa0');
       for (const [x, y] of [[-11, -11], [-11, 11], [9, -11], [9, 11]] as const) m.limb([x, y, 0], [-1 + x * 0.12, y * 0.12, 84], 1.3, 1, steel);
       for (const z of [20, 42, 62]) { const k = 1 - (z / 84) * 0.88; m.limb([9 * k, -11 * k, z], [9 * k, 11 * k, z], 0.8, 0.8, steel); m.limb([-11 * k, 11 * k, z], [9 * k, 11 * k, z], 0.8, 0.8, steel); }
-      for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU; for (let k = 5; k < 21; k += 1.6) m.ball([4, Math.cos(a) * k, 88 + Math.sin(a) * k], [0.9, 1.1 + k * 0.1, 1.1 + k * 0.1], flat(i % 2 ? '#dfe6ea' : '#b9c3ca')); }
+      if (posing.still) for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU; for (let k = 5; k < 21; k += 1.6) m.ball([4, Math.cos(a) * k, 88 + Math.sin(a) * k], [0.9, 1.1 + k * 0.1, 1.1 + k * 0.1], flat(i % 2 ? '#dfe6ea' : '#b9c3ca')); }
       m.ball([5, 0, 88], 2.6, flat('#c8453a'));
       m.limb([0, 0, 88], [-20, 0, 89], 1, 0.9, steel);
       m.box([-28, -0.8, 83], [-18, 0.8, 97], flat('#c8453a'));

@@ -282,12 +282,12 @@ export class ModelSprites {
 
   buildingPicture(id: BuildingId): string {
     const [w, d] = footprintOf(id);
-    return this.picture(`tb|${id}`, () => ({ kind: 'building', id, heading: FRONT.s, scale: 1 / Math.max(1, (w + d) / 2.6) }));
+    return this.picture(`tb|${id}`, () => ({ kind: 'building', still: true, id, heading: FRONT.s, scale: 1 / Math.max(1, (w + d) / 2.6) }));
   }
 
   sceneryPicture(id: SceneryId): string {
     const [w, d] = sceneryFootprint(id);
-    return this.picture(`ts|${id}`, () => ({ kind: 'scenery', id, heading: FRONT.s, scale: 0.72 / Math.max(1, (w + d) / 2.6) }));
+    return this.picture(`ts|${id}`, () => ({ kind: 'scenery', still: true, id, heading: FRONT.s, scale: 0.72 / Math.max(1, (w + d) / 2.6) }));
   }
 
   /** Draws with the sprite's ground point at (x, y). */

@@ -1,3 +1,4 @@
+import { posing } from './posing';
 import { SCENERY_CATALOG } from '../data/catalog';
 import type { SceneryId } from '../types/entities';
 import { FLOATING } from '../data/marineMania/reefScenery';
@@ -65,6 +66,9 @@ export function sceneryFootprint(id: SceneryId): readonly [number, number] {
 
 /** These ride on the water, part of them under it. */
 const AFLOAT = FLOATING;
+
+/** How much bigger an item is than the model it is made from. */
+export const sceneryScale = (id: SceneryId): number => (SIZES[id] ?? BIOME_SIZES[id] ?? [id, 1])[1];
 
 export function buildSceneryModel(id: SceneryId): Model {
   const [source, k, paintToo] = SIZES[id] ?? BIOME_SIZES[id] ?? [id, 1];
@@ -518,7 +522,7 @@ function drawScenery(id: SceneryId, m: Model, r: () => number): Model {
       for (let i = 0; i < 11; i++) { const a = (i / 11) * 6.283; m.ball([Math.cos(a) * 14, Math.sin(a) * 14, 44], [6, 6, 5 + r() * 3], p); }
       m.ball([0, 0, 43], [12, 12, 4], (x, y) => mix(rgb('#ffd24a'), rgb('#e8541e'), noise3(x * 0.4, y * 0.4, 1)));
       m.tube([[13, 4, 42], [26, 8, 22], [38, 10, 2]], [3, 2.8, 4], flat('#f08a2c'));
-      for (const [x, y, z, s] of [[-2, 2, 58, 7], [-7, 6, 70, 9], [-13, 9, 85, 11]] as const) m.ball([x, y, z], [s, s, s * 0.7], flat('#c9c4c0'));
+      if (posing.still) for (const [x, y, z, s] of [[-2, 2, 58, 7], [-7, 6, 70, 9], [-13, 9, 85, 11]] as const) m.ball([x, y, z], [s, s, s * 0.7], flat('#c9c4c0'));
       return m;
     }
     case 'canyon_arch': {

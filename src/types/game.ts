@@ -121,6 +121,9 @@ export interface TopBannerMessage {
   createdAt: number;
 }
 
+/** What a tap does to hand-built monorail track. */
+export type TrackJob = 'lay' | 'up' | 'down' | 'remove';
+
 export type ActiveTool =
   | { kind: 'pan' }
   | { kind: 'terrain'; terrain: TerrainType; brushSize: BrushSize }
@@ -131,6 +134,7 @@ export type ActiveTool =
   | { kind: 'scenery'; sceneryId: SceneryId; /** Item being moved, rather than a new one. */ moveId?: string }
   | { kind: 'building'; buildingId: BuildingId }
   | { kind: 'staff'; role: StaffRole }
+  | { kind: 'track'; job: TrackJob; /** Where the next stretch of track goes on from. */ from: TileCoord | null }
   | { kind: 'bulldoze'; brushSize: BrushSize }
   | { kind: 'relocate_animal'; animalId: string }
   | { kind: 'relocate_staff'; staffId: string }

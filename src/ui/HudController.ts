@@ -1,6 +1,7 @@
 import { AVIARY_SCENERY } from '../data/base/aviaryItems';
 import { suitsKind } from '../engine/Simulation';
 import { STATION } from '../world/monorail';
+import { MAX_STATION, MIN_STATION } from '../world/railWays';
 import {
   fenceHeightInfo,
   fenceHeightPx,
@@ -58,6 +59,7 @@ import type {
   ProgramCategoryId,
   ProgramGroup,
   ResearchFundingLevel,
+  TrackJob,
 } from '../types/game';
 import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS, ZOOKEEPER_PORTRAIT_SVG } from './ClassicIcons';
 import { BIOMES, biomeOfAnimal, biomesOf, type BiomeId } from '../data/biomes';
@@ -1550,6 +1552,41 @@ export class HudController {
     });
   }
 
+  /** The track builder's own bar. */
+  private renderTrackPill(tool: Extract<GameState['activeTool'], { kind: 'track' }>): string {
+    const jobs = [
+      { id: 'lay', label: 'Lay', icon: ICONS.edit },
+      { id: 'up', label: 'Raise', icon: ICONS.raise },
+      { id: 'down', label: 'Lower', icon: ICONS.lower },
+      { id: 'remove', label: 'Remove', icon: ICONS.close },
+    ] as const;
+    const stations = this.store.buildings.filter((b) => b.buildingId === STATION).length;
+    const hint =
+      tool.job === 'lay'
+        ? tool.from
+          ? 'Tap where the track should go, or the next station. You can also drag from the arrow.'
+          : stations === 0
+            ? 'Place a station first.'
+            : 'Tap a station or a glowing end to start from.'
+        : tool.job === 'remove'
+          ? 'Tap or drag along track to take it away.'
+          : `Tap or drag along track or a station to ${tool.job === 'up' ? 'raise' : 'lower'} it. Slopes form by themselves.`;
+    return `
+      <div class="zt-active-pill-wrap">
+        <div class="zt-active-pill zt-track-pill" id="track-pill">
+          <div class="zt-care-seg" role="group" aria-label="Track tools">
+            ${jobs.map((j) => `<button type="button" id="track-${j.id}" class="zt-seg-btn ${tool.job === j.id ? 'active' : ''}" data-action="track-job" data-job="${j.id}">${j.icon}<span>${j.label}</span></button>`).join('')}
+          </div>
+          <div class="zt-track-foot">
+            <span id="track-hint">${hint}</span>
+            ${tool.from ? '<button type="button" id="btn-track-restart" class="zt-seg-btn" data-action="track-restart">Start elsewhere</button>' : ''}
+            <button type="button" id="btn-tool-done" class="zt-done-btn" data-action="set-pan"><span>Done</span></button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   private renderActiveToolOrConfirmPill(state: GameState): string {
     if (state.pendingPlacement) {
       const p = state.pendingPlacement;
@@ -1598,6 +1635,7 @@ export class HudController {
 
     const tool = state.activeTool;
     if (tool.kind === 'pan') return '';
+    if (tool.kind === 'track') return this.renderTrackPill(tool);
 
     let label = '';
     let hint = '';
@@ -2415,7 +2453,7 @@ export class HudController {
             <button type="button" class="zt-inspector-close" data-action="close-inspector" aria-label="Close Inspector">${ICONS.close}</button>
           </div>
           <div class="zt-sheet-body">
-            ${b.buildingId === STATION ? `<div class="zt-inspector-tip" id="rail-note">${this.railNote()} ${this.store.guests.filter((g) => g.rail?.at === b.id && g.rail.train === undefined).length} waiting here now.</div>` : ''}
+            ${b.buildingId === STATION ? this.renderStationPanel(b) : ''}
             ${
               isCommercial
                 ? `
@@ -2534,15 +2572,64 @@ export class HudController {
     `;
   }
 
-  /** How the line stands, in a sentence. */
+  /** How the line stands, in a sentence or two. */
   private railNote(): string {
     const { line, trains } = this.store.rail();
+    const manual = this.store.railSetup.mode === 'manual';
     const stations = this.store.buildings.filter((b) => b.buildingId === STATION).length;
-    if (stations === 0) return 'Place two or more stations beside your paths, far apart. The track between them builds itself.';
-    if (stations === 1) return 'One station stands. Place another far away, and the track and train appear.';
-    if (!line) return 'There is no room for a track between your stations. Try moving one.';
+    if (stations === 0) return `Place two or more stations beside your paths, far apart. ${manual ? 'Then join them with track.' : 'The track between them builds itself, and keeps out of enclosures.'}`;
+    if (stations === 1) return `One station stands. Place another far away, ${manual ? 'and join them with track.' : 'and the track and train appear.'}`;
+    if (!line) return manual ? 'No two stations are joined yet. Tap Edit track, then a station, then the next one.' : 'There is no way between your stations without going through enclosures. Leave a gap, move a station, or build the track yourself.';
+    const off = stations - line.stops.length;
     const cut = line.stops.filter((s) => !s.door).length;
-    return `${stations} stations on ${Math.round(line.length)} tiles of track, with ${trains.length} train${trains.length === 1 ? '' : 's'}${line.loop ? ' going round' : ' going back and forth'}.${cut > 0 ? ` ${cut} station${cut === 1 ? ' has' : 's have'} no path beside ${cut === 1 ? 'it' : 'them'}, so nobody can get on there.` : ''}`;
+    return `${line.stops.length} stations on ${Math.round(line.length)} tiles of track, with ${trains.length} train${trains.length === 1 ? '' : 's'}${line.loop ? ' going round' : ' going back and forth'}.${off > 0 ? ` ${off} ${off === 1 ? 'station is' : 'stations are'} ${manual ? 'not joined to it yet' : 'out of reach behind enclosures'}.` : ''}${cut > 0 ? ` ${cut} station${cut === 1 ? ' has' : 's have'} no path beside ${cut === 1 ? 'it' : 'them'}, so nobody can get on there.` : ''}`;
+  }
+
+  /** Who builds the track, and how high it is. */
+  private renderRailSetup(): string {
+    const plan = this.store.railSetup;
+    const manual = plan.mode === 'manual';
+    return `
+      <div class="zt-rail-setup" id="rail-setup">
+        <div class="zt-care-seg" role="group" aria-label="Who builds the track">
+          <button type="button" id="rail-auto" class="zt-seg-btn ${manual ? '' : 'active'}" data-action="rail-mode" data-mode="auto">Automatic track</button>
+          <button type="button" id="rail-manual" class="zt-seg-btn ${manual ? 'active' : ''}" data-action="rail-mode" data-mode="manual">Build it myself</button>
+        </div>
+        ${
+          manual
+            ? `<div class="zt-rail-row">
+                <button type="button" id="btn-edit-track" class="zt-action-btn" data-action="edit-track">Edit track</button>
+                <button type="button" id="btn-clear-track" class="zt-action-btn secondary" data-action="clear-track" ${plan.track.size ? '' : 'disabled'}>Clear all track</button>
+              </div>`
+            : this.renderStepperRow({
+                idPrefix: 'rail-level',
+                caption: 'Track height',
+                value: `${plan.level}`,
+                note: 'Stations go up and down with it',
+                down: plan.level > MIN_STATION ? `data-action="rail-level" data-level="${plan.level - 1}"` : null,
+                up: plan.level < MAX_STATION ? `data-action="rail-level" data-level="${plan.level + 1}"` : null,
+              })
+        }
+        <p class="zt-care-note">${this.railNote()}</p>
+      </div>
+    `;
+  }
+
+  private renderStationPanel(b: (typeof this.store.buildings)[number]): string {
+    const level = this.store.stationLevel(b);
+    const waiting = this.store.guests.filter((g) => g.rail?.at === b.id && g.rail.train === undefined).length;
+    return `
+      <div class="zt-inspector-tip" id="rail-note">${this.railNote()} ${waiting} waiting here now.</div>
+      ${this.renderStepperRow({
+        idPrefix: 'station-level',
+        caption: 'Station height',
+        value: `${level}`,
+        note: 'The track beside it slopes to match',
+        down: level > MIN_STATION ? `data-action="station-level" data-id="${b.id}" data-level="${level - 1}"` : null,
+        up: level < MAX_STATION ? `data-action="station-level" data-id="${b.id}" data-level="${level + 1}"` : null,
+      })}
+      <div class="zt-inspector-actions"><button type="button" id="btn-rail-options" class="zt-action-btn secondary" data-action="rail-options">Track options</button></div>
+    `;
   }
 
   private renderBottomDock(state: GameState): string {
@@ -2996,7 +3083,7 @@ export class HudController {
             </div>
             ${this.drawerButtons()}
           </div>
-          ${tab === 'transport' ? `<p class="zt-biome-note">${this.railNote()}</p>` : ''}
+          ${tab === 'transport' ? this.renderRailSetup() : ''}
           <div class="zt-palette-strip" role="listbox" aria-label="Guest Buildings">
             ${buildingList.map((b) => this.buildingCard(state, b)).join('')}
           </div>
@@ -4443,6 +4530,34 @@ export class HudController {
         break;
       case 'recapture-animal':
         this.store.recaptureAnimal(target.dataset.id!);
+        break;
+      case 'rail-mode':
+        this.store.setRailMode(target.dataset.mode === 'manual' ? 'manual' : 'auto');
+        break;
+      case 'rail-level':
+        this.store.setRailLevel(Number(target.dataset.level));
+        break;
+      case 'station-level':
+        this.store.setStationLevel(target.dataset.id!, Number(target.dataset.level));
+        break;
+      case 'rail-options':
+        this.searchDock = null;
+        this.store.setInspector(null);
+        if (this.store.getState().activeDock !== 'buildings') this.store.setActiveDock('buildings');
+        this.store.setBuildingTab('transport');
+        break;
+      case 'edit-track':
+        this.store.setActiveDock(null);
+        this.store.setActiveTool({ kind: 'track', job: 'lay', from: null });
+        break;
+      case 'clear-track':
+        this.store.clearTrack();
+        break;
+      case 'track-job':
+        this.store.setActiveTool({ kind: 'track', job: target.dataset.job as TrackJob, from: null });
+        break;
+      case 'track-restart':
+        this.store.setActiveTool({ kind: 'track', job: 'lay', from: null });
         break;
       case 'pick-for-sale': {
         const ex = this.store.exhibits.find((e) => e.id === target.dataset.exhibit);

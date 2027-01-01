@@ -2,6 +2,7 @@ import { ELEV_STEP, type Point2D } from '../engine/IsoMath';
 import type { TileMap } from '../engine/TileMap';
 import { plotOf, plotTiles } from '../world/footprints';
 import { CAR_GAP, CARS, type Monorail, pointAt, type RailLine, SEATS } from '../world/monorail';
+import { beamPx } from '../world/railWays';
 
 type Project = (mx: number, my: number, height: number) => Point2D;
 
@@ -32,14 +33,14 @@ interface Car { x: number; y: number; z: number; dx: number; dy: number; rise: n
 
 /** Draws the track and trains, tile by tile, so that trees in front of them stay in front. */
 export class RailArt {
-  private line: RailLine | null = null;
+  private lines: readonly RailLine[] = [];
   private items = new Map<string, { depth: number; draw: (ctx: CanvasRenderingContext2D) => void }[]>();
   /** Track on the near side of a station, which has to wait until the whole building is in. */
   private deferred = new Set<string>();
   private project: Project = () => ({ x: 0, y: 0 });
 
   prepare(map: TileMap, rail: Monorail, project: Project, ahead: number, people: readonly Bystander[]): void {
-    this.line = rail.line;
+    this.lines = rail.lines;
     this.project = project;
     this.items.clear();
     this.deferred.clear();
@@ -51,19 +52,19 @@ export class RailArt {
     };
     // At a station everything waits for its last tile, so that the building is in behind them
     const lastTile = new Map<string, string>();
-    for (const stop of line?.stops ?? []) {
+    for (const own of this.lines) for (const stop of own.stops) {
       const tiles = plotTiles(plotOf(stop.station));
       const last = tiles.reduce((m, t) => (project(t.x + 0.5, t.y + 0.5, 0).y >= project(m.x + 0.5, m.y + 0.5, 0).y ? t : m));
       for (const t of tiles) lastTile.set(`${t.x},${t.y}`, `${last.x},${last.y}`);
       lastTile.set(stop.station.id, `${last.x},${last.y}`);
-      const track = tiles.filter((t) => line!.pieces.has(`${t.x},${t.y}`));
+      const track = tiles.filter((t) => own.pieces.has(`${t.x},${t.y}`));
       const deep = (list: typeof tiles) => list.reduce((n, t) => n + project(t.x + 0.5, t.y + 0.5, 0).y, 0) / Math.max(1, list.length);
       if (track.length === 0 || deep(track) < deep(tiles)) continue;
       for (const t of track) {
         this.deferred.add(`${t.x},${t.y}`);
         // Behind anybody on the platform and every train
         const list = this.items.get(`${last.x},${last.y}`) ?? [];
-        list.push({ depth: -Infinity, draw: (ctx) => this.drawBeam(ctx, line!, `${t.x},${t.y}`) });
+        list.push({ depth: -Infinity, draw: (ctx) => this.drawBeam(ctx, own, `${t.x},${t.y}`) });
         this.items.set(`${last.x},${last.y}`, list);
       }
     }
@@ -110,9 +111,12 @@ export class RailArt {
 
   /** What stands on the ground: a pylon, and the track's shadow. */
   drawUnder(ctx: CanvasRenderingContext2D, tileKey: string, groundPx: number): void {
-    const { line } = this;
-    const runs = line?.pieces.get(tileKey);
-    if (!line || !runs) return;
+    for (const line of this.lines) this.drawFoot(ctx, line, tileKey, groundPx);
+  }
+
+  private drawFoot(ctx: CanvasRenderingContext2D, line: RailLine, tileKey: string, groundPx: number): void {
+    const runs = line.pieces.get(tileKey);
+    if (!runs) return;
     for (const [from, to] of runs) {
       const left: Point2D[] = [];
       const right: Point2D[] = [];
@@ -151,10 +155,31 @@ export class RailArt {
   }
 
   drawOver(ctx: CanvasRenderingContext2D, tileKey: string): void {
-    const { line } = this;
-    if (!line) return;
-    if (!this.deferred.has(tileKey)) this.drawBeam(ctx, line, tileKey);
+    if (!this.deferred.has(tileKey)) for (const line of this.lines) this.drawBeam(ctx, line, tileKey);
     for (const item of this.items.get(tileKey) ?? []) item.draw(ctx);
+  }
+
+  /** Rings where hand-built track can go on. The one in use glows green, with an arrow over it. */
+  drawEnds(ctx: CanvasRenderingContext2D, map: TileMap, ends: readonly { x: number; y: number; level: number; station: boolean }[], from: { x: number; y: number } | null, timeMs: number): void {
+    const beat = 0.5 + 0.5 * Math.sin(timeMs * 0.006);
+    for (const e of ends) {
+      const tile = map.getTile(e.x, e.y);
+      if (!tile) continue;
+      const mine = from?.x === e.x && from.y === e.y;
+      const p = this.at(e.x + 0.5, e.y + 0.5, Math.max(...tile.corners) * ELEV_STEP + beamPx(e.level));
+      const r = (mine ? 11 : 8) + beat * 2.5;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, r, r * 0.55, 0, 0, Math.PI * 2);
+      ctx.fillStyle = mine ? 'rgba(96, 226, 92, 0.55)' : 'rgba(255, 214, 74, 0.45)';
+      ctx.fill();
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = mine ? '#e6ffd8' : '#fff1b8';
+      ctx.stroke();
+      if (!mine) continue;
+      const y = p.y - 16 - beat * 5;
+      poly(ctx, [{ x: p.x - 8, y: y - 9 }, { x: p.x + 8, y: y - 9 }, { x: p.x, y: y + 2 }], '#eaffdc');
+      poly(ctx, [{ x: p.x - 5.5, y: y - 7.5 }, { x: p.x + 5.5, y: y - 7.5 }, { x: p.x, y: y - 0.5 }], '#3f9b34');
+    }
   }
 
   private drawBeam(ctx: CanvasRenderingContext2D, line: RailLine, tileKey: string): void {
