@@ -59,7 +59,7 @@ import type {
 import { CLASSIC_DOCK_ICONS, CLASSIC_STAT_ICONS, ZOOKEEPER_PORTRAIT_SVG } from './ClassicIcons';
 import { BIOMES, biomeOfAnimal, biomesOf, type BiomeId } from '../data/biomes';
 import { BREEDING, careCost, DIETS, ENRICHMENT, exhibitGoals, HABITATS, mainSpecies, PERK_INFO, speciesName } from '../world/exhibitCare';
-import { ICONS } from './Icons';
+import { ICONS, speedArrows } from './Icons';
 import { morphInto } from './morph';
 
 function escapeHtml(text: string): string {
@@ -883,9 +883,9 @@ export class HudController {
 
           <div class="zt-speed-cluster" role="group" aria-label="Simulation Speed">
             <button type="button" id="btn-speed-0" class="zt-speed-btn ${state.speed === 0 ? 'active' : ''}" data-action="set-speed" data-speed="0" aria-label="Pause">${ICONS.pause}</button>
-            <button type="button" id="btn-speed-1" class="zt-speed-btn ${state.speed === 1 ? 'active' : ''}" data-action="set-speed" data-speed="1" aria-label="Normal Speed">▶</button>
-            <button type="button" id="btn-speed-2" class="zt-speed-btn ${state.speed === 2 ? 'active' : ''}" data-action="set-speed" data-speed="2" aria-label="Fast Speed">▶▶</button>
-            <button type="button" id="btn-speed-4" class="zt-speed-btn ${state.speed === 4 ? 'active' : ''}" data-action="set-speed" data-speed="4" aria-label="Fastest Speed">▶▶▶</button>
+            <button type="button" id="btn-speed-1" class="zt-speed-btn ${state.speed === 1 ? 'active' : ''}" data-action="set-speed" data-speed="1" aria-label="Normal Speed">${speedArrows(1)}</button>
+            <button type="button" id="btn-speed-2" class="zt-speed-btn ${state.speed === 2 ? 'active' : ''}" data-action="set-speed" data-speed="2" aria-label="Fast Speed">${speedArrows(2)}</button>
+            <button type="button" id="btn-speed-4" class="zt-speed-btn ${state.speed === 4 ? 'active' : ''}" data-action="set-speed" data-speed="4" aria-label="Fastest Speed">${speedArrows(3)}</button>
           </div>
 
           <button

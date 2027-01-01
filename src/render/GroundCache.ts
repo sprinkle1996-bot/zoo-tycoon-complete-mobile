@@ -8,6 +8,8 @@ const SIZE = 8;
 const MAX_PATCHES = 44;
 /** Spare pixels round a patch, for soft edges and flowers. */
 const PAD = 12;
+/** How far a patch reaches under its neighbours, in world pixels, so that no gap shows between them. */
+const LAP = 2;
 
 interface Patch {
   canvas: HTMLCanvasElement;
@@ -157,12 +159,17 @@ export class GroundCache {
 
   private make(map: TileMap, cx: number, cy: number, height: number, rot: MapRotation, density: number, paint: GroundPainter, old: Patch | undefined): Patch {
     const tiles: { tile: TileData; vx: number; vy: number }[] = [];
+    const rim: { tile: TileData; vx: number; vy: number }[] = [];
     const has = new Uint8Array(SIZE * SIZE);
-    for (let y = cy * SIZE; y < cy * SIZE + SIZE; y++) {
-      for (let x = cx * SIZE; x < cx * SIZE + SIZE; x++) {
+    for (let y = cy * SIZE - 1; y <= cy * SIZE + SIZE; y++) {
+      for (let x = cx * SIZE - 1; x <= cx * SIZE + SIZE; x++) {
         const tile = map.getTile(x, y);
         if (!tile || tile.corners[0] !== height || !this.isSafe(map, tile)) continue;
         const v = mapToViewTile(x, y, map.width, map.height, rot);
+        if (Math.floor(x / SIZE) !== cx || Math.floor(y / SIZE) !== cy) {
+          rim.push({ tile, vx: v.x, vy: v.y });
+          continue;
+        }
         tiles.push({ tile, vx: v.x, vy: v.y });
         has[(y % SIZE) * SIZE + (x % SIZE)] = 1;
       }
@@ -183,6 +190,21 @@ export class GroundCache {
     ctx.imageSmoothingEnabled = false;
     ctx.scale(density, density);
     ctx.translate(-left, -top + height * ELEV_STEP);
+    // A thin strip of the tiles all round first
+    const midX = (vx0 - vy0) * HALF_W;
+    const midY = (vx0 + vy0) * HALF_H + SIZE * HALF_H - height * ELEV_STEP;
+    const reachX = SIZE * HALF_W + LAP * 2;
+    const reachY = SIZE * HALF_H + LAP;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(midX, midY - reachY);
+    ctx.lineTo(midX + reachX, midY);
+    ctx.lineTo(midX, midY + reachY);
+    ctx.lineTo(midX - reachX, midY);
+    ctx.closePath();
+    ctx.clip();
+    for (const t of rim) paint(ctx, t.tile, t.vx, t.vy, rot);
+    ctx.restore();
     for (const t of tiles) paint(ctx, t.tile, t.vx, t.vy, rot);
     return { canvas, rot, density, hash: this.hashOf(map, cx, cy, height), height, has, left, top, usedAt: this.frame };
   }

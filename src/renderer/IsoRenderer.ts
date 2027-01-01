@@ -130,7 +130,8 @@ export class IsoRenderer {
     return this.sprites;
   }
 
-  resize(): void {
+  /** Matches the picture to the size of the canvas on the page. Returns whether it had to change. */
+  resize(): boolean {
     const rect = this.canvas.getBoundingClientRect();
     const w = Math.max(1, Math.floor(rect.width));
     const h = Math.max(1, Math.floor(rect.height));
@@ -145,7 +146,9 @@ export class IsoRenderer {
     if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
       this.canvas.width = targetW;
       this.canvas.height = targetH;
+      return true;
     }
+    return false;
   }
 
   render(store: GameStore, timeMs: number): RenderStats {

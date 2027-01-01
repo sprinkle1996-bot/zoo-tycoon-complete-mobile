@@ -123,6 +123,7 @@ function bootstrap(): void {
       store.setPerformanceTelemetry(fps, stats.visibleTiles, stats.totalTiles);
       fpsFrameCount = 0;
       fpsWindowStart = nowMs;
+      fitScreen();
     }
 
     rafId = requestAnimationFrame(frame);
@@ -152,15 +153,23 @@ function bootstrap(): void {
     syncLoopState();
   });
 
-  const handleResize = () => {
-    renderer.resize();
-    if (store.getState().appView !== 'PLAYING') {
-      renderStaticBackdrop();
-    }
+  // Folding phones can report a new window size before the page has taken it on, or not at all. So the map
+  // watches its own size, and looks again shortly after any sign that the screen has changed.
+  const fitScreen = () => {
+    // Changing the size wipes the picture, so draw it again before it is shown
+    if (renderer.resize()) renderer.render(store, performance.now());
   };
-  window.addEventListener('resize', handleResize);
-  window.addEventListener('orientationchange', () => {
-    window.setTimeout(handleResize, 120);
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fitScreen).observe(canvas);
+  let fitTimers: number[] = [];
+  const screenChanged = () => {
+    fitScreen();
+    for (const t of fitTimers) window.clearTimeout(t);
+    fitTimers = [120, 400, 1000].map((ms) => window.setTimeout(fitScreen, ms));
+  };
+  for (const type of ['resize', 'orientationchange', 'pageshow', 'focus']) window.addEventListener(type, screenChanged);
+  window.visualViewport?.addEventListener('resize', screenChanged);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) screenChanged();
   });
 
   // Render initial static isometric zoo backdrop behind the Home Screen

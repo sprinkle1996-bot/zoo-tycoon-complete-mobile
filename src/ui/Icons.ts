@@ -45,3 +45,9 @@ export const ICONS = {
   edit: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
   move: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>`,
 } as const;
+
+/** One to three arrows, drawn because phones turn the text arrow into a blue emoji. */
+export function speedArrows(count: number): string {
+  const arrows = Array.from({ length: count }, (_, i) => `<path d="M${i * 8 + 1} 1.5v9l7-4.5z"/>`).join('');
+  return `<svg viewBox="0 0 ${count * 8 + 1} 12" width="${count * 8 + 1}" height="12" fill="currentColor" aria-hidden="true">${arrows}</svg>`;
+}
