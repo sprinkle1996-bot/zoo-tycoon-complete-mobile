@@ -1350,7 +1350,7 @@ export class IsoRenderer {
     const shDy = h * 0.16;
     ctx.fillStyle = seg.isPerimeterWall
       ? 'rgba(12, 22, 10, 0.28)'
-      : cfg.id === 'viewing_glass' || cfg.id === 'tank_plexiglass'
+      : cfg.id === 'viewing_glass' || cfg.isTankWall
         ? 'rgba(12, 22, 10, 0.14)'
         : 'rgba(12, 22, 10, 0.22)';
     ctx.beginPath();
@@ -1403,18 +1403,9 @@ export class IsoRenderer {
       return;
     }
 
-    if (seg.fenceId === 'tank_portal') {
-      ctx.fillStyle = 'rgba(62, 181, 201, 0.86)';
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.lineTo(x2, y2 - h);
-      ctx.lineTo(x1, y1 - h);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#194559';
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
+    if (cfg.isTankWall) {
+      const kind = cfg.isGate ? 'door' : cfg.id === 'tank_concrete' ? 'armored' : 'plain';
+      this.envRenderer.drawTankGlass(ctx, x1, y1, x2, y2, h, kind, cfg.postColor, timeMs, isTankFront);
     } else if (seg.isGate) {
       // Classic Zoo Tycoon arched blue-steel Zookeeper Gate (just like photo-2.png!)
       const mx = (x1 + x2) * 0.5;
@@ -1446,20 +1437,6 @@ export class IsoRenderer {
         ctx.lineTo(bx, by - h - (f === 0.5 ? 4 : 2));
         ctx.stroke();
       }
-    } else if (cfg.isTankWall) {
-      const isGlass = cfg.id === 'tank_plexiglass';
-      this.envRenderer.drawAcrylicTankWall(
-        ctx,
-        x1,
-        y1,
-        x2,
-        y2,
-        h,
-        isGlass,
-        cfg.postColor,
-        timeMs,
-        isTankFront,
-      );
     } else if (cfg.isElectrified) {
       const powered = seg.isPowered !== false;
       ctx.fillStyle = damaged ? 'rgba(214, 72, 60, 0.3)' : 'rgba(34, 42, 48, 0.36)';

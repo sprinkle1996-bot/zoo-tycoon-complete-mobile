@@ -597,8 +597,8 @@ export class SpriteCache {
         ctx.lineWidth = 2.2;
         ctx.stroke();
       } else if (cfg.isTankWall) {
-        const isGlass = cfg.id === 'tank_plexiglass';
-        ctx.fillStyle = isGlass ? 'rgba(92, 204, 240, 0.62)' : '#8fa1ad';
+        const framed = cfg.id === 'tank_concrete';
+        ctx.fillStyle = framed ? 'rgba(74, 180, 222, 0.66)' : 'rgba(92, 204, 240, 0.62)';
         ctx.beginPath();
         ctx.moveTo(x1, y1);
         ctx.lineTo(x2, y2);
@@ -606,8 +606,19 @@ export class SpriteCache {
         ctx.lineTo(x1, y1 - h);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = isGlass ? '#d9faff' : '#4a5a66';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = framed ? '#4d5f6c' : '#d9faff';
+        ctx.lineWidth = framed ? 4.4 : 2;
+        ctx.stroke();
+        if (framed) {
+          ctx.strokeStyle = '#c3d0d8';
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(25, 30 - h * 0.72);
+        ctx.lineTo(31, 29 - h * 0.25);
         ctx.stroke();
       } else if (cfg.isElectrified) {
         ctx.fillStyle = 'rgba(54, 66, 76, 0.55)';

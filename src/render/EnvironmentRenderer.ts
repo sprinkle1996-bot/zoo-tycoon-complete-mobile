@@ -180,34 +180,31 @@ export class EnvironmentRenderer {
     }
   }
 
-  /**
-   * Renders translucent tinted acrylic glass wall styling for Marine Mania tanks so depth
-   * layers, waterline meniscus, and swimming animals beneath the surface stay clearly visible.
-   */
-  drawAcrylicTankWall(
+  /** Every tank wall is glass: plain acrylic, thick glass in a steel frame, or the keepers' door in either. */
+  drawTankGlass(
     ctx: CanvasRenderingContext2D,
     x1: number,
     y1: number,
     x2: number,
     y2: number,
     h: number,
-    isGlass: boolean,
+    kind: 'plain' | 'armored' | 'door',
     postColor: string,
     timeMs: number,
     isFront: boolean,
   ): void {
-    if (isGlass) {
-      const grad = ctx.createLinearGradient(x1, y1 - h, x1, y1);
-      // The near glass stays clear enough to watch the animals through
-      grad.addColorStop(0, isFront ? 'rgba(150, 228, 248, 0.2)' : 'rgba(130, 216, 242, 0.3)');
-      grad.addColorStop(0.5, isFront ? 'rgba(48, 158, 204, 0.24)' : 'rgba(46, 150, 196, 0.38)');
-      grad.addColorStop(1, isFront ? 'rgba(16, 84, 130, 0.38)' : 'rgba(18, 88, 132, 0.5)');
-      ctx.fillStyle = grad;
-    } else {
-      // Poured concrete, lit from the left like everything else
-      ctx.fillStyle = (x2 - x1) * (y2 - y1) > 0 ? '#aaa698' : '#87837a';
-    }
-
+    const line = (xa: number, ya: number, xb: number, yb: number) => {
+      ctx.beginPath();
+      ctx.moveTo(xa, ya);
+      ctx.lineTo(xb, yb);
+      ctx.stroke();
+    };
+    const grad = ctx.createLinearGradient(x1, y1 - h, x1, y1);
+    // The near glass stays clear enough to watch the animals through
+    grad.addColorStop(0, isFront ? 'rgba(150, 228, 248, 0.2)' : 'rgba(130, 216, 242, 0.3)');
+    grad.addColorStop(0.5, isFront ? 'rgba(48, 158, 204, 0.24)' : 'rgba(46, 150, 196, 0.38)');
+    grad.addColorStop(1, isFront ? 'rgba(16, 84, 130, 0.38)' : 'rgba(18, 88, 132, 0.5)');
+    ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
@@ -216,62 +213,47 @@ export class EnvironmentRenderer {
     ctx.closePath();
     ctx.fill();
 
-    if (isGlass) {
-      // Animated waterline meniscus ribbon near top of glass
-      const wave = Math.sin(timeMs * 0.004 + (x1 + y1) * 0.05) * 1.3;
-      ctx.strokeStyle = 'rgba(225, 252, 255, 0.8)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      const line = Math.max(1, h - 5);
-      ctx.moveTo(x1, y1 - line + wave * 0.5);
-      ctx.lineTo(x2, y2 - line - wave * 0.5);
-      ctx.stroke();
+    // Waterline just under the rim
+    const wave = Math.sin(timeMs * 0.004 + (x1 + y1) * 0.05) * 1.3;
+    const top = Math.max(1, h - 5);
+    ctx.strokeStyle = 'rgba(225, 252, 255, 0.8)';
+    ctx.lineWidth = 2;
+    line(x1, y1 - top + wave * 0.5, x2, y2 - top - wave * 0.5);
 
-      // Diagonal acrylic glare streak
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
-      ctx.lineWidth = 1.4;
-      const mx = (x1 + x2) * 0.5;
-      const my = (y1 + y2) * 0.5;
-      ctx.beginPath();
-      ctx.moveTo(mx - 4, my - h * 0.72);
-      ctx.lineTo(mx + 2, my - h * 0.22);
-      ctx.stroke();
-    } else {
-      const slope = (y2 - y1) / (x2 - x1 || 1);
-      if (!isFront) {
-        // The inside face is under water almost to the rim
-        ctx.fillStyle = 'rgba(24, 104, 146, 0.42)';
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.lineTo(x2, y2 - Math.max(0, h - 5));
-        ctx.lineTo(x1, y1 - Math.max(0, h - 5));
-        ctx.closePath();
-        ctx.fill();
-      } else {
-        // Shutter lines and tie holes
-        ctx.strokeStyle = 'rgba(52, 48, 42, 0.26)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        for (let up = 12; up < h - 3; up += 12) {
-          ctx.moveTo(x1, y1 - up);
-          ctx.lineTo(x2, y2 - up);
-        }
-        ctx.stroke();
-        ctx.fillStyle = 'rgba(52, 48, 42, 0.42)';
-        for (let up = 6; up < h - 5; up += 12) {
-          for (const f of [0.25, 0.75]) {
-            const x = x1 + (x2 - x1) * f;
-            ctx.fillRect(x - 0.8, y1 + (x - x1) * slope - up, 1.6, 1.6);
-          }
-        }
+    // Glare
+    const mx = (x1 + x2) * 0.5;
+    const my = (y1 + y2) * 0.5;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+    ctx.lineWidth = 1.4;
+    line(mx - 4, my - h * 0.72, mx + 2, my - h * 0.22);
+    const along = (f: number) => ({ x: x1 + (x2 - x1) * f, y: y1 + (y2 - y1) * f });
+
+    if (kind === 'armored') {
+      // A second streak shows how thick the pane is
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+      line(mx + 1, my - h * 0.7, mx + 6, my - h * 0.3);
+      // Steel sill, rim and posts, with a bolt at each corner
+      const lit = (x2 - x1) * (y2 - y1) > 0;
+      const steel = lit ? '#b9c6cf' : '#93a2ad';
+      ctx.strokeStyle = postColor;
+      ctx.lineWidth = 4.2;
+      line(x1, y1 - 1.6, x2, y2 - 1.6);
+      line(x1, y1 - h + 1, x2, y2 - h + 1);
+      line(x1, y1, x1, y1 - h);
+      line(x2, y2, x2, y2 - h);
+      ctx.strokeStyle = steel;
+      ctx.lineWidth = 2;
+      line(x1, y1 - 1.9, x2, y2 - 1.9);
+      line(x1, y1 - h + 0.6, x2, y2 - h + 0.6);
+      line(x1, y1, x1, y1 - h);
+      line(x2, y2, x2, y2 - h);
+      ctx.fillStyle = '#eef4f7';
+      for (const f of [0.14, 0.86]) {
+        const p = along(f);
+        ctx.fillRect(p.x - 0.7, p.y - h, 1.5, 1.5);
+        ctx.fillRect(p.x - 0.7, p.y - 2.6, 1.5, 1.5);
       }
-      ctx.strokeStyle = '#d8d4c6';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1 - h + 2);
-      ctx.lineTo(x2, y2 - h + 2);
-      ctx.stroke();
+      return;
     }
 
     ctx.strokeStyle = postColor;
@@ -282,6 +264,31 @@ export class EnvironmentRenderer {
     ctx.lineTo(x2, y2 - h);
     ctx.lineTo(x2, y2);
     ctx.stroke();
+
+    if (kind === 'door') {
+      // A glass hatch in a bright frame, with a handle
+      const a = along(0.2);
+      const b = along(0.8);
+      const up = Math.max(8, Math.min(h - 3, 34));
+      ctx.fillStyle = 'rgba(120, 236, 246, 0.2)';
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.lineTo(b.x, b.y - up);
+      ctx.lineTo(a.x, a.y - up);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#1b4a5c';
+      ctx.lineWidth = 3.4;
+      ctx.stroke();
+      ctx.strokeStyle = '#8ff0f4';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      const grip = along(0.68);
+      ctx.strokeStyle = '#f2d06a';
+      ctx.lineWidth = 2;
+      line(grip.x, grip.y - up * 0.42, grip.x, grip.y - up * 0.6);
+    }
   }
 
   /**
