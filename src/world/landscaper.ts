@@ -1,6 +1,6 @@
 import { ALL_SCENERY, ANIMAL_CATALOG, SCENERY_CATALOG } from '../data/catalog';
 import { biomeOfAnimal, biomesOf } from '../data/biomes';
-import { TERRAIN_MAP } from '../data/terrain';
+import { kindOfGround, TERRAIN_MAP } from '../data/terrain';
 import type { TileMap } from '../engine/TileMap';
 import type { ExhibitInfo, ExpansionPack, Facing, PlacedScenery, SceneryId, SceneryKind } from '../types/entities';
 import type { TerrainType, TileCoord } from '../types/grid';
@@ -44,7 +44,7 @@ export function planLandscape(
   const gate = ex.gateCoord;
   const nearGate = (t: TileCoord) => gate !== null && Math.abs(t.x - gate.x) + Math.abs(t.y - gate.y) <= 1;
   const ground = new Map<string, TerrainType>();
-  for (const t of ex.tiles) ground.set(keyOf(t.x, t.y), map.getTile(t.x, t.y)!.terrain);
+  for (const t of ex.tiles) ground.set(keyOf(t.x, t.y), kindOfGround(map.getTile(t.x, t.y)!.terrain));
   const isWet = (t: TileCoord) => TERRAIN_MAP[ground.get(keyOf(t.x, t.y))!].isWater;
 
   // Ground: change only what is in surplus, in one patch per kind

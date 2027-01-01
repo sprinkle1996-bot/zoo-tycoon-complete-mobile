@@ -510,7 +510,7 @@ export class TileMap {
       if (cfg.isWater) {
         if (tile.tankLevel === 0) this.levelTile(tile.x, tile.y, waterline);
         if (tile.path) tile.path = null;
-        if (tile.waterDepth === 0) tile.waterDepth = terrain === 'salt_water' ? 4 : 2;
+        if (tile.waterDepth === 0) tile.waterDepth = cfg.salinity === 'salt' ? 4 : 2;
       } else {
         tile.waterDepth = 0;
       }
@@ -534,12 +534,12 @@ export class TileMap {
         blockedReason: 'Entrance plaza tiles cannot be modified.',
       };
     }
-    if (TERRAIN_MAP[tile.terrain].isWater && (pathType !== 'boardwalk' || tile.tankLevel > 0)) {
+    if (TERRAIN_MAP[tile.terrain].isWater && (!PATH_MAP[pathType].bridge || tile.tankLevel > 0)) {
       return {
         changed: false,
         cost: 0,
         tilesModified: 0,
-        blockedReason: tile.tankLevel > 0 ? 'Paths cannot cross a tank.' : 'Only a Boardwalk can cross water.',
+        blockedReason: tile.tankLevel > 0 ? 'Paths cannot cross a tank.' : 'Only walkways such as the Boardwalk can cross water.',
       };
     }
     if (tile.path === pathType) {

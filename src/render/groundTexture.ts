@@ -1,17 +1,12 @@
 import type { TerrainType } from '../types/grid';
 import type { TerrainConfig } from '../types/registry';
+import { hash, hex, lerp } from './groundPatterns';
 
 /** The ground repeats every PERIOD tiles, so neighbouring tiles continue one another's pattern. */
 export const PERIOD = 6;
 const HALF_W = 32;
 const HALF_H = 16;
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-
-function hash(x: number, y: number, s: number): number {
-  let n = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s, 2147483629);
-  n = Math.imul(n ^ (n >>> 13), 1274126177);
-  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
-}
 
 /** Value noise that wraps every `cells` cells across the repeat distance. */
 function wrapNoise(u: number, v: number, cells: number, seed: number): number {
@@ -29,13 +24,6 @@ function wrapNoise(u: number, v: number, cells: number, seed: number): number {
   const d = hash(w(xi + 1), w(yi + 1), seed);
   return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
 }
-
-type Rgb = [number, number, number];
-const hex = (h: string): Rgb => {
-  const n = parseInt(h.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-};
-const lerp = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 /** Per-terrain detail drawn over the shared mottling. */
 function detail(id: TerrainType, u: number, v: number): number {

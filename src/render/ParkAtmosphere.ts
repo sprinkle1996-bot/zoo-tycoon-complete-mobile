@@ -84,15 +84,17 @@ export class ParkAtmosphere {
   /** Scattered wildflowers and grass tufts. */
   drawGroundVariation(ctx: CanvasRenderingContext2D, tile: TileData, pos: { x: number; y: number }): void {
     if (tile.path) return;
-    if (tile.terrain !== 'grass' && tile.terrain !== 'savannah') return;
+    const blooms = tile.terrain === 'meadow' ? 34 : tile.terrain === 'grass' && !tile.exhibitId ? 5 : 0;
+    const tufts = tile.terrain === 'dry_prairie' || tile.terrain === 'meadow' ? 55 : tile.terrain === 'grass' || tile.terrain === 'savannah' ? 17 : 0;
+    if (blooms + tufts === 0) return;
     const { x, y } = tile;
     const h = tileHash(x, y);
     const roll = h % 100;
     const dx = ((h >>> 8) % 18) - 9;
     const dy = ((h >>> 14) % 8) - 4;
-    if (roll < 5 && tile.terrain === 'grass' && !tile.exhibitId) {
+    if (roll < blooms) {
       ctx.drawImage(this.flowers[(h >>> 20) % this.flowers.length], pos.x + dx - 13, pos.y + HALF_H + dy - 7);
-    } else if (roll < 17) {
+    } else if (roll < tufts) {
       ctx.drawImage(this.tuft, pos.x + dx - 7, pos.y + HALF_H + dy - 6);
     }
   }

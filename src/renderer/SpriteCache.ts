@@ -1,6 +1,7 @@
+import { GROUND_SURFACES, PATH_SURFACES, surfaceCanvas, surfacePixels, type Surface, type SurfaceTile } from '../render/groundPatterns';
 import { drawAviaryWall } from '../render/AviaryArt';
 import { PERIOD, renderGroundTile } from '../render/groundTexture';
-import { modelSprites } from '../render/ModelSprites';
+import { modelSprites, spriteWorker } from '../render/ModelSprites';
 import {
   ALL_FENCES,
 } from '../data/catalog';
@@ -83,7 +84,9 @@ function drawFoliageCluster(
 
 export class SpriteCache {
   private terrainSprites = new Map<string, HTMLCanvasElement>();
-  private pathSprites = new Map<PathType, HTMLCanvasElement>();
+  private pathSprites = new Map<string, HTMLCanvasElement>();
+  /** Tiles drawn ahead and not used yet. */
+  private readyTiles = new Map<string, Uint8ClampedArray<ArrayBuffer>>();
   private groundTiles = new Map<string, HTMLCanvasElement>();
   private fenceThumbSprites = new Map<FenceId, HTMLCanvasElement>();
   private thumbUrlCache = new Map<string, string>();
@@ -94,8 +97,7 @@ export class SpriteCache {
   readonly flowerHedgeSprite: HTMLCanvasElement;
 
   constructor() {
-    this.buildTerrainSprites();
-    this.buildPathSprites();
+    this.drawGroundAhead();
     this.buildFenceThumbSprites();
     this.entranceGateSprite = this.buildEntranceGateSprite();
     this.dinoEggSprite = this.buildDinoEggSprite();
@@ -103,13 +105,53 @@ export class SpriteCache {
     this.flowerHedgeSprite = this.buildFlowerHedgeSprite();
   }
 
-  getTerrainSprite(terrain: TerrainType, variant: number): HTMLCanvasElement {
-    const key = `${terrain}_${variant & 3}`;
-    return this.terrainSprites.get(key) ?? this.terrainSprites.get('grass_0')!;
+  /** Draws the patterned grounds and paths in the background, so the first use of one never causes a hitch. */
+  private drawGroundAhead(): void {
+    try {
+      const worker = spriteWorker();
+      worker.onmessage = (e: MessageEvent<SurfaceTile | 'done'>) => {
+        if (e.data === 'done') worker.terminate();
+        else this.readyTiles.set(e.data.key, e.data.data);
+      };
+      worker.onerror = () => worker.terminate();
+      worker.postMessage('ground');
+    } catch {
+      // No worker here: each tile is drawn when it is first needed.
+    }
   }
 
-  getPathSprite(path: PathType): HTMLCanvasElement {
-    return this.pathSprites.get(path)!;
+  private surfaceTile(surface: Surface, id: string, tx: number, ty: number): HTMLCanvasElement {
+    const key = `${id}_${tx}_${ty}`;
+    const ready = this.readyTiles.get(key);
+    this.readyTiles.delete(key);
+    return surfaceCanvas(ready ?? surfacePixels(surface, tx, ty));
+  }
+
+  getTerrainSprite(terrain: TerrainType, variant: number): HTMLCanvasElement {
+    const key = `${terrain}_${variant & 3}`;
+    let sprite = this.terrainSprites.get(key);
+    if (!sprite) {
+      const index = Math.max(0, TERRAIN_LIST.findIndex((t) => t.id === terrain));
+      sprite = this.renderTerrainTile(TERRAIN_LIST[index], index * 131 + (variant & 3) * 47 + 11);
+      this.terrainSprites.set(key, sprite);
+    }
+    return sprite;
+  }
+
+  /** Paving for one spot. Irregular kinds take a few tiles before they repeat. The key tells pieces apart. */
+  getPathTile(path: PathType, viewX: number, viewY: number): { sprite: HTMLCanvasElement; key: string } {
+    const surface = PATH_SURFACES[path];
+    const period = surface?.period ?? 1;
+    const tx = ((viewX % period) + period) % period;
+    const ty = ((viewY % period) + period) % period;
+    const key = `${path}${tx}_${ty}`;
+    let sprite = this.pathSprites.get(key);
+    if (!sprite) {
+      const index = PATH_LIST.findIndex((p) => p.id === path);
+      sprite = surface ? this.surfaceTile(surface, `path_${path}`, tx, ty) : this.renderPathTile(PATH_LIST[index], index * 59 + 23);
+      this.pathSprites.set(key, sprite);
+    }
+    return { sprite, key };
   }
 
   /** Seamless ground: the pattern carries on across neighbouring tiles of the same terrain. */
@@ -123,7 +165,8 @@ export class SpriteCache {
     const key = `${terrain}_${tx}_${ty}`;
     let tile = this.groundTiles.get(key);
     if (!tile) {
-      tile = renderGroundTile(cfg, tx, ty);
+      const surface = GROUND_SURFACES[terrain];
+      tile = surface ? this.surfaceTile(surface, `ground_${terrain}`, tx, ty) : renderGroundTile(cfg, tx, ty);
       this.groundTiles.set(key, tile);
     }
     return tile;
@@ -163,17 +206,7 @@ export class SpriteCache {
   }
 
   getPathThumbUrl(path: PathType): string {
-    return this.canvasToCachedUrl(`path_${path}`, this.pathSprites.get(path));
-  }
-
-  private buildTerrainSprites(): void {
-    for (let tIdx = 0; tIdx < TERRAIN_LIST.length; tIdx++) {
-      const cfg = TERRAIN_LIST[tIdx];
-      for (let variant = 0; variant < 4; variant++) {
-        const canvas = this.renderTerrainTile(cfg, tIdx * 131 + variant * 47 + 11);
-        this.terrainSprites.set(`${cfg.id}_${variant}`, canvas);
-      }
-    }
+    return this.canvasToCachedUrl(`path_${path}`, this.getPathTile(path, 0, 0).sprite);
   }
 
   /**
@@ -285,13 +318,6 @@ export class SpriteCache {
 
     ctx.restore();
     return canvas;
-  }
-
-  private buildPathSprites(): void {
-    for (let i = 0; i < PATH_LIST.length; i++) {
-      const cfg = PATH_LIST[i];
-      this.pathSprites.set(cfg.id, this.renderPathTile(cfg, i * 59 + 23));
-    }
   }
 
   /**

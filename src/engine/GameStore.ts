@@ -2083,7 +2083,7 @@ export class GameStore {
       };
     }
     if (tool.kind === 'path') {
-      if (tile.isLocked || tile.isExterior || (TERRAIN_MAP[tile.terrain].isWater && (tool.path !== 'boardwalk' || tile.tankLevel > 0))) {
+      if (tile.isLocked || tile.isExterior || (TERRAIN_MAP[tile.terrain].isWater && (!PATH_MAP[tool.path].bridge || tile.tankLevel > 0))) {
         return { x: coord.x + 0.5, y: coord.y + 0.5, text: 'Blocked', tone: 'invalid' };
       }
       if (tile.path === tool.path) return null;
@@ -3946,7 +3946,7 @@ export class GameStore {
           : null;
         const isSaltTank =
           Boolean(ex?.isTank) ||
-          tile?.terrain === 'salt_water';
+          Boolean(tile && TERRAIN_MAP[tile.terrain].salinity === 'salt');
         if (isSaltTank) {
           if (!this.state.unlockedSecretIds.includes('mermaid')) {
             this.state.unlockedSecretIds.push('mermaid');
@@ -4342,11 +4342,11 @@ export class GameStore {
     const ex = this.exhibits.find((e) => e.id === exhibitId);
     const wish = cfg.rawConfig.tank?.salinity;
     if (!ex?.isTank || ex.animalIds.length > 0 || (wish !== 'fresh' && wish !== 'salt')) return;
-    const [from, to] = wish === 'fresh' ? (['salt_water', 'fresh_water'] as const) : (['fresh_water', 'salt_water'] as const);
+    const to = wish === 'fresh' ? 'fresh_water' : 'salt_water';
     let changed = 0;
     for (const c of ex.tiles) {
       const t = this.map.getTile(c.x, c.y);
-      if (t?.terrain !== from) continue;
+      if (!t || !TERRAIN_MAP[t.terrain].isWater || TERRAIN_MAP[t.terrain].salinity === wish) continue;
       t.terrain = to;
       changed++;
     }

@@ -1,7 +1,7 @@
 import { DEFAULT_CARE, exhibitGoals, isSolid } from '../world/exhibitCare';
 import { around, coverUnits, doorstep, plotTiles, sceneryPlot } from '../world/footprints';
 import { ANIMAL_CATALOG, FENCE_CATALOG, SCENERY_CATALOG } from '../data/catalog';
-import { TERRAIN_MAP } from '../data/terrain';
+import { kindOfGround, TERRAIN_MAP } from '../data/terrain';
 import {
   DEFAULT_FENCE_HEIGHT,
   DEFAULT_TANK_HEIGHT,
@@ -865,7 +865,8 @@ export function detectAndEvaluateExhibits(
         tiles.push({ x: cx, y: cy });
         const key = `${cx},${cy}`;
         tileKeys.add(key);
-        terrainCounts[tile.terrain] = (terrainCounts[tile.terrain] ?? 0) + 1;
+        const kind = kindOfGround(tile.terrain);
+        terrainCounts[kind] = (terrainCounts[kind] ?? 0) + 1;
         elevationSum += tile.elevation;
         highestCorner = Math.max(highestCorner, ...tile.corners);
 

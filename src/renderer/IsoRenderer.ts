@@ -823,7 +823,8 @@ export class IsoRenderer {
       const py = ((viewY % period) + period) % period;
       const sprite = this.sprites.getGroundTile(ground, px, py);
       const key = `${ground}${px}_${py}`;
-      const tint = isTankWater ? `rgba(0, 122, 158, ${(0.26 + Math.min(7, tile.tankLevel) * 0.04).toFixed(2)})` : undefined;
+      const sea = cfg.countsAs ? rgb(cfg.baseColor).join(', ') : '0, 122, 158';
+      const tint = isTankWater ? `rgba(${sea}, ${(0.26 + Math.min(7, tile.tankLevel) * 0.04).toFixed(2)})` : undefined;
       this.shaper.drawSurface(ctx, sprite, key, view, baseX, baseY, lights, tint);
     }
     if (hasRelief) this.drawCliffEdges(ctx, map, tile, quad, view, deck, rot);
@@ -895,7 +896,8 @@ export class IsoRenderer {
 
     // Seamless path rendering: only draw stone curb edges where touching non-path tiles!
     if (tile.path) {
-      const pathSprite = this.sprites.getPathSprite(tile.path);
+      const pCfg = PATH_MAP[tile.path];
+      const paving = this.sprites.getPathTile(tile.path, viewX, viewY);
       if (cfg.isWater) {
         // A bridge: shadow on the water, posts at the front, then the deck
         const up = BRIDGE_LIFT * ELEV_STEP;
@@ -903,19 +905,19 @@ export class IsoRenderer {
         ctx.beginPath();
         for (const p of quad) ctx.lineTo(p.x + 3, p.y + 2);
         ctx.fill();
-        ctx.fillStyle = '#5a3d22';
+        const wood = pCfg.bridge ?? PATH_MAP.boardwalk.bridge!;
+        ctx.fillStyle = wood.post;
         for (const p of [pL, pB, pR]) ctx.fillRect(p.x - 1.4 + (p === pL ? 2.6 : p === pR ? -2.6 : 0), p.y - up, 2.8, up + 3);
-        ctx.fillStyle = '#7a5230';
+        ctx.fillStyle = wood.beam;
         ctx.beginPath();
         for (const [px, py] of [[pL.x, pL.y - up], [pB.x, pB.y - up], [pR.x, pR.y - up], [pR.x, pR.y - up + 2.4], [pB.x, pB.y - up + 2.4], [pL.x, pL.y - up + 2.4]]) ctx.lineTo(px, py);
         ctx.fill();
-        this.shaper.drawSurface(ctx, pathSprite, tile.path, view, baseX, baseY - up, lights);
-        this.drawBridgeRails(ctx, map, tile, quad, up, rot);
+        this.shaper.drawSurface(ctx, paving.sprite, paving.key, view, baseX, baseY - up, lights);
+        this.drawBridgeRails(ctx, map, tile, quad, up, rot, wood);
         return;
       }
-      this.shaper.drawSurface(ctx, pathSprite, tile.path, view, baseX, baseY, lights);
+      this.shaper.drawSurface(ctx, paving.sprite, paving.key, view, baseX, baseY, lights);
 
-      const pCfg = PATH_MAP[tile.path];
       ctx.strokeStyle = pCfg.edgeColor;
       ctx.lineWidth = 1.6;
       const nHas = Boolean(map.getTile(tile.x + nDir.x, tile.y + nDir.y)?.path);
@@ -1006,14 +1008,14 @@ export class IsoRenderer {
   }
 
   /** Rope rail on the sides of a bridge that drop to open water. */
-  private drawBridgeRails(ctx: CanvasRenderingContext2D, map: TileMap, tile: TileData, quad: readonly Point2D[], up: number, rot: MapRotation): void {
+  private drawBridgeRails(ctx: CanvasRenderingContext2D, map: TileMap, tile: TileData, quad: readonly Point2D[], up: number, rot: MapRotation, wood: { post: string; rail: string }): void {
     const [t, r, b, l] = quad;
     for (const [edge, p, q] of [['n', t, r], ['w', l, t], ['e', r, b], ['s', b, l]] as const) {
       const d = edgeNeighborDelta(viewEdgeToMapEdge(edge, rot));
       if (map.getTile(tile.x + d.x, tile.y + d.y)?.path) continue;
-      ctx.fillStyle = '#6b4726';
+      ctx.fillStyle = wood.post;
       for (const f of [0.04, 0.5, 0.96]) ctx.fillRect(p.x + (q.x - p.x) * f - 0.9, p.y + (q.y - p.y) * f - up - 8, 1.8, 8.5);
-      ctx.strokeStyle = '#d6bd8a';
+      ctx.strokeStyle = wood.rail;
       ctx.lineWidth = 1.3;
       ctx.beginPath();
       ctx.moveTo(p.x, p.y - up - 7);

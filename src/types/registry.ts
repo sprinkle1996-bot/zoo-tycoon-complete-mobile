@@ -7,7 +7,9 @@ export interface TerrainConfig {
   name: string;
   shortName: string;
   cost: number;
-  category: 'land' | 'forest' | 'water' | 'urban';
+  category: 'grass' | 'earth' | 'forest' | 'cold' | 'water' | 'urban';
+  /** The classic ground it is to animals. They like a meadow as much as plain grass. */
+  countsAs?: TerrainType;
   isWater: boolean;
   salinity: 'none' | 'fresh' | 'salt';
   walkableForGuests: boolean;
@@ -27,6 +29,9 @@ export interface PathConfig {
   shortName: string;
   cost: number;
   appealBonus: number;
+  group: 'stone' | 'natural' | 'fun' | 'bridge';
+  /** Crosses open water, with these colours for posts, beam and handrail. */
+  bridge?: { post: string; beam: string; rail: string };
   baseColor: string;
   edgeColor: string;
   accentColor: string;

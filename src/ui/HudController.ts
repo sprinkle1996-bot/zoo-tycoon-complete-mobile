@@ -21,9 +21,9 @@ import {
   SCENERY_CATALOG,
   STAFF_CATALOG,
 } from '../data/catalog';
-import { PATH_LIST, PATH_MAP } from '../data/paths';
+import { PATH_GROUPS, PATH_LIST, PATH_MAP } from '../data/paths';
 import { isScenarioUnlocked, SCENARIOS } from '../data/scenarios';
-import { TERRAIN_LIST, TERRAIN_MAP } from '../data/terrain';
+import { kindOfGround, TERRAIN_GROUPS, TERRAIN_LIST, TERRAIN_MAP } from '../data/terrain';
 import {
   CONSERVATION_CATEGORIES,
   CONSERVATION_FUNDING_COST,
@@ -2098,7 +2098,8 @@ export class HudController {
         for (const tc of ex.tiles) {
           const t = this.store.map.getTile(tc.x, tc.y);
           if (!t) continue;
-          terrainCounts.set(t.terrain, (terrainCounts.get(t.terrain) ?? 0) + 1);
+          const kind = kindOfGround(t.terrain);
+          terrainCounts.set(kind, (terrainCounts.get(kind) ?? 0) + 1);
         }
         const totalArea = Math.max(1, ex.tiles.length);
         const allTerrains = new Set<string>(terrainCounts.keys());
@@ -2515,7 +2516,9 @@ export class HudController {
         content = `
           ${brushBar}
           <div class="zt-palette-strip" role="listbox" aria-label="Terrain Brushes">
-            ${TERRAIN_LIST.map((t) => {
+            ${TERRAIN_GROUPS.map((g) => {
+              const list = TERRAIN_LIST.filter((t) => t.category === g.id);
+              return `<div class="zt-strip-label" role="presentation"><span>${g.label}</span><b>${list.length}</b></div>${list.map((t) => {
               const active =
                 state.activeTool.kind === 'terrain' && state.activeTool.terrain === t.id;
               const thumb = this.sprites.getTerrainThumbUrl(t.id);
@@ -2523,16 +2526,20 @@ export class HudController {
                 <button type="button" id="terrain-${t.id}" class="zt-swatch-card ${active ? 'active' : ''}" data-action="select-terrain" data-terrain="${t.id}">
                   <span class="zt-sprite-frame tile"><img src="${thumb}" alt="" class="zt-sprite-thumb" /></span>
                   <span class="zt-swatch-name">${t.shortName}</span>
+                  ${t.countsAs ? `<span class="zt-swatch-sub">Like ${TERRAIN_MAP[t.countsAs].shortName.replace('H2O', 'water')}</span>` : ''}
                   <span class="zt-swatch-cost">$${t.cost}</span>
                 </button>
               `;
+            }).join('')}`;
             }).join('')}
           </div>
         `;
       } else if (sub === 'paths') {
         content = `
           <div class="zt-palette-strip" role="listbox" aria-label="Path Styles">
-            ${PATH_LIST.map((p) => {
+            ${PATH_GROUPS.map((g) => {
+              const list = PATH_LIST.filter((p) => p.group === g.id);
+              return `<div class="zt-strip-label" role="presentation"><span>${g.label}</span><b>${list.length}</b></div>${list.map((p) => {
               const active = state.activeTool.kind === 'path' && state.activeTool.path === p.id;
               const thumb = this.sprites.getPathThumbUrl(p.id);
               return `
@@ -2542,6 +2549,7 @@ export class HudController {
                   <span class="zt-swatch-cost">$${p.cost}</span>
                 </button>
               `;
+            }).join('')}`;
             }).join('')}
           </div>
         `;
@@ -2579,8 +2587,8 @@ export class HudController {
         <div class="zt-drawer" id="dock-drawer">
           <div class="zt-drawer-header">
             <div class="zt-subtabs" role="tablist">
-              <button type="button" id="subtab-terrain" class="zt-subtab ${sub === 'terrain' ? 'active' : ''}" data-action="set-construction-tab" data-tab="terrain">Terrain (12)</button>
-              <button type="button" id="subtab-paths" class="zt-subtab ${sub === 'paths' ? 'active' : ''}" data-action="set-construction-tab" data-tab="paths">Paths (4)</button>
+              <button type="button" id="subtab-terrain" class="zt-subtab ${sub === 'terrain' ? 'active' : ''}" data-action="set-construction-tab" data-tab="terrain">Terrain (${TERRAIN_LIST.length})</button>
+              <button type="button" id="subtab-paths" class="zt-subtab ${sub === 'paths' ? 'active' : ''}" data-action="set-construction-tab" data-tab="paths">Paths (${PATH_LIST.length})</button>
               <button type="button" id="subtab-elevation" class="zt-subtab ${sub === 'elevation' ? 'active' : ''}" data-action="set-construction-tab" data-tab="elevation">Elevation</button>
               <button type="button" id="subtab-land" class="zt-subtab ${sub === 'land' ? 'active' : ''}" data-action="set-construction-tab" data-tab="land">Land</button>
             </div>

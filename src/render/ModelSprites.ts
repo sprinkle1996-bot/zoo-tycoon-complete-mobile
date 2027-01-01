@@ -32,6 +32,8 @@ export function hashText(text: string): number {
   return (h ^ (h >>> 13)) >>> 0;
 }
 
+export const spriteWorker = (): Worker => new Worker(new URL('./spriteWorker.ts', import.meta.url), { type: 'module' });
+
 export class ModelSprites {
   private cache = new Map<string, Sprite>();
   private bytes = 0;
@@ -65,7 +67,7 @@ export class ModelSprites {
   private startWorker(): Worker | null {
     if (this.worker || this.workerFailed) return this.worker;
     try {
-      this.worker = new Worker(new URL('./spriteWorker.ts', import.meta.url), { type: 'module' });
+      this.worker = spriteWorker();
       this.worker.onmessage = (e: MessageEvent<{ key: string; raster: Raster }>) => this.receive(e.data.key, e.data.raster);
       this.worker.onerror = () => {
         // No background drawing in this browser: carry on here, a sprite at a time

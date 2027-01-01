@@ -1,6 +1,6 @@
 import type { Sprite } from './model3d';
 import { modelSprites } from './ModelSprites';
-import { TERRAIN_MAP } from '../data/terrain';
+import { kindOfGround, TERRAIN_MAP } from '../data/terrain';
 import { edgeNeighborDelta, HALF_H, HALF_W, TILE_H, TILE_W, viewEdgeToMapEdge, type Point2D } from '../engine/IsoMath';
 import type { TileMap } from '../engine/TileMap';
 import type { LitterItem } from '../types/entities';
@@ -77,9 +77,9 @@ export class EnvironmentRenderer {
     ) => {
       if (!neighbor || TERRAIN_MAP[neighbor.terrain].isWater) return;
       const bankColor =
-        neighbor.terrain === 'snow'
+        kindOfGround(neighbor.terrain) === 'snow'
           ? '#c7dce8'
-          : neighbor.terrain === 'sand'
+          : neighbor.terrain === 'red_sand' ? '#a8522c' : kindOfGround(neighbor.terrain) === 'sand'
             ? '#c99c62'
             : '#9a8458';
       ctx.save();
